@@ -21,6 +21,8 @@
 //      SITE_PUBLISH_MARKER (object written last by content CI; generation is the cheap change signal),
 //      SITE_WATCH_SECONDS / SITE_DEBOUNCE_SECONDS / SITE_FULL_CHECK_SECONDS (watch loop; unset or 0 runs once),
 //      SITE_BUILD_LOCK (off skips the bucket lock), SITE_BUILD_LOCK_SECONDS (steal a stale lock after this),
+//      SITE_SOURCE_MAX_OBJECTS / SITE_SOURCE_MAX_OBJECT_BYTES / SITE_SOURCE_MAX_TOTAL_BYTES
+//      (source download caps; defaults 5000 objects, 32 MiB per object, 512 MiB total),
 //      AZURE_BLOB_ENDPOINT (Blob endpoint template with {account}; default https://{account}.blob.core.windows.net).
 // Manifest (WR02): source {sha, ref, publishedAt} from <sourcePrefix>.source.json, nextScheduledAt (earliest future
 // pubDate/issueDate; the full check rebuilds once it passes even when sourceHash is unchanged), publishGeneration
@@ -1062,6 +1064,82 @@ async function download(bucket, name, tok) {
   const res = await objectStore(tok).get(objectUrlOf(bucket, name));
   if (!res) throw new Error(`object get ${name} -> HTTP 404`);
   return res.data;
+}
+
+const DEFAULT_SOURCE_MAX_OBJECTS = 5000;
+const DEFAULT_SOURCE_MAX_OBJECT_BYTES = 32 * 1024 * 1024;
+const DEFAULT_SOURCE_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+
+function parsePositiveInt(raw, fallback, name) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`${name} must be a positive integer`);
+  return n;
+}
+
+/** Configurable source download caps. Unset env uses defaults well above a normal site. */
+function sourceLimits(env = {}) {
+  return {
+    maxObjects: parsePositiveInt(
+      env.SITE_SOURCE_MAX_OBJECTS,
+      DEFAULT_SOURCE_MAX_OBJECTS,
+      'SITE_SOURCE_MAX_OBJECTS',
+    ),
+    maxObjectBytes: parsePositiveInt(
+      env.SITE_SOURCE_MAX_OBJECT_BYTES,
+      DEFAULT_SOURCE_MAX_OBJECT_BYTES,
+      'SITE_SOURCE_MAX_OBJECT_BYTES',
+    ),
+    maxTotalBytes: parsePositiveInt(
+      env.SITE_SOURCE_MAX_TOTAL_BYTES,
+      DEFAULT_SOURCE_MAX_TOTAL_BYTES,
+      'SITE_SOURCE_MAX_TOTAL_BYTES',
+    ),
+  };
+}
+
+function sourceObjectSize(item) {
+  const n = Number(item.size);
+  if (!Number.isFinite(n) || n < 0)
+    throw new Error(`source object ${item.name} has an invalid size`);
+  return n;
+}
+
+/** Fail the build when the listed source set exceeds the object-count or byte caps. */
+function assertSourceListing(items, limits) {
+  if (items.length > limits.maxObjects)
+    throw new Error(
+      `source object count ${items.length} exceeds SITE_SOURCE_MAX_OBJECTS ${limits.maxObjects}`,
+    );
+  let total = 0;
+  for (const it of items) {
+    const size = sourceObjectSize(it);
+    if (size > limits.maxObjectBytes)
+      throw new Error(
+        `source object ${it.name} is ${size} bytes, exceeds SITE_SOURCE_MAX_OBJECT_BYTES ${limits.maxObjectBytes}`,
+      );
+    total += size;
+    if (total > limits.maxTotalBytes)
+      throw new Error(
+        `source total ${total} bytes exceeds SITE_SOURCE_MAX_TOTAL_BYTES ${limits.maxTotalBytes}`,
+      );
+  }
+  return total;
+}
+
+/** Fail the build when a downloaded body exceeds the per-object or remaining total cap. Returns the new total. */
+function assertDownloadedObject(name, buf, totalBefore, limits) {
+  const size = buf.length;
+  if (size > limits.maxObjectBytes)
+    throw new Error(
+      `source object ${name} is ${size} bytes, exceeds SITE_SOURCE_MAX_OBJECT_BYTES ${limits.maxObjectBytes}`,
+    );
+  const total = totalBefore + size;
+  if (total > limits.maxTotalBytes)
+    throw new Error(
+      `source total ${total} bytes exceeds SITE_SOURCE_MAX_TOTAL_BYTES ${limits.maxTotalBytes}`,
+    );
+  return total;
 }
 
 async function upload(bucket, name, body, contentType, tok, cacheControl) {
@@ -2287,6 +2365,11 @@ async function main(env = process.env, opts = {}) {
   if (env.SITE_LOCAL_SOURCE) {
     const src = env.SITE_LOCAL_SOURCE;
     const rels = walk(src).filter((rel) => safeRel(rel, ''));
+    const limits = sourceLimits(env);
+    assertSourceListing(
+      rels.map((rel) => ({ name: rel, size: String(fs.statSync(path.join(src, rel)).size) })),
+      limits,
+    );
     const out = env.SITE_LOCAL_OUT || path.join(workDir, 'out');
     const md5 = (rel) =>
       crypto
@@ -2305,9 +2388,14 @@ async function main(env = process.env, opts = {}) {
       log(`local: unchanged since ${previous.builtAt}; nothing to build`);
       return { skipped: true, reason: decision.reason };
     }
+    let localDownloaded = 0;
     const files = rels.map((rel) => ({
       rel,
-      read: async () => fs.readFileSync(path.join(src, rel)),
+      read: async () => {
+        const buf = fs.readFileSync(path.join(src, rel));
+        localDownloaded = assertDownloadedObject(rel, buf, localDownloaded, limits);
+        return buf;
+      },
     }));
     const brand = env.BRAND_FILE ? JSON.parse(fs.readFileSync(env.BRAND_FILE, 'utf8')) : null;
     let source = null;
@@ -2421,6 +2509,8 @@ async function main(env = process.env, opts = {}) {
     if (!(await markerStill(env, bucket, tok, opts.expectedGeneration)))
       return { skipped: true, reason: 'marker-moved' };
     const sources = listed.filter((it) => safeRel(it.name, sourcePrefix));
+    const limits = sourceLimits(env);
+    assertSourceListing(sources, limits);
     const hash = `${sourceHash(sources)}:${
       // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
       configHash(env, { title, target, releaseTag: release && release.tag, kitDir })
@@ -2481,9 +2571,14 @@ async function main(env = process.env, opts = {}) {
         log(`brand.json not applied: ${e.message}`);
       }
     }
+    let downloaded = 0;
     const files = sources.map((it) => ({
       rel: safeRel(it.name, sourcePrefix),
-      read: () => download(bucket, it.name, tok),
+      read: async () => {
+        const buf = await download(bucket, it.name, tok);
+        downloaded = assertDownloadedObject(it.name, buf, downloaded, limits);
+        return buf;
+      },
     }));
     let b;
     try {
@@ -2677,6 +2772,9 @@ module.exports = {
   AZURE_SCOPES,
   list,
   download,
+  sourceLimits,
+  assertSourceListing,
+  assertDownloadedObject,
   upload,
   remove,
   objectGeneration,

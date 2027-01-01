@@ -36,7 +36,10 @@ interval of its date without another content change.
 When `SITE_WATCH_SECONDS` is set the process stays up. Every that many seconds it stats `SITE_PUBLISH_MARKER`
 (dev default `website/src/main/.published`, prod default `website/release.published`) and builds only after the
 generation has changed and then stayed the same for `SITE_DEBOUNCE_SECONDS`. A burst of publishes is one build.
-`SITE_FULL_CHECK_SECONDS` (default 900) runs the hash and schedule check anyway. A second build does not start
+`SITE_FULL_CHECK_SECONDS` (default 900) runs the hash and schedule check anyway. Source downloads are capped by
+`SITE_SOURCE_MAX_OBJECTS` (default 5000), `SITE_SOURCE_MAX_OBJECT_BYTES` (default 32 MiB) and
+`SITE_SOURCE_MAX_TOTAL_BYTES` (default 512 MiB); a listing or download over a cap fails the build with a message
+that names the cap. A second build does not start
 while one is running, and a bucket lock (`<prefix>.build-lock-<target>`, outside the served tree) stops the Sync
 hook from publishing at the same time. If the marker generation changes during the source list or the Astro build,
 the new tree is not published.

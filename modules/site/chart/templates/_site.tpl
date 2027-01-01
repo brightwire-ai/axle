@@ -137,6 +137,12 @@ Site helpers and pod templates for module-site. Two targets share one pod shape:
   value: {{ include "site.publishMarker" (dict "root" $r "target" .target) | quote }}
 - name: SITE_BUILD_LOCK_SECONDS
   value: {{ $r.Values.builder.activeDeadlineSeconds | quote }}
+- name: SITE_SOURCE_MAX_OBJECTS
+  value: {{ $r.Values.builder.sourceMaxObjects | int64 | quote }}
+- name: SITE_SOURCE_MAX_OBJECT_BYTES
+  value: {{ $r.Values.builder.sourceMaxObjectBytes | int64 | quote }}
+- name: SITE_SOURCE_MAX_TOTAL_BYTES
+  value: {{ $r.Values.builder.sourceMaxTotalBytes | int64 | quote }}
 {{- end -}}
 
 {{/* Object content CI writes last. Dev: <sourcePrefix>/.published. Prod: release.published beside release.json. */}}
@@ -651,6 +657,27 @@ add_header Content-Security-Policy "frame-ancestors 'self' {{ join " " $fa }}" a
 {{- else -}}
 add_header X-Frame-Options SAMEORIGIN always;
 {{- end -}}
+{{- end -}}
+
+{{/* Dev nginx security headers. Nested add_header replaces the inherited set, so locations that set a header include this. */}}
+{{- define "site.nginxDevHeaders" -}}
+add_header X-Content-Type-Options nosniff always;
+add_header Referrer-Policy strict-origin-when-cross-origin always;
+{{ include "site.devFrameHeader" . }}
+add_header X-Robots-Tag "noindex, nofollow" always;
+{{- end -}}
+
+{{/* Prod nginx security headers. Nested add_header replaces the inherited set, so locations that set a header include this. */}}
+{{- define "site.nginxProdHeaders" -}}
+{{- $hsts := .Values.site.prod.hsts -}}
+add_header X-Content-Type-Options nosniff always;
+add_header Referrer-Policy strict-origin-when-cross-origin always;
+add_header X-Frame-Options DENY always;
+{{- if $hsts.enabled }}
+add_header Strict-Transport-Security "max-age={{ $hsts.maxAge | int64 }}" always;
+{{- end }}
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+add_header Content-Security-Policy "{{ include "site.prodCsp" . }}" always;
 {{- end -}}
 
 {{/* oauth2-proxy whitelist_domains (return redirect after sign-in, e.g. back to Pulse): exact hosts, optional port; wildcards refused. */}}

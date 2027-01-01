@@ -1007,6 +1007,25 @@ test('PageForge write exclusivity enforces 403 redirect for non-owner spoke pers
     assert.equal(exportAcceptRes.status, 200);
     assert.equal(exportAcceptRes.headers.get('content-type'), 'image/svg+xml');
     assert.deepEqual(Buffer.from(await exportAcceptRes.arrayBuffer()), h.fakeSvg);
+    assert.equal(exportAcceptRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(exportAcceptRes.headers.get('content-disposition') || '', /^attachment;/);
+    assert.equal(
+      exportAcceptRes.headers.get('content-security-policy'),
+      "default-src 'none'; sandbox",
+    );
+
+    const exportSvgRaw = await fetch(
+      `${h.base}/api/tenants/alpha/pageforge/mermaid/${createdMmd.mermaid.id}/export?format=svg&raw=1`,
+      { headers: pfHeaders(TENANT_ALPHA_TOKEN, 'main') },
+    );
+    assert.equal(exportSvgRaw.status, 200);
+    assert.equal(exportSvgRaw.headers.get('content-type'), 'image/svg+xml');
+    assert.equal(exportSvgRaw.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(exportSvgRaw.headers.get('content-disposition') || '', /^attachment;/);
+    assert.equal(
+      exportSvgRaw.headers.get('content-security-policy'),
+      "default-src 'none'; sandbox",
+    );
 
     // Equal q-values keep JSON response.
     const exportEqualQ = await fetch(

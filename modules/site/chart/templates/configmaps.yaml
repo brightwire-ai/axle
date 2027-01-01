@@ -1,11 +1,10 @@
 {{- if ne (include "module.state" .) "uninstall" }}
 {{- $ns := include "module.namespace" . }}
 {{- $full := include "module.fullname" . }}
-{{- $hsts := .Values.site.prod.hsts }}
-{{- $devFrame := include "site.devFrameHeader" . }}
 {{- $probe := include "site.previewOrigins" (dict "root" . "key" "probeOrigins") | fromJsonArray }}
 # nginx: static site from the synced tree (/site/current), health endpoint, the build manifest
 # (for the verify hook and operators; not sensitive), strict 404 plus security headers.
+# Nested add_header replaces the inherited set, so every location repeats the full header set.
 # dev adds X-Robots-Tag noindex; prod adds HSTS (no includeSubDomains: customer domains later).
 # dev only (WR03): site.preview.frameAncestors swaps X-Frame-Options SAMEORIGIN for CSP frame-ancestors (Pulse frame);
 # site.preview.probeOrigins get credentialed CORS on /.manifest.json only. prod always DENY, never CORS.
@@ -44,25 +43,25 @@ data:
         index index.html;
         server_tokens off;
         absolute_redirect off;
-        add_header X-Content-Type-Options nosniff always;
-        add_header Referrer-Policy strict-origin-when-cross-origin always;
-        {{ $devFrame }}
-        add_header X-Robots-Tag "noindex, nofollow" always;
+        {{- include "site.nginxDevHeaders" . | nindent 8 }}
         error_page 404 /404.html;
-        location = /healthz { default_type text/plain; return 200 'ok'; }
+        location = /healthz {
+            default_type text/plain;
+            {{- include "site.nginxDevHeaders" . | nindent 12 }}
+            return 200 'ok';
+        }
         {{- if $probe }}
         location = /.manifest.json {
             default_type application/json;
             # add_header here replaces the server-level set: repeat it, then the CORS headers (empty = not sent).
-            add_header X-Content-Type-Options nosniff always;
-            add_header Referrer-Policy strict-origin-when-cross-origin always;
-            {{ $devFrame }}
-            add_header X-Robots-Tag "noindex, nofollow" always;
+            {{- include "site.nginxDevHeaders" . | nindent 12 }}
             add_header Cache-Control no-store always;
             add_header Vary Origin always;
             add_header Access-Control-Allow-Origin $site_probe_origin always;
             add_header Access-Control-Allow-Credentials $site_probe_credentials always;
             if ($request_method = OPTIONS) {
+                {{- include "site.nginxDevHeaders" . | nindent 16 }}
+                add_header Cache-Control no-store always;
                 add_header Vary Origin always;
                 add_header Access-Control-Allow-Origin $site_probe_origin always;
                 add_header Access-Control-Allow-Credentials $site_probe_credentials always;
@@ -72,17 +71,24 @@ data:
             }
         }
         {{- else }}
-        location = /.manifest.json { default_type application/json; }
+        location = /.manifest.json {
+            default_type application/json;
+            {{- include "site.nginxDevHeaders" . | nindent 12 }}
+        }
         {{- end }}
-        location ~ /\. { return 404; }
+        location ~ /\. {
+            {{- include "site.nginxDevHeaders" . | nindent 12 }}
+            return 404;
+        }
         location /_astro/ {
             try_files $uri =404;
             expires 1y;
+            {{- include "site.nginxDevHeaders" . | nindent 12 }}
             add_header Cache-Control "public, immutable";
-            add_header X-Robots-Tag "noindex, nofollow" always;
         }
         location / {
             try_files $uri $uri/index.html $uri.html =404;
+            {{- include "site.nginxDevHeaders" . | nindent 12 }}
         }
     }
   prod.conf: |
@@ -93,25 +99,30 @@ data:
         index index.html;
         server_tokens off;
         absolute_redirect off;
-        add_header X-Content-Type-Options nosniff always;
-        add_header Referrer-Policy strict-origin-when-cross-origin always;
-        add_header X-Frame-Options DENY always;
-        {{- if $hsts.enabled }}
-        add_header Strict-Transport-Security "max-age={{ $hsts.maxAge | int64 }}" always;
-        {{- end }}
-        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
-        add_header Content-Security-Policy "{{ include "site.prodCsp" . }}" always;
+        {{- include "site.nginxProdHeaders" . | nindent 8 }}
         error_page 404 /404.html;
-        location = /healthz { default_type text/plain; return 200 'ok'; }
-        location = /.manifest.json { default_type application/json; }
-        location ~ /\. { return 404; }
+        location = /healthz {
+            default_type text/plain;
+            {{- include "site.nginxProdHeaders" . | nindent 12 }}
+            return 200 'ok';
+        }
+        location = /.manifest.json {
+            default_type application/json;
+            {{- include "site.nginxProdHeaders" . | nindent 12 }}
+        }
+        location ~ /\. {
+            {{- include "site.nginxProdHeaders" . | nindent 12 }}
+            return 404;
+        }
         location /_astro/ {
             try_files $uri =404;
             expires 1y;
+            {{- include "site.nginxProdHeaders" . | nindent 12 }}
             add_header Cache-Control "public, immutable";
         }
         location / {
             try_files $uri $uri/index.html $uri.html =404;
+            {{- include "site.nginxProdHeaders" . | nindent 12 }}
         }
     }
 {{- if and .Values.sso.enabled .Values.site.dev.enabled }}
