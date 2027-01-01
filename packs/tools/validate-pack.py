@@ -2,7 +2,7 @@
 """Validate a pack directory against schemas/pack.schema.json and cross-check the
 manifest against the files on disk.
 
-    tools/validate-pack.py <pack-dir> [--composed]
+    tools/validate-pack.py <pack-dir> [--composed] [--strict-persona-tools]
 
 Checks (all fatal):
   - pack.yaml parses and validates against the JSON schema
@@ -63,6 +63,10 @@ missing declarationKey, session main, both cron and every, duplicate key; valid:
 The runtime pin rule is exercised with a range below the pin, ranges containing it, and ranges above it.
 With --composed the pack is a compose-pack.sh output: `extends`/`inherit` are already
 resolved and fixtures are not expected next to it, so fixture existence is skipped.
+Persona seed entries in defaults/agents.local.json5 are checked for a tools block and
+tools.fs.workspaceOnly: true. Those findings print as warnings and leave the exit
+status unchanged. --strict-persona-tools, or AXLE_VALIDATE_PACK_STRICT_PERSONA_TOOLS
+set to 1, true, or yes, treats the same findings as errors.
 """
 
 import json
@@ -418,6 +422,152 @@ def allow_agents(text):
     if not match:
         return None
     return re.findall(r"['\"]([a-z0-9-]+)['\"]", match.group(1))
+
+
+def json5_to_json(text):
+    """Convert the JSON5 subset used by pack overlay seeds into JSON text."""
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if c == "/" and nxt == "*":
+            i += 2
+            while i < n and not (text[i] == "*" and i + 1 < n and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        if c in "\"'":
+            quote = c
+            chunk = ['"']
+            i += 1
+            while i < n and text[i] != quote:
+                if text[i] == "\\":
+                    esc = text[i + 1] if i + 1 < n else ""
+                    if esc == quote:
+                        chunk.append("'" if quote == "'" else '\\"')
+                    elif esc == "\n":
+                        pass
+                    else:
+                        chunk.append("\\" + esc)
+                    i += 2
+                    continue
+                if text[i] == '"' and quote == "'":
+                    chunk.append('\\"')
+                else:
+                    chunk.append(text[i])
+                i += 1
+            i += 1
+            chunk.append('"')
+            out.append("".join(chunk))
+            continue
+        if c.isalpha() or c in "_$":
+            j = i
+            while j < n and (text[j].isalnum() or text[j] in "_$"):
+                j += 1
+            word = text[i:j]
+            k = j
+            while k < n and text[k].isspace():
+                k += 1
+            if k < n and text[k] == ":" and word not in ("true", "false", "null"):
+                out.append(f'"{word}"')
+                i = j
+                continue
+            if word in ("Infinity", "NaN"):
+                raise ValueError(f"json5: {word} is not supported")
+            out.append(word)
+            i = j
+            continue
+        if c == ",":
+            k = i + 1
+            while True:
+                while k < n and text[k].isspace():
+                    k += 1
+                if k + 1 < n and text[k] == "/" and text[k + 1] == "/":
+                    while k < n and text[k] != "\n":
+                        k += 1
+                    continue
+                if k + 1 < n and text[k] == "/" and text[k + 1] == "*":
+                    k += 2
+                    while k + 1 < n and not (text[k] == "*" and text[k + 1] == "/"):
+                        k += 1
+                    k += 2
+                    continue
+                break
+            if k < n and text[k] in "}]":
+                i += 1
+                continue
+        if c == "+" and nxt.isdigit():
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def parse_json5(text):
+    converted = json5_to_json(text or "")
+    if not converted.strip():
+        return {}
+    return json.loads(converted)
+
+
+def persona_seed_tool_findings(text):
+    """Report seed entries with no tools block or without fs.workspaceOnly: true."""
+    findings = []
+    try:
+        doc = parse_json5(text)
+    except (ValueError, json.JSONDecodeError) as err:
+        return [f"defaults/agents.local.json5: cannot read persona seed ({err})"]
+    entries = doc.get("entries") if isinstance(doc, dict) else None
+    if not isinstance(entries, dict):
+        return findings
+    for pid, entry in entries.items():
+        if not isinstance(entry, dict):
+            findings.append(
+                f"defaults/agents.local.json5: persona seed entry {pid} has no tool policy block"
+            )
+            continue
+        tools = entry.get("tools")
+        if not isinstance(tools, dict):
+            findings.append(
+                f"defaults/agents.local.json5: persona seed entry {pid} has no tool policy block"
+            )
+            continue
+        fs_policy = tools.get("fs")
+        workspace_only = (
+            fs_policy.get("workspaceOnly") if isinstance(fs_policy, dict) else None
+        )
+        if workspace_only is not True:
+            findings.append(
+                f"defaults/agents.local.json5: persona seed entry {pid} is missing fs.workspaceOnly"
+            )
+    return findings
+
+
+def persona_seed_strict_enabled(argv=None, env=None):
+    argv = sys.argv if argv is None else argv
+    env = os.environ if env is None else env
+    if "--strict-persona-tools" in argv:
+        return True
+    value = str(env.get("AXLE_VALIDATE_PACK_STRICT_PERSONA_TOOLS", "")).strip().lower()
+    return value in ("1", "true", "yes")
+
+
+def persona_seed_tool_findings_for_pack(pack_dir):
+    path = os.path.join(pack_dir, "defaults", "agents.local.json5")
+    if not os.path.isfile(path):
+        return []
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError as err:
+        return [f"defaults/agents.local.json5: cannot read persona seed ({err})"]
+    return persona_seed_tool_findings(text)
 
 
 def cron_errors(manifest):
@@ -1529,6 +1679,14 @@ def main():
     errors.extend(pack_bootstrap_errors(pack_dir, manifest))
     if not composed:
         errors.extend(delegation_table_errors(pack_dir, manifest))
+
+    seed_findings = persona_seed_tool_findings_for_pack(pack_dir)
+    if seed_findings:
+        if persona_seed_strict_enabled():
+            errors.extend(seed_findings)
+        else:
+            for finding in seed_findings:
+                print(f"validate-pack: warning: {finding}", file=sys.stderr)
 
     # Gateway templates GT01: sharedSkills / personas[].skills / spawnTargets cross-checks.
     skill_ids = {
