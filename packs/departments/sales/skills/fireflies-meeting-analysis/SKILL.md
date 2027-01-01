@@ -39,13 +39,13 @@ this skill and let it build its own.
    - NetworkPolicy egress allow: spoke namespace → `platform` ns for mcp-fireflies.
    - Spoke creds: `platform--<slug>--FIREFLIES_API_KEY` must exist (Fireflies Pro tier).
 2. **CRM write surface** — `mcp-crm` registered with `MCP_CRM_ALLOW_WRITES` on, exposing
-   `crm_search_people`, `crm_search_companies`, `crm_create_note`.
+   `crm_query_records` (object `people` or `companies`) and `crm_create_note`.
 3. **Planka access** — the boards MCP tools for card creation.
 
 Verify tools are visible before building the job:
 ```
 fireflies_list_transcripts  fireflies_get_transcript   # from mcp-fireflies
-crm_search_people  crm_search_companies  crm_create_note # from mcp-crm
+crm_query_records  crm_create_note # from mcp-crm; query object people or companies
 ```
 
 ## Why poll, not webhook
@@ -81,7 +81,7 @@ file). Only advance `last_success_ts` AFTER all transcripts in the window are wr
 - Pull the summary (`summary.action_items`, `overview`, `meeting_attendees`,
   `participants`, `date`, `transcript_url`). The **summary alone** is usually enough — no
   full-transcript LLM pass needed.
-- **Attendee → CRM match on email.** For each attendee email, `crm_search_people`. Match
+- **Attendee → CRM match on email.** For each attendee email, `crm_query_records` with object `people`. Match
   the meeting to a person/company. Unmatched attendees: note them but don't invent records.
 - **Write a CRM note** via `crm_create_note` on the matched person/company: overview +
   action items + `transcript_url` for traceability.

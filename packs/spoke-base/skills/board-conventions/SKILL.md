@@ -148,7 +148,7 @@ state block or a checklist item. Tools: `planka_add_label`, `planka_remove_label
 ## 3. The EPIC card and the `## STATE` block (`card-state.v1`)
 
 Every EPIC and every work card begins its description with **one fenced ```json block**: the
-machine-read state, validated by `schemas/card-state.v1.json` in the agent-packs repository and
+machine-read state, validated by `packs/schemas/card-state.v1.json` and
 parsed by `planka_board_summary` and the sweep. Call it the `## STATE` block. The block is the
 first thing in the description (a `## STATE` heading line above it is optional; parsers take the
 first fenced json block). Prose follows. Never carry state in labels or free text that this block

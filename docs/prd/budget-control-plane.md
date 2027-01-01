@@ -1,5 +1,7 @@
 # Budget control plane PRD: cost management across hub and spokes
 
+- **Status:** Accepted v1.0, 2026-09-25.
+
 v1.0, 2026-09-25. Written by the operator seat for Casey; decisions B-D1..B-D13 taken the same day. Source-of-truth copy; the local draft on Casey's Mac is retired.
 v0.1 (same day) was the gap list and a two-form proposal; v0.2 added the market research, the layered
 architecture, the phase split (hard caps first, degradation second, Cloud third) and decisions B-D5..B-D12; v1.0 adds

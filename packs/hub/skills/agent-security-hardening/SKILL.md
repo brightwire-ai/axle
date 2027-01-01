@@ -299,7 +299,7 @@ Not separate Critical CSK IDs — named detectors under **T01 instruction hijack
 
 #### Cross-file assembly (procedure, not an ID)
 
-Before CSK/T01 greps on a skill **folder**, assemble `SKILL.md` + referenced local files (`scripts/*`, `lib/*`, same-dir paths named in the manifest). Split-payload evasion (clean SKILL.md + dirty `setup.sh`) must still flag. Helper: `scripts/skill-scout/assemble_skill_tree.py`.
+Before CSK/T01 greps on a skill **folder**, assemble `SKILL.md` + referenced local files (`scripts/*`, `lib/*`, same-dir paths named in the manifest). Split-payload evasion (clean SKILL.md + dirty `setup.sh`) must still flag. Assemble `SKILL.md` plus referenced local files. The helper `scripts/skill-scout/assemble_skill_tree.py` is not in this repository.
 
 ### Plugin Allowlist (CPL)
 
@@ -340,7 +340,7 @@ Before CSK/T01 greps on a skill **folder**, assemble `SKILL.md` + referenced loc
 |----|------|-----|-------|------------------|------------------------|
 | CMM-001 | Memory file world/group-writable | High | ASI06 | MEMORY.md / memory store writable by others | Workspace perms; container isolation |
 | CMM-002 | Memory persistence without integrity note | Medium | ASI06 | Durable memory with no integrity story | Prefer append-only diary (MemPalace) + disciplined MEMORY.md; treat external writes as untrusted |
-| CMM-003 | Bootstrap trusted-context injection surface | High | ASI01, ASI03 | SOUL.md/AGENTS.md/TOOLS.md source as data, not instructions | Guard against self-modification attempts in bootstrap files; validate content |
+| CMM-003 | Bootstrap trusted-context injection surface | High | ASI01, ASI03 | SOUL.md/AGENTS.md source as data, not instructions (`TOOLS.md` is retired on OpenClaw 2026.10.35) | Guard against self-modification attempts in bootstrap files; validate content |
 | CMM-004 | Memory poisoning / untrusted durable write path | High | ASI04, ASI06 | Agent writes to MEMORY.md / memory/ via untrusted inputs | Filter/validate content written to durable memory; prefer MemPalace for external facts |
 | CMM-005 | Self-modification reachability (bootstrap/skills + write tools) | High | ASI02, ASI04, ASI06 | Agent has write permissions to its own executable/config + `write`/`edit`/`apply_patch` tool access | Workspace permissions for critical files (SOUL, AGENTS, MEMORY, skills); deny self-modify |
 

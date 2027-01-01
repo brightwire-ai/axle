@@ -210,14 +210,14 @@ Each list mirrors the template's `verify` block under
 - **Preconditions:** `dataAccess` is `["workspace", "gmail", "gcal"]` only; zero `gdrive__*` or
   `sharepoint__*` tools; `claimedDomains` includes `gmail`.
 - **Expected tools listed:** `gmail_status`, `gmail_list_mailboxes`, `gmail_search`,
-  `gmail_get_thread`, `gcal_list_calendars`, `gcal_list_events`, `gmail_create_draft`,
+  `gmail_get_thread`, `gcal_get_event`, `gcal_list_events`, `gmail_create_draft`,
   `gmail_update_draft`.
 - **Denied / gated tools:** `gmail_delete_draft` must be **absent** unless `gmailDraftDeletes` was
   explicitly admin-approved and tenant policy enables `mailDraftDeletes: true`. Sending mail and
   deleting inbox/sent messages are structurally absent.
 - **Read-only steps (first):**
   1. Call `gmail_status` and `gmail_list_mailboxes`.
-  2. Confirm `gcal_list_calendars`, `gmail_create_draft`, and `gmail_update_draft` are listed.
+  2. Confirm `gcal_list_events`, `gcal_get_event`, `gmail_create_draft`, and `gmail_update_draft` are listed.
   3. Confirm zero `gdrive__*` or `sharepoint__*` tools exist, and `gmail_delete_draft` matches the
      approved `gmailDraftDeletes` state.
   4. Optionally run one bounded `gmail_search` and `gcal_list_events` read.

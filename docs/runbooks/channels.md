@@ -6,8 +6,8 @@ the gateway's core `hooks` endpoint from the hub receiver; see `docs/prd/spoke-e
 
 Channel plugins (`@openclaw/mattermost`, `@openclaw/msteams`) are the inbound path from a tenant's
 Threads module (or Microsoft Teams) into the gateway. This runbook records how OpenClaw 2026.9.5
-decides whether a channel plugin may receive messages at all, the 2026-09-21 canary finding, and
-the fix. Memory planes are in `agent-memory.md`; the Mattermost module itself in `module-authoring.md`.
+decided whether a channel plugin may receive messages at all, the 2026-09-21 canary finding, and
+the fix. The current spoke chart pins OpenClaw 2026.10.35 (`charts/axle-spoke/Chart.yaml` `appVersion`). On 2026.10.35, `openChannelIngressQueue` is available to every loaded plugin, including `plugins.load.paths` installs, so the ingress-queue trust refusal recorded here is not the current behavior. Memory planes are in `agent-memory.md`; the Mattermost module itself in `module-authoring.md`.
 
 ## 1. Finding (canary, 2026-09-21)
 
@@ -169,7 +169,7 @@ and the surrounding checks.
 
 ## 7. New root from a thread-bound session
 
-Omitting `replyTo` and `threadId` does not start a new root. On OpenClaw 2026.9.5 the gateway
+Omitting `replyTo` and `threadId` does not start a new root. On OpenClaw 2026.10.35 the gateway
 runner writes the session message id and thread onto a same-channel `message(action=send)` when
 `replyToMode` is `all`, and Teams then follows the stored conversation reference. The receipt
 stamp is `sourceReplyRoute=current-source`.
@@ -187,4 +187,4 @@ current channel. It does not open a new 1:1 chat.
 
 A subagent that has to post that root is spawned with `sessions_spawn` `channelPost=true`. That
 grants `message` for the child task only. Other subagents still have no `message` tool. The pack
-skills `mattermost-comms` and `msteams-comms` (agent-packs, not this repo) must match this contract.
+skills `mattermost-comms` and `msteams-comms` under `packs/spoke-base/skills/` must match this contract.

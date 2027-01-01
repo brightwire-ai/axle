@@ -1,6 +1,6 @@
 # ADR-018: Hub admin assistant environments, Brightwire ops bots, and MSP commissioning hand-off
 
-- **Status:** Accepted 2026-12-26.
+- **Status:** Accepted 2026-12-26. Amended 2027-01-01: `tools/hub-admin-vm/` and `docs/runbooks/hub-admin-vm.md` are not in this repository. In-repo install steps are `docs/runbooks/hub-admin-kit-install.md`.
   - **Supersedes from [hub-admin-assistant-kit-prd.md](../prd/hub-admin-assistant-kit-prd.md):** non-goal **X2** (rejecting per-deployment VMs in favor of macOS users alone).
   - **Restates and extends:** **AK-D2** (separating attended operator credentials from unattended read-only runtime credentials) and **AK-D8** (retiring the legacy Grok Bot hub-admin webhook lane; no Grok Bot accounts on customer deployments).
   - **Companions:** [ADR-001](ADR-001-planes-and-identities.md), [ADR-003](ADR-003-hub-spoke-contract.md), [ADR-015](ADR-015-hub-admin-routines-on-the-server.md), [MSP access](../runbooks/msp-access.md), Hub admin assistant VM, [Hub escalation lifecycle PRD](../prd/hub-escalation-lifecycle-prd.md).
@@ -32,7 +32,7 @@ A centralized Brightwire cloud bot (Grok Bot or any cross-customer bot) **must n
 
 ### 2. Dedicated Tart VMs on the Brightwire operator workstation are for commissioning, onboarding, and time-boxed MSP support
 
-- **Supersedes X2:** One headless Tart VM per customer deployment (`tools/hub-admin-vm/`) is the standard workstation isolation unit for Brightwire-led commissioning, onboarding, and time-boxed MSP support.
+- **Supersedes X2:** One headless Tart VM per customer deployment (`tools/hub-admin-vm/`, not in this repository) is the standard workstation isolation unit for Brightwire-led commissioning, onboarding, and time-boxed MSP support.
 - **Hard cross-hub wall:** Nothing from Brightwire's own hub or from another customer hub (MCP endpoints, `customer.env`, credentials, SSH keys, kubeconfigs, or repos) ever enters a customer VM. Every VM clones the unauthenticated sealed base image (`axle-admin-base`).
 - **Temporary custody, not permanent ownership:** A Brightwire-hosted customer VM exists only during commissioning/onboarding or an explicitly time-boxed MSP support window authorized by the customer under [`msp-access.md`](../runbooks/msp-access.md) §3. Long-term day-two ownership belongs to the customer's own IT hub admin in the customer's own environment.
 
@@ -65,7 +65,7 @@ After Phase C, Brightwire has zero standing access to the customer installation.
 - **Stronger tenant isolation without breaking real workflows:** Dedicated Tart VMs remain the supported workstation boundary on macOS, while eliminating the single-account unrestricted-admin blast radius inside each VM.
 - **Clean enterprise hand-off:** Enterprise IT teams receive a self-contained, vendor-independent hub admin assistant environment with verifiable revocation of Brightwire's commissioning access.
 - **Follow-up engineering work:**
-  1. Update `tools/hub-admin-vm/` (`guest/bootstrap-customer.sh` and `host/azure-sp.sh`) to separate the read-only unattended runtime user from the attended T3 operator user inside the guest VM.
+  1. Update the VM tooling (`tools/hub-admin-vm/`, not in this repository: `guest/bootstrap-customer.sh` and `host/azure-sp.sh`) to separate the read-only unattended runtime user from the attended T3 operator user inside the guest VM.
   2. Add a `host/teardown-vm.sh` (or hand-off verification script) that checks revocation of the commissioning SP and cleanly destroys the commissioning VM after Phase C.
   3. Update `docs/prd/hub-admin-assistant-kit-prd.md` **X2** reference when that PRD next revises.
 

@@ -192,7 +192,7 @@ files:
   - path: defaults/personas/santiago-sales/SOUL.md
     sha256: 55215860df1a573ccda68f9449b728be4b2aa639000e950faf9ff7a352b2b56f
   - path: skills/fireflies-meeting-analysis/SKILL.md
-    sha256: 18d984dd6bd8c0a59031c466b81ca6469f135b37df812ba74679ef5c2bd2ef04
+    sha256: 843a6f04944ef799e3a79c216a34b4615f1b0bb181a539b031c4580167f5f627
   - path: skills/gmail-client/SKILL.md
     sha256: cd7b7c761b4275af34df059ba4713f5903b8a2f5a44cd9a24029645999f36d08
   - path: skills/gmail-crm-ingest/SKILL.md

@@ -19,7 +19,7 @@ A busy hub session sits near **164,000 input tokens** because compaction is 65% 
 
 This PRD sets one operating point for every tenant: **40,000 input tokens** is the target a turn should sit under, **80,000** is the hard cap that compacts before the model is called. The model window stays a ceiling. Routine wakes (heartbeat, cron, sweep, stall, unblock) get a fresh session and a short checkpoint. A human thread stays one session and is compacted in place. Monitoring is a per-turn split (system, tools, history, cache hit, dollars) plus an alert when the median drifts, not a weekly script that edits config.
 
-The August 2026 GCP fleet already had this shape: safeguard compaction on a cheap model, cache-aware tool pruning, a probe, and a weekly keep/watch/tune loop. Several of its knobs were deleted when OpenClaw 2026.8.1 rejected them. Axle keeps the cheap compaction model and the "do not tell the user" rule, and drops the byte sizes, the schema-rejected keys, and the VM runbooks.
+The August 2026 GCP fleet already had this shape: safeguard compaction on a cheap model, cache-aware tool pruning, a probe, and a weekly keep/watch/tune loop. Several of its knobs were deleted when OpenClaw 2026.8.1 rejected them. The current spoke chart `appVersion` is 2026.10.35. Axle keeps the cheap compaction model and the "do not tell the user" rule, and drops the byte sizes, the schema-rejected keys, and the VM runbooks.
 
 ## 1. Problem and goals
 

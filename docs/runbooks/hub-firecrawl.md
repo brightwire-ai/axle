@@ -38,7 +38,7 @@ The counters, the cache, the job table, and the schedule table are in process me
 
 `WEBSITE_MODULE_TOOLS` in `services/control-api/src/specialists.js` is unchanged (`web_fetch` stays there). The Firecrawl names are a separate list, `FIRECRAWL_TOOLS`, added to every specialist seat when the spoke sets `sidecar.firecrawlTools: true` (`AXLE_FIRECRAWL_TOOLS=true`). A seat without the flag does not get the names. The website skill is not required.
 
-Pack personas take their allow list from agent-packs `spoke-base/defaults/agents.local.json5`. A non-empty allow list is exclusive, so that pack has to name these tools before a pack seat can call them. That edit is not in this repo.
+Pack personas take their allow list from `packs/spoke-base/defaults/agents.local.json5`. A non-empty allow list is exclusive, so that pack has to name these tools before a pack seat can call them.
 
 ## Scheduled crawls
 
@@ -139,7 +139,7 @@ Changing the chart default (`hubFirecrawl.apiPrefix: /v2`) does **not** override
 
 ## Eval
 
-`docs/evals/firecrawl-vs-web-fetch.eval.yaml` is the comparison plan against `spoke-base/fixtures/website-module.eval.yaml` (agent-packs, not in this repo). Metrics are tokens, turns, and latency.
+`docs/evals/firecrawl-vs-web-fetch.eval.yaml` is the comparison plan against `packs/spoke-base/fixtures/website-module.eval.yaml`. Metrics are tokens, turns, and latency.
 
 Offline, from `services/control-api` after `npm ci`:
 

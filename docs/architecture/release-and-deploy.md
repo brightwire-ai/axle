@@ -21,7 +21,7 @@ Axle promotes **immutable signed manifests** from `main` rather than maintaining
 1. **Publish on `main` (`releases:main`).** Merges to `main` build, sign, and record digest-pinned artifacts into `<dist>/releases:main`. Merging does not push updates directly to customer hubs.
 2. **Primary testbed verification in Tenant A.** Tenant A is Brightwire's own non-customer demo environment matching the Azure hub/spoke Terraform template. It adopts `<dist>/releases:main` automatically, runs conformance/acceptance verification, and serves as the sole required pre-tag release gate for Azure and platform-shared changes.
 3. **Scoped GCP soak.** When a candidate release delta since the previous `v*` tag touches GCP-specific paths or features excluded from Azure, the build also soaks on Brightwire GCP's `brightwire` spoke before release promotion. Brightwire GCP continues to pin `brightwire` first as its own intra-fleet canary without blocking non-GCP customer releases.
-4. **Customer adoption on signed tags (`vX.Y.Z`).** Only verified manifest digests are promoted to a `v*` tag, and customer installations adopt signed `v*` tags through reviewed fleet pull requests (`adopt-release`). For risky pull requests that need live Azure/AKS verification before merging to `main`, maintainers can also trigger the ephemeral sandbox check (`test:tenant-a`).
+4. **Customer adoption on signed tags (`vX.Y.Z`).** Only verified manifest digests are promoted to a `v*` tag, and customer installations adopt signed `v*` tags through reviewed fleet pull requests (`adopt-release`). For risky pull requests that need live Azure/AKS verification before merging to `main`, maintainers use the catalog labels `verify:testbed` and `needs-testbed-verify`. The retired `test:tenant-a` label and `.github/workflows/test-tenant-a.yml` are not in this repository.
 
 ## axle merge
 
@@ -192,7 +192,7 @@ A customer fleet (generated from `fleet-template/`, plan unit A16) keeps one sou
 
 `versions.yaml` `packs.<name>` records the pack version the fleet has adopted. The digest each spoke runs stays on that spoke's `pack.image`. The Control API reads `roster.yaml` `canary` as the spoke where a pack pin lands first (`services/control-api/src/config.js`). The operations guide names Brightwire Cloud's canary `tenant-a` ([ADR-007](../adr/ADR-007-demo-spoke-is-the-canary.md), [glossary](../glossary.md)). This repo does not contain the fleet file, so the live name is whatever `roster.yaml` says.
 
-New gateway, sidecar, and pulse digests land on that canary first, soak, then move spoke by spoke. A pack follows the same shape from `agent-packs`: merge, signed image, then a fleet pull request on `pack.image`. The canary soaks the tenant pack composed for `tenant-a`, not a raw `spoke-base` pin.
+New gateway, sidecar, and pulse digests land on that canary first, soak, then move spoke by spoke. A pack follows the same shape from `packs/`: merge, signed image, then a fleet pull request on `pack.image`. The canary soaks the tenant pack composed for `tenant-a`, not a raw `spoke-base` pin.
 
 `charts/axle-platform` rejects an image reference that is not `@sha256:` plus 64 hex characters (`templates/admission/vap-image-digest.yaml`). Spoke and module charts fail the render on the same pattern, so a bad pin is caught before Argo applies it. With `admission.imageDigest.allowedRegistries` set, the same policy also rejects an image whose reference does not start with one of those `host[/path]` prefixes; empty (the default) admits any host.
 

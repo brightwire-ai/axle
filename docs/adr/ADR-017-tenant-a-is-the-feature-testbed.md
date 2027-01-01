@@ -47,12 +47,12 @@
 - **Alternatives rejected:**
   - **Keep Tenant C first.** A paying customer would keep taking every defect first.
   - **Build `fleet-canary` on GCP (ADR-012).** It costs a tenant and still covers nothing on Azure.
-  - **An ephemeral environment per pull request.** The `test:tenant-a` label already gives Azure-specific pull requests a sandbox check (PRD section 9.3, tracked in #1909).
+  - **An ephemeral environment per pull request.** The catalog labels `verify:testbed` and `needs-testbed-verify` replaced the retired `test:tenant-a` sandbox label (PRD section 9.3).
   - **A separate `dev` branch before `main`.** Splitting build and publish across a `dev` branch rebuilds images on promotion (breaking digest parity between what Tenant A verified and what ships), duplicates signing keys/steps, and fragments OIDC trust (`refs/heads/main`). Instead, Axle promotes immutable signed manifests: `main` publishes `<dist>/releases:main`, Tenant A verifies those exact digests, and only verified manifests are tagged `vX.Y.Z` for customers.
 - **Follow-up:**
   - The `your-org-fleet` roster change (hub card).
   - The adoption schedule (#1664).
   - Automated post-adoption Tenant A verification, auto-revert on failure, and `release.yml` verification gate (#1908).
-  - Ephemeral `TENANT_A_NAMESPACE` deploy and smoke checks in `.github/workflows/test-tenant-a.yml` (#1909).
+  - The retired sandbox workflow `.github/workflows/test-tenant-a.yml` is not in this repository (#1909).
   - Tenant A's standing testbed issue (#1708) and its acceptance run (Tenant A hub admin).
   - The rewrite of [the canary runbook](../operations/canary-spoke.md) for a canary that is not a customer.

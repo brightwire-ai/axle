@@ -88,7 +88,7 @@ The Planka board follow pass is gated by `ISSUE_FOLLOW_ENABLED` and `ISSUE_FOLLO
 
 ## Spoke charter
 
-The default spoke persona instructions are the pack charter (`AGENTS.md` under `defaults/personas/` and the runtime-specialist templates) in the `spoke-base` pack. That pack is the `agent-packs` repository, not this one. The charter should include the following section, unchanged in substance:
+The default spoke persona instructions are the pack charter (`AGENTS.md` under `defaults/personas/` and the runtime-specialist templates) in the `spoke-base` pack. That pack lives under `packs/spoke-base` in this repository. Private tenant packs stay in the installation's private pack repository. The charter should include the following section, unchanged in substance:
 
 ```markdown
 ## Troubleshoot, then escalate

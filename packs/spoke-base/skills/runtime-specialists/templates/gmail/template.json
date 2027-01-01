@@ -47,13 +47,13 @@
       "gmail_list_mailboxes",
       "gmail_search",
       "gmail_get_thread",
-      "gcal_list_calendars",
+      "gcal_get_event",
       "gcal_list_events",
       "gmail_create_draft",
       "gmail_update_draft"
     ],
     "push": false,
-    "read": "call gmail_status and gmail_list_mailboxes, confirm gcal_list_calendars and draft tools are listed, confirm zero gdrive__* tools exist, and confirm gmail_delete_draft is absent unless gmailDraftDeletes was admin-approved; create or delete nothing",
+    "read": "call gmail_status and gmail_list_mailboxes, confirm gcal_list_events, gcal_get_event, and draft tools are listed, confirm zero gdrive__* tools exist, and confirm gmail_delete_draft is absent unless gmailDraftDeletes was admin-approved; create or delete nothing",
     "render": false,
     "memorySeed": "MEMORY.md"
   },

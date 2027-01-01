@@ -1052,7 +1052,7 @@ files:
   - path: skills/blocker-playbook/SKILL.md
     sha256: 549b1987f8074e069be78345e4914a4c910a724497e0276c3cb989c7895aaa70
   - path: skills/board-conventions/SKILL.md
-    sha256: a13777b7ed3f92ca29205a8b3b670426616879e4403d41e3be9091e1e3c50bbb
+    sha256: 3de13807b71755e8261c116fefb9df9ebacd8216b52a04b489c9f1410058d625
   - path: skills/board-conventions/references/card-state-examples/epic.json
     sha256: d91de694ec47ac2c2d9c923b9ac89873c5d24eb04ef3b960b894481194d7fd79
   - path: skills/board-conventions/references/card-state-examples/forked-card.json
@@ -1114,7 +1114,7 @@ files:
   - path: skills/mail-crm-ingest/SKILL.md
     sha256: 2c31053ee37f8f9f014b7a6978da904e01c0735cafe205a2b9a9e86157f84179
   - path: skills/mattermost-comms/SKILL.md
-    sha256: fef96dc3f0641e086ed4c9e85a43fc45d7f01f388c996eff6e2a9bd3aa7002d4
+    sha256: 708b4b5911462d0d3ff23fc9b140c9b42aa4bae9a0f88be2c934e352c5b34a4c
   - path: skills/memory-topology/SKILL.md
     sha256: 3b75102c3eddc2a88ae4a00424bcda0d89b40d997a61ca6973559175e6cf0f07
   - path: skills/mercury-books-sync/SKILL.md
@@ -1122,7 +1122,7 @@ files:
   - path: skills/mermaid/SKILL.md
     sha256: 959b1eccf413ee5fcee5339ec824f85f6cd7d1559ba1401b985356a42639eb7d
   - path: skills/msteams-comms/SKILL.md
-    sha256: 7692a637bac91474603357cac6a809c5ec1943eab950095bad2adb644654d083
+    sha256: 4b4b983f14a98d1412095093c41c8d62221128233127bbc1cd49fff5e984a696
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
@@ -1154,13 +1154,13 @@ files:
   - path: skills/runtime-specialists/templates/accounting/template.json
     sha256: 393ead5f30f329369998fccf78b8d79c1bad92b508418cf61f379a1a18818104
   - path: skills/runtime-specialists/templates/gmail/AGENTS.md
-    sha256: 889a78ab3ce2620d9d41a34bfb5321c9f4604b670f3acd60cf3c833569d9e698
+    sha256: 222c3c5aedb047d145733aa3557c5a123dd32604a2b43de62f18c0e8e4a730d5
   - path: skills/runtime-specialists/templates/gmail/MEMORY.md
     sha256: 707da6e4e6c528fcd264e1c289079add18e0087011f9cdf5526c9960eb4457aa
   - path: skills/runtime-specialists/templates/gmail/SOUL.md
     sha256: c842fd1582863028401a86f82b27907ce1d43399c8007be42a41d4bcf4cd7246
   - path: skills/runtime-specialists/templates/gmail/template.json
-    sha256: b6ee3731693916070a13e3d3e27a2e8143cf63613a4ea630f644b97a9a5ecb87
+    sha256: 3715aff6c64198de3fe89152cf3f9aa30e40610dafa24a6742777807d9c8c1dd
   - path: skills/runtime-specialists/templates/outlook/AGENTS.md
     sha256: de50cbfbf9f4bde82fdc55a31b462fceff5e3b15bc43ce180f191714c49882b6
   - path: skills/runtime-specialists/templates/outlook/MEMORY.md

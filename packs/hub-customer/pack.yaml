@@ -470,7 +470,7 @@ files:
   - path: plugins/control-api/package.json
     sha256: 0eceb7b557a8c6278c92ca47864ef7f63348f3edbd192b327ca9ec9b6ebf66c7
   - path: skills/agent-security-hardening/SKILL.md
-    sha256: 3da1effe4da22cc5dcd0dc4c15b317d14fe2489669554a5334fadac96016622d
+    sha256: e5c7e1d6dc3f3116889cc5f68aebace24fd9c16a7200c895af6555334af68e57
   - path: skills/agentops/SKILL.md
     sha256: b5b148ea8c3a75d4749f8159d33cfce1787ad71c82c336847827014a776f9dd6
   - path: skills/cost-review/SKILL.md
@@ -514,7 +514,7 @@ files:
   - path: skills/seat-activation/SKILL.md
     sha256: c07ad277b98bc6719a3b341774950c482e5491c6598490094926dad380c635e7
   - path: skills/specialist-verification/SKILL.md
-    sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
+    sha256: bb3a7359249ec628f4ce5ad410bf7159f5120f2b00a3a5c362c960ef4c3d829d
   - path: skills/specialist-verification/check.sh
     sha256: 65f62683e308918984448808a1b9952320b76515a42e565941f44c23a037c8f1
   - path: skills/spoke-acceptance-test/SKILL.md

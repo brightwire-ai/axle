@@ -1,5 +1,7 @@
 # Google Workspace agent capabilities: superseded PRD
 
+- **Status:** Superseded by `workspace-agent-capabilities-prd.md`.
+
 The Google-only v0.1 is superseded by the
 [Axle Workspace agent capabilities and governance PRD](workspace-agent-capabilities-prd.md), v0.2, 2026-09-28.
 The original version is preserved in repository history.

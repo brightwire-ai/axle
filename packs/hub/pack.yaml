@@ -952,7 +952,7 @@ files:
   - path: skills/VENDORED.md
     sha256: 28b01de487238c7d2eb4b25f37ffc21ed21872df5f7cbf27951114e01903465c
   - path: skills/agent-security-hardening/SKILL.md
-    sha256: b991a95d98f2d313f1e6bcf20c6051b2fa3201af3f2b668dc127d2c0da18a93c
+    sha256: 58b1c2c781396fc5f94212004071bce2607d29c5dbc496e3bbcf1978f49062dc
   - path: skills/agentops/SKILL.md
     sha256: 7c933917e0f427ee5746e7cb96cadbb2c5981a17162af65cc72ae47274a28041
   - path: skills/code-review/SKILL.md
@@ -1026,7 +1026,7 @@ files:
   - path: skills/seat-activation/SKILL.md
     sha256: 78371532d73261f43c1b2885f9ff5752168a13b539521ec8fc17ca2e24fc8ba4
   - path: skills/specialist-verification/SKILL.md
-    sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
+    sha256: bb3a7359249ec628f4ce5ad410bf7159f5120f2b00a3a5c362c960ef4c3d829d
   - path: skills/specialist-verification/check.sh
     sha256: 65f62683e308918984448808a1b9952320b76515a42e565941f44c23a037c8f1
   - path: skills/spoke-acceptance-test/SKILL.md

@@ -47,7 +47,7 @@ runbook is the generic procedure and the parity requirements.
    `{type: route, agentId: main, match: {channel: mattermost, accountId: default}}` binding for every
    Mattermost tenant. The legacy roster was a `list` with one `default: true` agent, which owned the
    channel's default account implicitly; with `agents.ownership=explicit` and more than one agent
-   OpenClaw 2026.9.5 refuses to guess and drops the inbound message
+   OpenClaw 2026.10.35 refuses to guess and drops the inbound message
    (`AgentSelectionRequiredError: ... account default routing has no explicit owner`; Brightwire
    2026-09-21, DMs to the main persona's bot unanswered). DM policy: accounts keep the legacy
    `dmPolicy` (`pairing` answers a DM only after a pairing approval, which no operator path grants on

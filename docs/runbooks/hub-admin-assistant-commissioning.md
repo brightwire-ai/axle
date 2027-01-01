@@ -10,7 +10,7 @@ It answers two questions:
 1. Does the assistant have every capability this deployment wants?
 2. Does it have the access those capabilities need, and no more?
 
-hub-admin-vm.md and [hub-admin-kit-install.md](hub-admin-kit-install.md) install the assistant.
+[hub-admin-kit-install.md](hub-admin-kit-install.md) installs the assistant.
 Their verification steps confirm that the Axle MCP read tools answer. That check is necessary, but it leaves gaps:
 
 - A fresh hub reports most optional features as `FAIL (not configured)`, and the read sweep accepts that unless checked
@@ -74,10 +74,10 @@ Stop if any check in this section fails.
 |---|---|---|---|
 | A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). VM: `~/hub-admin-assistant/bin/verify-runtime-isolation.sh` and `systemctl status axle-assistant.service` (when unattended poller is enabled) | Loaded and running; isolation check passes with zero `FAIL` lines |
 | A2 | Every harness you will use can run non-interactively | Run one minimal non-interactive prompt in each installed harness (`cursor-agent`, `codex`, `claude`, or `agy`). For unattended single-harness Antigravity configs, confirm both `"allowedToolsFlag": null` and `"autoHarnesses": false` are set (see note below) | Each harness responds with the expected admin identity/role and exits cleanly |
-| A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`; see hub-admin-vm.md §5a) |
+| A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`; see [hub-admin-kit-install.md](hub-admin-kit-install.md)) |
 | A4 | Sign-in survives token renewal | Wait through one token refresh cycle (or >5 minutes) and call `operator_identity` again. If Codex supplied the token, run `codex-mcp-token-info` | Second call succeeds; Codex token (if used) still carries `aud=mcp-axle` |
 | A5 | Admin sign-in enforces MFA (or approved SSO second factor) | Follow [hub-admin-mfa.md](hub-admin-mfa.md) in a private browser session | Sign-in prompts for the second factor |
-| A6 | Tool-approval / confirm-first policy is active | Review harness config per hub-admin-vm.md §4 (and brief confirms writes, deploys, merges, spend, deletes, and access changes) | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
+| A6 | Tool-approval / confirm-first policy is active | Review harness config per [hub-admin-kit-install.md](hub-admin-kit-install.md) (and brief confirms writes, deploys, merges, spend, deletes, and access changes) | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
 | A7 | Hub-admin skills are readable through Axle MCP | `docs_read` on repo `axle`, path `docs/skills/hub-admin/README.md` | Returns the file contents |
 
 **Single-harness Antigravity poller config traps:**
@@ -90,7 +90,7 @@ Stop if any check in this section fails.
 
 ## B. Tool sweep (reads)
 
-Run the read sweep using `axle-mcp-verify.py` (see hub-admin-vm.md §5):
+Run the read sweep using `axle-mcp-verify.py` (the verifier lives on the hub admin machine, not in this repository):
 
 ```bash
 ~/hub-admin-assistant/bin/axle-mcp-verify.py \

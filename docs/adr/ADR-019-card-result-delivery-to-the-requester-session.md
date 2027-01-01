@@ -55,7 +55,7 @@ Deliver a card result as one bounded turn of the requester persona, **in the req
 
 The work follows [`MAINTAINER.md`](../../MAINTAINER.md) and [ADR-017](ADR-017-tenant-a-is-the-feature-testbed.md):
 
-1. The hub files one `from:hub` `feature` issue with the acceptance criteria below. The operator accepts this ADR on that issue. The Axle Maintainer then accepts the issue and dispatches the coding agent, which opens a draft pull request. The change touches `charts/axle-spoke` (red), so Casey merges it. The pull request carries `test:tenant-a` because the acceptance criteria name an Tenant A check.
+1. The hub files one `feature` issue with the acceptance criteria below. Hub filings currently apply `from:hub`; non-hub filings apply `src:hub`. The operator accepts this ADR on that issue. The Axle Maintainer then accepts the issue and dispatches the coding agent, which opens a draft pull request. The change touches `charts/axle-spoke` (red), so Casey merges it. The pull request carries `verify:testbed` because the acceptance criteria name a testbed check.
 2. **Tenant A verifies.** Tenant A adopts the `main` build that contains the merge, turns `controlApi.resultDelivery` on for its spoke, and runs the acceptance check in Tenant A's Teams. It posts the result on the standing testbed issue (#1708) and links it from the feature issue. Tenant A's `main` must hand engineering and reviewer work by card dispatch (`POST /runners {cardId}`), which is the route #1786 opened. Until it does, neither #1786 nor this ADR has an Tenant A check.
 3. **Then the rest.** The Brightwire GCP canary soaks the build. Tenant D adopts only the exact build that passed at Tenant A, through its own fleet's `adopt-release`, and turns the flag on there.
 

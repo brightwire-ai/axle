@@ -246,8 +246,7 @@ Found with `git grep -n '2026\.10\.35'`. Review each; change only what the move 
 
 - `charts/axle-spoke/README.md`, `charts/axle-spoke/values.yaml`, `charts/axle-spoke/templates/configmaps.yaml`,
   `charts/axle-spoke/templates/deployment-gateway.yaml`: comments that explain a `2026.10.35` behavior, and the
-  state-volume snapshot advice. `charts/axle-spoke/Chart.yaml` `appVersion` is a declaration that #1911 left
-  at the older version; the sidecar reports the observed version.
+  state-volume snapshot advice. `charts/axle-spoke/Chart.yaml` `appVersion` is `2026.10.35`; the sidecar reports the observed version.
 - `charts/axle-spoke/tests/*.sh`, `services/sidecar/test/openclaw-version.test.js`,
   `services/control-api/test/openclaw_version.test.js`, `services/pulse/lib/hub/__tests__/diagnostic.test.ts`,
   `tools/migrate/tests/test_openclaw_version_check.py`: version strings in test data. They do not follow the pin.

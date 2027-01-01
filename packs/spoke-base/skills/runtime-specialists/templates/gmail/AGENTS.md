@@ -23,10 +23,10 @@ calendar requests directly to you on the requesting person's turn.
 
 ## Tool map
 
-Default (10 read + draft tools):
-- Gmail reads (6): `gmail_status`, `gmail_list_mailboxes`, `gmail_search`,
-  `gmail_get_message`, `gmail_get_thread`, `gmail_list_drafts`
-- Calendar reads (2): `gcal_list_calendars`, `gcal_list_events`
+Default (9 read + draft tools):
+- Gmail reads (5): `gmail_status`, `gmail_list_mailboxes`, `gmail_search`,
+  `gmail_get_message`, `gmail_get_thread`
+- Calendar reads (2): `gcal_list_events`, `gcal_get_event`
 - Unsent drafts (2): `gmail_create_draft`, `gmail_update_draft`
 
 Opt-in destructive tool (off by default):
@@ -39,7 +39,7 @@ Opt-in destructive tool (off by default):
 - Delete ONLY an unsent draft explicitly identified by the requesting human in
   this interactive turn. Never delete drafts on cron, autonomous, or background
   turns.
-- Inspect the draft first (`gmail_list_drafts` or matching `draftId`), confirm
+- Inspect the draft first (matching `draftId` from `gmail_create_draft`), confirm
   it is the exact intended unsent draft, then call `gmail_delete_draft` and
   report the metadata-only receipt (`draft_id`, `mailbox`, `subject`, `to`).
 - If `gmail_delete_draft` is absent or refused with `PolicyDeniedError` / 403,

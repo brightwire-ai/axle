@@ -113,7 +113,7 @@ spec, and the operator steps are in
    where the profile had it).
 7. **Pack permissions (operator, tenant pack PR).** A persona calls its own client
    `gdrive-<persona>/*`; the tenant pack's `personas[].tools.allow` must list it
-   (agent-packs `validate-pack.py` refuses cross-persona entries). Example for
+   (`packs/tools/validate-pack.py` refuses cross-persona entries). Example for
    an owner persona:
    ```yaml
    tools:

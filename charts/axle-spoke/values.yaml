@@ -290,7 +290,7 @@ pack:
     hashes: true
     # Verify pack.sig (cosign sign-blob over pack.yaml, made with the KMS key) before
     # the hash check. Exactly one key source must be set when enabled:
-    #   publicKey        inline SPKI PEM of the signing key (agent-packs keys/cosign.pub).
+    #   publicKey        inline SPKI PEM of the signing key (packs/keys/cosign.pub).
     #                    Rendered into ConfigMap pack-signing-key and checked with node's
     #                    crypto.verify (ECDSA P-256 / SHA-256, DER, base64) inside the gateway
     #                    image; no cosign binary and no cloud IAM needed in the pod.
@@ -406,10 +406,12 @@ gateway:
   trustedProxies:
     - 130.211.0.0/22
     - 35.191.0.0/16
-  # OpenClaw 2026.9.5: a roster with more than one agent (tenant personas in
-  # agents.local.json5) is only valid with agents.ownership=explicit (or one
-  # legacy default=true entry). Base-owned so a persona request can never leave
-  # the gateway with a config it refuses to boot on (live finding 2026-09-21).
+  # OpenClaw 2026.10.35: a roster with more than one agent (tenant personas in
+  # agents.local.json5) requires agents.ownership=explicit, which is the chart
+  # default. Per-agent default markers are retired; migrate an older roster with
+  # `openclaw doctor --fix`. A single-agent roster needs no ownership marker.
+  # Base-owned so a persona request can never leave the gateway with a config it
+  # refuses to boot on (live finding 2026-09-21).
   agents:
     ownership: explicit
     # agents.defaults.systemAgent.agentId: the agent that owns agent-less work in a multi-agent roster: cron jobs
@@ -486,7 +488,7 @@ gateway:
   # loopback JWT proxy with the header X-Axle-Persona: <persona>. The sidecar forwards that one
   # header, the governed gateway checks it against the tenant's roster (hub governedGateway.tenants
   # .<slug>.personas), signs it (v2) and mcp-planka selects the persona's own key. The pack's
-  # per-persona tools.allow names only `<server>-<self>/*` (agent-packs validate-pack.py refuses a
+  # per-persona tools.allow names only `<server>-<self>/*` (packs/tools/validate-pack.py refuses a
   # cross-persona entry). personas is the tenant roster, supplied by the fleet like the pack pin.
   mcpPersonaClients:
     enabled: false
@@ -1426,7 +1428,7 @@ wiki:
   scribe: main
   reviewer: main
 
-# Mail -> CRM ingest (agent-packs spoke-base skill `mail-crm-ingest`). One nightly job per spoke, declared
+# Mail -> CRM ingest (packs/spoke-base skill `mail-crm-ingest`). One nightly job per spoke, declared
 # here rather than in a pack: the pack-crons applier adds it (declarationKey axle.platform.mail-crm-ingest)
 # next to the pack's crons, and compose-config writes the same settings to mail-crm-ingest.settings.json in
 # every persona workspace (platform-owned, rewritten at boot). The job reads every mailbox the provider's

@@ -45,7 +45,7 @@ OPENCLAW_STATE_DIR=/home/node/.openclaw/runtime
 OPENCLAW_INCLUDE_ROOTS=/home/node/.openclaw/overlay:/axle/policy
 ```
 
-OpenClaw 2026.9.5 treats the config as immutable under `OPENCLAW_CONFIG_READONLY`
+OpenClaw 2026.10.35 treats the config as immutable under `OPENCLAW_CONFIG_READONLY`
 and confines `$include` to the config directory unless `OPENCLAW_INCLUDE_ROOTS`
 admits more. The base `$include`s the four tenant overlay files:
 
@@ -172,8 +172,9 @@ Channel plugins: `@openclaw/mattermost` and `@openclaw/msteams` are baked into t
 gateway image inside OpenClaw's bundled root
 (`/opt/openclaw/lib/node_modules/openclaw/dist/extensions/<id>`), so the loader
 finds them with origin `bundled` and the chart adds no `plugins.load.paths` entry
-for them (a path-loaded copy is origin `config`, which OpenClaw 2026.9.5 refuses
-`openChannelIngressQueue`; see `docs/runbooks/channels.md`). The `plugins.allow`
+for them. On OpenClaw 2026.10.35, `openChannelIngressQueue` is available to every
+loaded plugin, including a path-loaded copy with origin `config`. The older refusal
+recorded in `docs/runbooks/channels.md` was for OpenClaw 2026.9.5. The `plugins.allow`
 id, the `plugins.entries.<id>.enabled` flag, the `channels.<id>` block (`baseUrl`,
 `botToken: "${MATTERMOST_BOT_TOKEN}"`, `requireMention`, `implicitMentions`, private-network
 allowance) and the Secret key sync are rendered only while
@@ -199,7 +200,7 @@ key) and then every file's sha256 against `pack.yaml`; the gateway mounts
 copy but is beta in Kubernetes 1.31 and not available on Autopilot.
 
 With `pack.verify.signature.enabled=true` and `pack.verify.signature.publicKey`
-(the SPKI PEM from `agent-packs/keys/cosign.pub`) the key is rendered into
+(the SPKI PEM from `packs/keys/cosign.pub`) the key is rendered into
 ConfigMap `pack-signing-key`, mounted at `/axle/keys`, and checked with node's
 `crypto.verify` (ECDSA P-256 / SHA-256, DER, base64) inside the gateway image:
 no cosign binary and no cloud IAM in the pod. `publicKeyRef` and the keyless
@@ -249,7 +250,7 @@ the spoke defaults do not move.
 
 ## Mail -> CRM ingest (`mailCrmIngest`)
 
-One nightly job for every spoke, switched on per spoke in the fleet (agent-packs spoke-base skill
+One nightly job for every spoke, switched on per spoke in the fleet (`packs/spoke-base` skill
 `mail-crm-ingest`). With `mailCrmIngest.enabled` the chart:
 
 - adds a platform cron to `ConfigMap/pack-crons` `settings.json` (`platformCrons`, declaration key
