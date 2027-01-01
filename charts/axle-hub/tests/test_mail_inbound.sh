@@ -27,6 +27,10 @@ env = {e["name"]: e.get("value") for e in c["env"]}
 assert env["MAIL_DOMAIN_SUFFIX"] == "axle.example.test", env
 assert env["MAILGUN_SIGNING_KEY_FILE"] == "/etc/mail-inbound/signing/signing-key"
 assert env["GATEWAY_HOOK_URL_TEMPLATE"] == "http://gateway.spoke-{slug}.svc.cluster.local:3737/hooks/email"
+assert env["MAIL_INBOUND_MAX_BODY_BYTES"] == "26214400"
+assert env["MAIL_INBOUND_MAX_FILE_BYTES"] == "12582912"
+assert env["MAIL_INBOUND_MAX_FILES"] == "10"
+assert env["MAIL_INBOUND_MAX_ATTACHMENT_BYTES"] == "10485760"
 assert env["MAIL_INBOUND_ATTACHMENT_BUCKET_TEMPLATE"] == "example-project-{slug}-docs"
 assert c["securityContext"]["readOnlyRootFilesystem"] is True
 assert dep["spec"]["template"]["spec"]["automountServiceAccountToken"] is False

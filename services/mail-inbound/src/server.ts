@@ -9,8 +9,8 @@
  * for in-memory replay/rate caches.
  *
  * Endpoints:
- *   GET  /healthz          -> 200 (no secrets)
- *   POST /inbound/:slug    -> 200 accepted | 401 signature | 406 rejected | 502 gateway
+ *   GET  /healthz          -> 200 {ok:true}
+ *   POST /inbound/:slug    -> 200 accepted | 401 signature | 406 rejected | 413 too large | 502 gateway
  */
 
 import { createApp, VERSION } from './app.js';

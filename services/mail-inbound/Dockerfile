@@ -1,8 +1,8 @@
 # mail-inbound: Mailgun receiving-route webhook receiver for the spoke email
 # channel. Multi-stage: compile and test in the builder, ship dist/ plus
 # production node_modules on a slim Node runtime. Non-root, works with
-# readOnlyRootFilesystem (nothing is written at runtime; attachments are held
-# in memory and uploaded to GCS).
+# readOnlyRootFilesystem (request bodies are capped; attachments may spill to
+# the /tmp emptyDir only after the webhook signature is checked).
 ARG NODE_IMAGE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 
 FROM ${NODE_IMAGE} AS build

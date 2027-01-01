@@ -6717,6 +6717,18 @@
                 "prefix": { "type": "string" }
               }
             },
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "maxBodyBytes": { "type": "integer", "minimum": 1 },
+                "maxFileBytes": { "type": "integer", "minimum": 1 },
+                "maxFiles": { "type": "integer", "minimum": 1 },
+                "maxFields": { "type": "integer", "minimum": 1 },
+                "maxFieldBytes": { "type": "integer", "minimum": 1 },
+                "maxAttachmentBytes": { "type": "integer", "minimum": 1 }
+              }
+            },
             "serviceAccount": {
               "type": "object",
               "additionalProperties": false,

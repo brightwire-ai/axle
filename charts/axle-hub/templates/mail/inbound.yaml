@@ -8,6 +8,7 @@
 {{- $suffix := $i.domainSuffix | default (required "mail.inbound.domainSuffix or domain is required" $.Values.domain) }}
 {{- $host := $i.hostname | default (printf "mail.%s" (required "mail.inbound.hostname or domain is required" $.Values.domain)) }}
 {{- $azure := eq (.Values.cloud.provider | default "gcp") "azure" }}
+{{- $lim := $i.limits | default dict }}
 ---
 # Standard spoke email channel, hub side (docs/prd/spoke-email-channel.md, docs/runbooks/platform-mail.md
 # "Inbound"): the provider's receiving routes POST inbound mail for agents@<slug>.{{ $suffix }} to
@@ -205,6 +206,18 @@ spec:
               value: /etc/mail-inbound/tenants
             - name: GATEWAY_HOOK_URL_TEMPLATE
               value: {{ $i.gatewayHookUrlTemplate | quote }}
+            - name: MAIL_INBOUND_MAX_BODY_BYTES
+              value: {{ $lim.maxBodyBytes | default 26214400 | int64 | quote }}
+            - name: MAIL_INBOUND_MAX_FILE_BYTES
+              value: {{ $lim.maxFileBytes | default 12582912 | int64 | quote }}
+            - name: MAIL_INBOUND_MAX_FILES
+              value: {{ $lim.maxFiles | default 10 | int64 | quote }}
+            - name: MAIL_INBOUND_MAX_FIELDS
+              value: {{ $lim.maxFields | default 200 | int64 | quote }}
+            - name: MAIL_INBOUND_MAX_FIELD_BYTES
+              value: {{ $lim.maxFieldBytes | default 1048576 | int64 | quote }}
+            - name: MAIL_INBOUND_MAX_ATTACHMENT_BYTES
+              value: {{ $lim.maxAttachmentBytes | default 10485760 | int64 | quote }}
             {{- with $i.attachments.bucketTemplate }}
             - name: MAIL_INBOUND_ATTACHMENT_BUCKET_TEMPLATE
               value: {{ . | quote }}
