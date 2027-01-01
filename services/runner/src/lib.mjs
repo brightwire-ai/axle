@@ -469,6 +469,8 @@ export function failedRunResult({
   egressDenied,
   mirrorBypassDenied,
   usage,
+  review,
+  report,
 } = {}) {
   return {
     status: 'failed',
@@ -479,5 +481,7 @@ export function failedRunResult({
     ...(egressDenied ? { egress_denied: egressDenied } : {}),
     ...(mirrorBypassDenied ? { mirror_bypass_denied: mirrorBypassDenied } : {}),
     ...(usage ? { usage } : {}),
+    ...(review ? { review } : {}),
+    ...(report ? { report } : {}),
   };
 }

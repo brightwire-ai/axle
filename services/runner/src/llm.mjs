@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { COMPLETION_MARKER } from './coder-loop.mjs';
 import { coderSettings, discoverTestCommands, testCommandLines } from './coder-policy.mjs';
 import { GATEWAY_CODING_MODEL, isCodingAlias, LOCAL_CODING_MARKER } from './coding-turn.mjs';
 import { destructiveReplacement, redact, SHRINK_DEFAULTS, tailText } from './lib.mjs';
@@ -1107,6 +1108,16 @@ export function composeBrief(
           'This checkout is the card branch from an earlier run, including a timeout checkpoint. Finish the task on top of it.',
         ]
       : []),
+    ...(t.coderLoop === true
+      ? [
+          `- When the task is finished, print ${COMPLETION_MARKER} on its own line. The runner treats that marker as the end of this pass.`,
+        ]
+      : []),
+    ...(t.coderLoop === true && t.freshPass
+      ? [
+          `This is fresh pass ${Number.isInteger(Number(t.loopPass)) && Number(t.loopPass) > 1 ? Number(t.loopPass) : 2}. Continue from the checkout and the card state. Do not rely on an earlier transcript.`,
+        ]
+      : []),
     existing
       ? '- Work only in the current directory (the checkout). Never run git commit, git push, gh, or anything that publishes to GitHub: the runner commits and pushes this branch with a normal push. Do not push any branch, including this one, and do not force-push. Do not write patch files or copies outside the allowed paths to move commits onto another branch.'
       : '- Work only in the current directory (the checkout). Never run git commit, git push, gh, or anything that publishes to GitHub: the runner commits and opens the PR. Do not push any branch, including this one.',
@@ -1300,6 +1311,82 @@ export function revertAll(repoDir) {
   gitLocal(repoDir, ['clean', '-fdq']);
 }
 
+function safeRepoPath(repoDir, file) {
+  if (
+    typeof file !== 'string' ||
+    !file ||
+    file.includes('\0') ||
+    file.startsWith('/') ||
+    file.split('/').includes('..')
+  )
+    return null;
+  const root = path.resolve(repoDir);
+  const abs = path.resolve(root, file);
+  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
+  return abs;
+}
+
+/**
+ * Capture every uncommitted and untracked path, including content, so a later
+ * restore can put the tree back even when a reviewer edits a file that was
+ * already dirty.
+ */
+export function snapshotWorktree(repoDir) {
+  const entries = [];
+  for (const file of [...new Set(statusFiles(repoDir))]) {
+    const abs = safeRepoPath(repoDir, file);
+    if (!abs) continue;
+    try {
+      const st = fs.lstatSync(abs);
+      if (st.isSymbolicLink()) {
+        entries.push({ path: file, kind: 'symlink', target: fs.readlinkSync(abs) });
+      } else if (st.isFile()) {
+        entries.push({
+          path: file,
+          kind: 'file',
+          mode: st.mode & 0o777,
+          content: fs.readFileSync(abs),
+        });
+      } else {
+        entries.push({ path: file, kind: 'missing' });
+      }
+    } catch {
+      entries.push({ path: file, kind: 'missing' });
+    }
+  }
+  return { entries };
+}
+
+/** Put the checkout back to a snapshotWorktree() capture. Reviewer edits are discarded. */
+export function restoreWorktree(repoDir, snapshot) {
+  revertAll(repoDir);
+  for (const entry of Array.isArray(snapshot?.entries) ? snapshot.entries : []) {
+    const abs = safeRepoPath(repoDir, entry?.path);
+    if (!abs) continue;
+    if (entry.kind === 'missing') {
+      fs.rmSync(abs, { force: true });
+      continue;
+    }
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.rmSync(abs, { force: true, recursive: true });
+    if (entry.kind === 'symlink') {
+      try {
+        fs.symlinkSync(entry.target, abs);
+      } catch {
+        /* best effort: a leftover path is removed on the next restore */
+      }
+      continue;
+    }
+    if (entry.kind !== 'file' || !Buffer.isBuffer(entry.content)) continue;
+    fs.writeFileSync(abs, entry.content);
+    try {
+      fs.chmodSync(abs, entry.mode ?? 0o644);
+    } catch {
+      /* mode restore is best effort */
+    }
+  }
+}
+
 // ---------------------------------------------------------------- run report (hub-card-report.v1, HAK-PM PM2)
 // A coder may end its run by writing `.axle/report.md` in the checkout: one paragraph, `### Done`, `### Verified`,
 // `### Learned`, `### Next`, `RESULT:` (PRD hub-admin-kit 6.11.1). The runner takes the file out of the checkout
@@ -1407,11 +1494,15 @@ function launchCoder({
   vars = {},
   briefDir = process.env.RUNNER_BRIEF_DIR || process.env.HOME || '/tmp',
   playbooksEnabled,
+  briefOverride = null,
 }) {
   fs.mkdirSync(briefDir, { recursive: true });
   const briefFile = path.join(briefDir, `brief-${String(claim.id || 'run').slice(0, 8)}.md`);
   const tests = discoverTestCommands(repoDir);
-  const brief = composeBrief(claim, { tests, playbooksEnabled, env: env ?? process.env });
+  const brief =
+    typeof briefOverride === 'string' && briefOverride.trim()
+      ? briefOverride
+      : composeBrief(claim, { tests, playbooksEnabled, env: env ?? process.env });
   fs.writeFileSync(briefFile, brief, { encoding: 'utf8', mode: 0o600 });
   // The hook lives in a private config dir, not the checkout, so it cannot be committed.
   // OpenClaw does not read CLAUDE_CONFIG_DIR; the same dir is still written so the Claude
@@ -1474,6 +1565,7 @@ export function runCoder({
   vars = {},
   briefDir = process.env.RUNNER_BRIEF_DIR || process.env.HOME || '/tmp',
   playbooksEnabled,
+  briefOverride = null,
 }) {
   const launched = launchCoder({
     repoDir,
@@ -1483,6 +1575,7 @@ export function runCoder({
     vars,
     briefDir,
     playbooksEnabled,
+    briefOverride,
   });
   let r;
   try {
@@ -1519,6 +1612,7 @@ export async function runCoderWatched({
   onBrief = null,
   spawnImpl = spawn,
   abortSignal = null,
+  briefOverride = null,
 } = {}) {
   const launched = launchCoder({
     repoDir,
@@ -1528,6 +1622,7 @@ export async function runCoderWatched({
     vars,
     briefDir,
     playbooksEnabled,
+    briefOverride,
   });
   if (typeof onBrief === 'function') {
     try {
@@ -1638,6 +1733,7 @@ export function composeReport({
   partial = false,
   verifyRan = [],
   runReport = null,
+  review = null,
 } = {}) {
   const t = claim.task || {};
   const briefLine = String(t.brief || '')
@@ -1682,6 +1778,17 @@ export function composeReport({
     `Spend: ${spend}${claim.llm?.alias ? ` (LiteLLM key \`${claim.llm.alias}\`)` : ''}`,
     `Coder: ${coder.timedOut ? 'timed out' : coder.status === 0 ? 'exit 0' : `exit ${coder.status}`}${claim.llm?.model ? ` · model alias \`${claim.llm.model}\`` : ''}`,
     ...(coderText ? ['', 'Coder report:', '', coderText] : []),
+    ...(review && typeof review === 'object'
+      ? [
+          '',
+          'Typed review:',
+          `Score: ${review.score ?? 'n/a'}`,
+          String(review.summary || ''),
+          ...(Array.isArray(review.blockingFindings) && review.blockingFindings.length
+            ? review.blockingFindings.map((finding) => `- ${finding}`)
+            : ['No blocking findings.']),
+        ]
+      : []),
     ...(claim.card && !String(claim.body || '').includes(claim.card)
       ? [`Card: ${claim.card}`]
       : []),
