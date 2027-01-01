@@ -26,6 +26,37 @@ import type { TenantCreds } from './tenants.js';
 const BASE_URL = 'https://api.mercury.com/api/v1';
 const TIMEOUT_MS = 30000;
 
+/** A path segment the WHATWG URL parser treats as . or .. (also %2e forms). */
+function isDotSegment(seg: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(seg);
+  } catch {
+    decoded = seg;
+  }
+  return decoded === '.' || decoded === '..';
+}
+
+/**
+ * The path part of a request target, read before URL parsing: new URL() and fetch both
+ * resolve . and .. segments, so the check has to look at the original text.
+ */
+function rawPathname(target: string): string {
+  const m = /^https?:\/\/[^/?#]*([^?#]*)/i.exec(target);
+  return m ? (m[1] ?? '') : (target.split(/[?#]/, 1)[0] ?? '');
+}
+
+/** fetch resolves . and .. before sending; refuse those segments even after encoding. */
+export function assertNoDotSegments(target: string): void {
+  if (
+    rawPathname(target)
+      .split(/[\\/]/)
+      .some((seg) => seg !== '' && isDotSegment(seg))
+  ) {
+    throw new Error('refusing a Mercury path with a . or .. segment; no Mercury call was made');
+  }
+}
+
 function authHeader(creds: TenantCreds): string {
   return `Bearer ${creds.token}`;
 }
@@ -36,6 +67,7 @@ async function mercuryFetch(
   init: { method?: string; searchParams?: Record<string, string> } = {},
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
 ): Promise<any> {
+  assertNoDotSegments(path);
   const url = new URL(`${BASE_URL}${path}`);
   for (const [k, v] of Object.entries(init.searchParams ?? {})) {
     if (v != null && v !== '') url.searchParams.set(k, v);

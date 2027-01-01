@@ -29,6 +29,37 @@ export { SafetyError } from './policy.js';
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 const TOKEN_SKEW_MS = 60_000;
 
+/** A path segment the WHATWG URL parser treats as . or .. (also %2e forms). */
+function isDotSegment(seg: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(seg);
+  } catch {
+    decoded = seg;
+  }
+  return decoded === '.' || decoded === '..';
+}
+
+/**
+ * The path part of a request target, read before URL parsing: new URL() and fetch both
+ * resolve . and .. segments, so the check has to look at the original text.
+ */
+function rawPathname(target: string): string {
+  const m = /^https?:\/\/[^/?#]*([^?#]*)/i.exec(target);
+  return m ? (m[1] ?? '') : (target.split(/[?#]/, 1)[0] ?? '');
+}
+
+/** fetch resolves . and .. before sending; refuse those segments even after encoding. */
+export function assertNoDotSegments(target: string): void {
+  if (
+    rawPathname(target)
+      .split(/[\\/]/)
+      .some((seg) => seg !== '' && isDotSegment(seg))
+  ) {
+    throw new SafetyError('refusing a Graph path with a . or .. segment; no Graph call was made');
+  }
+}
+
 type CachedToken = { accessToken: string; expiresAtMs: number };
 
 const tokenCache = new Map<string, CachedToken>();
@@ -125,6 +156,7 @@ export async function graphFetch(
 ): Promise<Response> {
   const maxRetries = init.maxRetries ?? 3;
   const { maxRetries: _drop, ...reqInit } = init;
+  assertNoDotSegments(path);
   const url =
     path.startsWith('http://') || path.startsWith('https://')
       ? path
