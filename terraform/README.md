@@ -34,8 +34,8 @@ terraform/
       _template/            root composition, sizing profiles, bootstrap/ for the state account, mocked-provider tests
 ```
 
-`gcp/` currently ships only `modules/`; no GCP environment root ships in this
-repository. Operators supply their own GCP environment root outside this tree
+`gcp/` currently ships only `modules/`. Operators supply their own GCP
+environment root (not shipped in this repository) under `gcp/envs/<env>/`
 (a GCP environment root template is tracked in
 [#407](https://github.com/brightwire-ai/axle/issues/407)).
 

@@ -103,7 +103,7 @@ variable "hub_kms_key_ids" {
 }
 
 variable "hub_bucket_retention" {
-  description = "Retention policy per hub bucket beyond the audit default (audit keeps audit_retention_days / lock_audit_retention): days and locked. The chat-backups hub bucket (the daily pg_dump of the hub chat database) sets 365 days. IRREVERSIBLE: a locked policy can only be extended, and the bucket cannot be deleted until every object has aged out of it — locking is Casey's call, never a Terraform default, so every entry ships locked = false."
+  description = "Retention policy per hub bucket beyond the audit default (audit keeps audit_retention_days / lock_audit_retention): days and locked. The chat-backups hub bucket (the daily pg_dump of the hub chat database) sets 365 days. IRREVERSIBLE: a locked policy can only be extended, and the bucket cannot be deleted until every object has aged out of it — locking is an operator decision, never a Terraform default, so every entry ships locked = false."
   type = map(object({
     days   = number
     locked = bool

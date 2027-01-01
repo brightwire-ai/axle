@@ -24,7 +24,7 @@ personas which server and where; the hub's tenant list and the tenant's
 
 ## 2. Google Workspace spoke (`gdrive`) — needs-apply checklist
 
-Every step below is a human (Casey) action or a fleet PR; none is done by a
+Every step below is a human operator action or a fleet PR; none is done by a
 persona. Names use the tenant slug `<slug>` and the hub project `<project>`.
 
 The grant shape for that Drive account, and for the Gmail account in section
@@ -49,8 +49,8 @@ spec, and the operator steps are in
      project, `gdrive-<slug>@<project>.iam.gserviceaccount.com`, no key, that
      the server identity `mcp-gdrive@<project>.iam.gserviceaccount.com` may sign
      as (`roles/iam.serviceAccountTokenCreator`). Terraform creates both: add
-     the slug to `delegation_accounts.gdrive` in the `example-cloud` env
-     (`gdrive` must be in `mcp_servers`); the output
+     the slug to `delegation_accounts.gdrive` in the operator-supplied GCP
+     environment root (`gdrive` must be in `mcp_servers`); the output
      `delegation_account_emails["gdrive/<slug>"]` is the e-mail. Needs-apply
      PR with a named applier. Then either share the Drive folder
      with the service account's email (Editor) and set no `DWD_SUBJECT`, or
@@ -111,13 +111,13 @@ spec, and the operator steps are in
    (spoke-base >= 0.3.9: skills `google-drive`, `google-docs`, `google-sheets`;
    a non-empty `pack.groups` replaces the profile default, so keep `office`
    where the profile had it).
-7. **Pack permissions (Casey, tenant pack PR).** A persona calls its own client
+7. **Pack permissions (operator, tenant pack PR).** A persona calls its own client
    `gdrive-<persona>/*`; the tenant pack's `personas[].tools.allow` must list it
    (agent-packs `validate-pack.py` refuses cross-persona entries). Example for
    an owner persona:
    ```yaml
    tools:
-     allow: [..., "gdrive-francisco-finance/*"]
+     allow: [..., "gdrive-finance/*"]
    ```
    Personas that only read may list the four read tools instead of `/*`.
 8. **Canary (acceptance C24 (3)).** From the canary gateway pod
@@ -139,8 +139,8 @@ Unlike Drive it always needs domain-wide delegation, because it reads a
 user's mailbox.
 
 1. **Identity.** Add the slug to `delegation_accounts.gmail` in the
-   `example-cloud` Terraform env (`gmail` must be in `mcp_servers`); the
-   apply creates `gmail-<slug>@<project>.iam.gserviceaccount.com` with
+   operator-supplied GCP environment root (`gmail` must be in `mcp_servers`);
+   the apply creates `gmail-<slug>@<project>.iam.gserviceaccount.com` with
    tokenCreator for `mcp-gmail@`. Needs-apply PR with a named applier.
 2. **Workspace admin.** In the tenant's Google Workspace Admin console
    (Security -> API controls -> Domain-wide delegation), authorize the OAuth

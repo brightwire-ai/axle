@@ -219,7 +219,7 @@ variable "tenant_planka_personas" {
 }
 
 variable "hub_planka_personas" {
-  description = "Hub Planka persona identities (axle modules/planka identities in the hub): hub pack persona ids whose keys the identities hook mints, running as KSA hub/gateway (hub-gateway@). Non-empty grants hub-gateway@ secretVersionAdder + viewer on int--planka--hub--* and payload access on exactly int--planka--hub--API_KEY (the hook's tenant-key guard). Personas whose existing key is kept (module identities.keepKeys, e.g. main = carlos) need not be listed. Containers come from the env's secrets module."
+  description = "Hub Planka persona identities (axle modules/planka identities in the hub): hub pack persona ids whose keys the identities hook mints, running as KSA hub/gateway (hub-gateway@). Non-empty grants hub-gateway@ secretVersionAdder + viewer on int--planka--hub--* and payload access on exactly int--planka--hub--API_KEY (the hook's tenant-key guard). Personas whose existing key is kept (module identities.keepKeys, e.g. main = hub-ops) need not be listed. Containers come from the env's secrets module."
   type        = list(string)
   default     = []
 }
