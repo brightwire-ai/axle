@@ -14,7 +14,8 @@ function isPublicClientPath(pathname: string | null): boolean {
 /**
  * Watches open browser tabs via NextAuth's session poll (window focus + 5 min interval).
  * Because `/api/auth/session` is excluded from middleware activity sliding, polling detects
- * idle/max expiry and redirects back to `/auth/signin` without keeping the session alive.
+ * idle/max expiry and sends the tab through `/api/auth/session-expired` so stale
+ * Auth.js cookies are cleared before `/auth/signin`.
  */
 function SessionExpiryWatcher() {
   const { status } = useSession();
@@ -32,7 +33,9 @@ function SessionExpiryWatcher() {
     redirectedRef.current = true;
     const search = typeof window !== 'undefined' ? window.location.search : '';
     const callbackUrl = `${pathname}${search}`;
-    window.location.assign(`/auth/signin?callbackUrl=${encodeURIComponent(callbackUrl)}`);
+    window.location.assign(
+      `/api/auth/session-expired?callbackUrl=${encodeURIComponent(callbackUrl)}`,
+    );
   }, [status, pathname]);
 
   return null;

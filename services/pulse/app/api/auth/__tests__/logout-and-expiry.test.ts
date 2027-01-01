@@ -78,6 +78,33 @@ describe('GET /api/auth/federated-logout', () => {
     expect(res.cookies.get('authjs.session-token.0')?.maxAge).toBe(0);
   });
 
+  it('ends the Pulse session after Chat-initiated federated logout', async () => {
+    jwtMock.tokens['__Secure-authjs.session-token'] = {
+      idToken: 'id-tok-https',
+      sessionMaxExpiresAt: Date.now() + 3_600_000,
+      lastActivityAt: Date.now() - 1_000,
+    };
+    const logout = await federatedLogout(
+      new Request('http://pulse:3000/api/auth/federated-logout', {
+        headers: { cookie: '__Secure-authjs.session-token=tok' },
+      }),
+    );
+    expect(logout.status).toBe(302);
+    expect(logout.cookies.get('__Secure-authjs.session-token')?.maxAge).toBe(0);
+    expect(logout.cookies.get('authjs.session-token')?.maxAge).toBe(0);
+
+    jwtMock.tokens = {};
+    const expired = await sessionExpired(
+      new Request('http://pulse:3000/api/auth/session-expired?callbackUrl=%2Fmodels', {
+        headers: { cookie: '' },
+      }),
+    );
+    expect(expired.status).toBe(302);
+    expect(expired.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fmodels',
+    );
+  });
+
   it('falls back to authjs.session-token when the secure cookie is absent', async () => {
     jwtMock.tokens['authjs.session-token'] = { idToken: 'id-tok-http' };
     const res = await federatedLogout(new Request('http://pulse:3000/api/auth/federated-logout'));
@@ -175,6 +202,27 @@ describe('GET /api/auth/session-expired', () => {
     expect(res.headers.get('location')).toBe('https://hub-pulse.example.test/models');
     expect(res.cookies.get('__Secure-authjs.session-token')).toBeUndefined();
     expect(res.cookies.get('authjs.session-token')).toBeUndefined();
+  });
+
+  it('clears stale cookies when SessionExpiryWatcher sends the tab through session-expired', async () => {
+    jwtMock.tokens['__Secure-authjs.session-token'] = {
+      sessionMaxExpiresAt: Date.now() - 1,
+      lastActivityAt: Date.now() - 1_000,
+    };
+    const res = await sessionExpired(
+      new Request('http://pulse:3000/api/auth/session-expired?callbackUrl=%2Fmodels%3Ftab%3Dhub', {
+        headers: {
+          cookie: '__Secure-authjs.session-token.0=aaa; __Secure-authjs.session-token.1=bbb',
+        },
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fmodels%3Ftab%3Dhub',
+    );
+    expect(res.cookies.get('__Secure-authjs.session-token.0')?.maxAge).toBe(0);
+    expect(res.cookies.get('__Secure-authjs.session-token.1')?.maxAge).toBe(0);
+    expect(res.cookies.get('__Secure-authjs.session-token')?.maxAge).toBe(0);
   });
 
   it('rejects unsafe callbackUrl values and falls back to /', async () => {

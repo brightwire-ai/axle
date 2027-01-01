@@ -40,6 +40,7 @@ PY
 HUB_VALUES="$REPO_DIR/fleet-template/bootstrap/values/hub-chat.yaml"
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set 'hub.frameAncestors[0]=https://pulse.hub.example.test' \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
@@ -95,7 +96,7 @@ want = {
     "OAUTH_CLIENT_ID": "hub-chat",
     "OAUTH_AUTO_REDIRECT": "true",
     "ENABLE_OAUTH_BACKCHANNEL_LOGOUT": "true",
-    "WEBUI_AUTH_SIGNOUT_REDIRECT_URL": "https://auth.example.test/realms/hub/protocol/openid-connect/logout?client_id=hub-chat&post_logout_redirect_uri=https%3A%2F%2Fchat.hub.example.test",
+    "WEBUI_AUTH_SIGNOUT_REDIRECT_URL": "https://pulse.hub.example.test/api/auth/federated-logout",
     "ENABLE_OAUTH_ROLE_MANAGEMENT": "true",
     "OAUTH_ROLES_CLAIM": "groups",
     "OAUTH_ALLOWED_ROLES": "hub-admins",
@@ -185,6 +186,7 @@ PY
 # 3. Default frameAncestors (empty) emits frame-ancestors 'self' only.
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
   --set sidecar.backupBucket=example-hub-backups \
@@ -196,6 +198,7 @@ assert_grep "value: \"frame-ancestors 'self'\"" "$tmp/hub-default-csp.yaml" "def
 hub_render() {
   "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
     --set module.hostname=chat.hub.example.test \
+    --set hub.pulsePublicUrl=https://pulse.hub.example.test \
     --set platform.keycloak.url=https://auth.example.test \
     --set database.host=10.0.0.5 \
     --set sidecar.backupBucket=example-hub-backups \
@@ -216,9 +219,14 @@ grep -q 'offline' "$tmp/err" || fail "expected offline error: $(cat "$tmp/err")"
 grep -q 'maxSessionSeconds' "$tmp/err" || fail "expected maxSessionSeconds error: $(cat "$tmp/err")"
 ! hub_render --set 'hub.signOutRedirectUrl=http://insecure.example.test/logout' || fail "insecure signOutRedirectUrl must fail"
 grep -q 'hub.signOutRedirectUrl' "$tmp/err" || fail "expected hub.signOutRedirectUrl error: $(cat "$tmp/err")"
+! hub_render --set hub.pulsePublicUrl= || fail "empty hub.pulsePublicUrl must fail"
+grep -q 'hub.pulsePublicUrl' "$tmp/err" || fail "expected hub.pulsePublicUrl error: $(cat "$tmp/err")"
+! hub_render --set 'hub.pulsePublicUrl=http://pulse.hub.example.test' || fail "insecure hub.pulsePublicUrl must fail"
+grep -q 'hub.pulsePublicUrl' "$tmp/err" || fail "expected hub.pulsePublicUrl error: $(cat "$tmp/err")"
 # Valid explicit hub.signOutRedirectUrl override renders WEBUI_AUTH_SIGNOUT_REDIRECT_URL.
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set hub.signOutRedirectUrl=https://pulse.example.test/api/auth/federated-logout \
+  --set hub.pulsePublicUrl= \
   --set module.hostname=chat.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
@@ -237,6 +245,7 @@ PY
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set sso.autoRedirect=false \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
   --set sidecar.backupBucket=example-hub-backups \
@@ -298,6 +307,7 @@ PY
 hub_report_render() {
   "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
     --set module.hostname=chat.hub.example.test \
+    --set hub.pulsePublicUrl=https://pulse.hub.example.test \
     --set platform.keycloak.url=https://auth.example.test \
     --set database.host=10.0.0.5 \
     --set 'network.database.cidrs[0]=10.0.0.5/32' \
@@ -360,6 +370,7 @@ grep -q 'pollIntervalSeconds' "$tmp/err" || fail "expected pollIntervalSeconds e
 
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
   --set sidecar.backupBucket=example-hub-backups \
@@ -385,6 +396,7 @@ PY
 
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
   --set 'network.database.cidrs[0]=10.0.0.5/32' \
@@ -447,6 +459,7 @@ printf -- '-----BEGIN CERTIFICATE-----\nMIIBsampleNotARealCertificate\n-----END 
   --set tenant.azure.clientId=11111111-1111-1111-1111-111111111111 \
   --set secrets.azure.tenantId=00000000-0000-0000-0000-000000000000 \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=psql-ax1-hub.postgres.database.azure.com \
   --set-file database.sslCa="$tmp/ca.pem" \

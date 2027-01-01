@@ -353,8 +353,13 @@ hub:
   maxSessionSeconds: 43200
   # Optional https:// origins allowed to frame hub Chat (e.g. hub Pulse origin).
   frameAncestors: []
+  # Hub Pulse public origin (https://<pulse-host>). Required in hub mode unless
+  # signOutRedirectUrl is set. Chat sign-out defaults to
+  # <pulsePublicUrl>/api/auth/federated-logout so Pulse cookies are cleared and
+  # Keycloak SSO ends with the Pulse id_token_hint.
+  pulsePublicUrl: ""
   # Optional post-signout redirect URL (WEBUI_AUTH_SIGNOUT_REDIRECT_URL).
-  # Empty defaults to Keycloak end_session_endpoint with client_id and post_logout_redirect_uri.
+  # Empty defaults to hub.pulsePublicUrl + /api/auth/federated-logout.
   signOutRedirectUrl: ""
   controlApi:
     # Namespace of control-api; empty = platform.namespace.

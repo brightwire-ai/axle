@@ -21,6 +21,10 @@ hub:
   # Must be <= hubRealm.ssoSessionIdleTimeout (43200 s = 12 h by default).
   sessionExpiresIn: 12h
   maxSessionSeconds: 43200
+  # Hub Pulse public origin. Required: Chat sign-out defaults to
+  # <pulsePublicUrl>/api/auth/federated-logout, which clears the Pulse session
+  # and then ends Keycloak SSO. Fill in https://<pulse-host> before enabling.
+  # pulsePublicUrl: "https://<pulse-host>"
   # Add the hub Pulse origin (https://<pulse-host>) to allow framing hub Chat from hub Pulse.
   frameAncestors: []
   controlApi:

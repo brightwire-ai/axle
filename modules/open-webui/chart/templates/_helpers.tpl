@@ -227,9 +227,21 @@ axle #96) and false on spokes.
 {{- end -}}
 
 {{/*
+hub.pulsePublicUrl: https:// origin of Hub Pulse, no path, credentials, or
+whitespace. Required in hub mode unless hub.signOutRedirectUrl is set.
+*/}}
+{{- define "module.hubPulsePublicUrl" -}}
+{{- $url := trimSuffix "/" (toString (.Values.hub.pulsePublicUrl | default "")) -}}
+{{- if not (regexMatch "^https://[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?$" $url) -}}
+{{- fail (printf "hub.pulsePublicUrl must be an https:// origin without path (got %q)" $url) -}}
+{{- end -}}
+{{- $url -}}
+{{- end -}}
+
+{{/*
 WEBUI_AUTH_SIGNOUT_REDIRECT_URL for hub Chat: validates explicit https:// URL
-without embedded credentials or whitespace/quotes; defaults to Keycloak's
-end_session_endpoint returning to the Hub Chat origin.
+without embedded credentials or whitespace/quotes; defaults to Hub Pulse
+/api/auth/federated-logout so Chat sign-out also ends the Pulse session.
 */}}
 {{- define "module.hubSignOutRedirectUrl" -}}
 {{- $override := toString (.Values.hub.signOutRedirectUrl | default "") -}}
@@ -239,7 +251,7 @@ end_session_endpoint returning to the Hub Chat origin.
 {{- end -}}
 {{- $override -}}
 {{- else -}}
-{{- printf "%s/protocol/openid-connect/logout?client_id=%s&post_logout_redirect_uri=%s" (include "module.issuer" .) (.Values.sso.clientId | urlquery) ((include "module.baseUrl" .) | urlquery) -}}
+{{- printf "%s/api/auth/federated-logout" (include "module.hubPulsePublicUrl" .) -}}
 {{- end -}}
 {{- end -}}
 

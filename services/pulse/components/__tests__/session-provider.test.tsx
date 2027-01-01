@@ -60,7 +60,9 @@ describe('SessionProvider expiry watcher', () => {
     expect(state.providerProps?.refetchOnWindowFocus).toBe(true);
     expect(state.providerProps?.refetchInterval).toBe(300);
     expect(assign).toHaveBeenCalledTimes(1);
-    expect(assign).toHaveBeenCalledWith('/auth/signin?callbackUrl=%2Fmodels%3Ftab%3Dhub');
+    expect(assign).toHaveBeenCalledWith(
+      '/api/auth/session-expired?callbackUrl=%2Fmodels%3Ftab%3Dhub',
+    );
   });
 
   it('does not redirect on /auth/signin or while loading or authenticated', async () => {
