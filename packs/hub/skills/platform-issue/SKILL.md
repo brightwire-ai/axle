@@ -155,13 +155,13 @@ control_api_request {
 }
 ```
 
-Allowed only on an issue attributed to this deployment—`src:hub` plus a
-private `issue_caller_links` link (`from` or `affects`), generic `from:hub`
-or `affects:hub` for `hub`, or legacy `from:<this deployment>` /
-`affects:<this deployment>` labels on an unmigrated issue (`src:hub` alone
-does not grant access, and link-store failures fail closed for non-hub
-attribution)—and only when the platform hub allows this deployment as a
-comment caller. Five comments a day per deployment. You cannot
+Allowed only on an issue attributed to this deployment, and only when the
+platform hub allows this deployment as a comment caller. Attribution requires
+`src:hub` plus a private `issue_caller_links` link (`from` or `affects`),
+generic `from:hub` or `affects:hub` for `hub`, or legacy
+`from:<this deployment>` / `affects:<this deployment>` labels on an unmigrated
+issue (`src:hub` alone does not grant access, and link-store failures fail
+closed for non-hub attribution). Five comments a day per deployment. You cannot
 close, reopen, relabel, assign or edit an issue: a person closes it. When the
 comment is refused, put the evidence on the hub ticket instead.
 
