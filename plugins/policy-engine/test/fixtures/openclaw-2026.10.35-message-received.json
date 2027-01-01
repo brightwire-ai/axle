@@ -1,0 +1,86 @@
+{
+  "runtime": "openclaw@2026.10.35",
+  "source": "Captured from the pinned package mappers deriveInboundMessageHookContext, toPluginMessageReceivedEvent, and toPluginMessageContext. Event type PluginHookMessageReceivedEvent; context type PluginHookMessageContext. sessionKey is optional on both. Context has no sessionId and no channelContext. In a group, event.from is the conversation, not the participant; senderId identifies the participant.",
+  "withSession": {
+    "event": {
+      "content": "please audit the fleet",
+      "timestamp": 1735660800000,
+      "senderId": "example-user",
+      "messageId": "msg-1001",
+      "sessionKey": "agent:main:msteams:channel:room-1",
+      "metadata": {
+        "to": "msteams:channel:room-1",
+        "provider": "msteams",
+        "surface": "msteams",
+        "originatingChannel": "msteams",
+        "originatingTo": "msteams:channel:room-1",
+        "messageId": "msg-1001",
+        "senderId": "example-user",
+        "senderName": "Example User"
+      },
+      "from": "msteams:example-user"
+    },
+    "context": {
+      "channelId": "msteams",
+      "accountId": "default",
+      "conversationId": "msteams:channel:room-1",
+      "sessionKey": "agent:main:msteams:channel:room-1",
+      "messageId": "msg-1001",
+      "senderId": "example-user"
+    }
+  },
+  "withoutSession": {
+    "event": {
+      "content": "queued follow-up",
+      "timestamp": 1735660860000,
+      "senderId": "example-user",
+      "messageId": "msg-1002",
+      "metadata": {
+        "to": "msteams:channel:room-1",
+        "provider": "msteams",
+        "surface": "msteams",
+        "originatingChannel": "msteams",
+        "originatingTo": "msteams:channel:room-1",
+        "messageId": "msg-1002",
+        "senderId": "example-user"
+      },
+      "from": "msteams:example-user"
+    },
+    "context": {
+      "channelId": "msteams",
+      "accountId": "default",
+      "conversationId": "msteams:channel:room-1",
+      "messageId": "msg-1002",
+      "senderId": "example-user"
+    }
+  },
+  "laterParticipant": {
+    "event": {
+      "content": "later participant note",
+      "timestamp": 1735660920000,
+      "senderId": "example-user-2",
+      "messageId": "msg-1003",
+      "sessionKey": "agent:main:msteams:channel:room-1",
+      "metadata": {
+        "to": "msteams:channel:room-1",
+        "provider": "msteams",
+        "surface": "msteams",
+        "channelName": "ops",
+        "originatingChannel": "msteams",
+        "originatingTo": "msteams:channel:room-1",
+        "messageId": "msg-1003",
+        "senderId": "example-user-2",
+        "senderName": "Example User Two"
+      },
+      "from": "msteams:channel:room-1"
+    },
+    "context": {
+      "channelId": "msteams",
+      "accountId": "default",
+      "conversationId": "msteams:channel:room-1",
+      "sessionKey": "agent:main:msteams:channel:room-1",
+      "messageId": "msg-1003",
+      "senderId": "example-user-2"
+    }
+  }
+}

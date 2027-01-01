@@ -14,6 +14,8 @@
  * Child cannot loosen parent caps.
  */
 
+const { mergeTurnReadBudgetConfigs } = require("./turn-read-budget-enforcer");
+
 const MIN_MERGE_KEYS = Object.freeze({
   tool_cap: Object.freeze(["max_calls"]),
   cost_budget: Object.freeze(["max_cost_usd"]),
@@ -154,11 +156,33 @@ function buildPolicyList(tiers) {
 
   // Collapse types with numeric min-merge to a single policy so stacked
   // identical counters (tool_cap) do not multi-increment per evaluate.
-  // Keep first occurrence position; merge non-cap fields from later copies lightly.
+  // Also collapse turn_read_budget entries in parent-to-child order
+  // (admin -> agent -> session) so a child cannot loosen a parent budget.
+  // sideEffectTools cannot reclassify remote reads, discovery, or metered shell tools.
+  const collectTurnBudgets = (tier) =>
+    Array.isArray(tier)
+      ? tier.filter((p) => p && typeof p === "object" && p.type === "turn_read_budget")
+      : [];
+  const turnBudgetEntries = [
+    ...collectTurnBudgets(admin),
+    ...collectTurnBudgets(agent),
+    ...collectTurnBudgets(session),
+  ];
+  const mergedTurnBudget = turnBudgetEntries.length
+    ? { type: "turn_read_budget", ...mergeTurnReadBudgetConfigs(turnBudgetEntries) }
+    : null;
+
   const collapsed = [];
   /** @type {Set<string>} */
   const seenMinMergeTypes = new Set();
+  let insertedTurnBudget = false;
   for (const p of flat) {
+    if (p && typeof p === "object" && p.type === "turn_read_budget") {
+      if (insertedTurnBudget) continue;
+      insertedTurnBudget = true;
+      collapsed.push(mergedTurnBudget);
+      continue;
+    }
     if (p && typeof p === "object" && typeof p.type === "string" && MIN_MERGE_KEYS[p.type]) {
       if (seenMinMergeTypes.has(p.type)) continue;
       seenMinMergeTypes.add(p.type);

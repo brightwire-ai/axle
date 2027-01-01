@@ -19,7 +19,18 @@
      A pack that names it does not path-load a second copy. */}}
 {{- $pluginPaths := list "/axle/plugins-builtin/policy-engine" "/axle/plugins-builtin/artifact-outbox" }}
 {{- $pluginAllow := list "policy-engine" "artifact-outbox" "document-extract" }}
-{{- $pluginEntries := dict "policy-engine" (dict "enabled" true "config" (dict "$include" "/axle/policy/policy.json")) "artifact-outbox" (dict "enabled" true "config" (dict "enabled" true)) }}
+{{- $turnBudgetEnabled := and .Values.policy.turnReadBudget .Values.policy.turnReadBudget.enabled }}
+{{- range (.Values.policy.adminPolicies | default list) }}
+{{- if and (kindIs "map" .) (eq (default "" .type) "turn_read_budget") }}
+{{- if not (hasKey . "defaultLimits") }}
+{{- fail "policy.adminPolicies turn_read_budget entries require defaultLimits" }}
+{{- end }}
+{{- $turnBudgetEnabled = true }}
+{{- end }}
+{{- end }}
+{{- $policyEntry := dict "enabled" true "config" (dict "$include" "/axle/policy/policy.json") }}
+{{- if $turnBudgetEnabled }}{{ $_ := set $policyEntry "hooks" (dict "allowConversationAccess" true) }}{{ end }}
+{{- $pluginEntries := dict "policy-engine" $policyEntry "artifact-outbox" (dict "enabled" true "config" (dict "enabled" true)) }}
 {{- $_ := set $pluginEntries "document-extract" (dict "enabled" true) }}
 {{- range .Values.pack.plugins }}
 {{- if eq . "codex" }}{{ fail "pack.plugins must not include codex; the gateway does not install @openclaw/codex" }}{{ end }}
@@ -664,6 +675,12 @@ data:
     {{- if .Values.policy.specialistRedirects }}
     {{- $_ := set $pol "specialistRedirects" true }}
     {{- $_ := set $pol "specialistsPath" (printf "%s/specialists.local.json5" $overlay) }}
+    {{- end }}
+    {{- if and .Values.policy.turnReadBudget .Values.policy.turnReadBudget.enabled }}
+    {{- if not (hasKey .Values.policy.turnReadBudget "defaultLimits") }}
+    {{- fail "policy.turnReadBudget.defaultLimits is required when policy.turnReadBudget.enabled is true" }}
+    {{- end }}
+    {{- $_ := set $pol "turnReadBudget" .Values.policy.turnReadBudget }}
     {{- end }}
     {{- $pol | toPrettyJson | nindent 4 }}
 {{- /* ---- pack-declared crons (plan C06; Fleet Operations Guide section 13): the applier and its settings.

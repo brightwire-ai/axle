@@ -649,3 +649,35 @@ describe('turn read budget: purity', () => {
     ledger.endTurn('never-seen');
   });
 });
+
+describe('turn read budget: releaseRepeatKey', () => {
+  it('releases pageKey and discoveryKey without refunding slots or clearing holds', () => {
+    const ledger = ledgerWith(2, 2);
+
+    assertAllowed(ledger.admit(read('turn-rel', { pageKey: 'p1' })));
+    ledger.releaseRepeatKey('turn-rel', { pageKey: 'p1' });
+    // Retry is charged as slot 2 rather than refused as repeated_page.
+    const retryRead = ledger.admit(read('turn-rel', { pageKey: 'p1' }));
+    assertAllowed(retryRead);
+    assert.equal(retryRead.counts.remoteReads, 2);
+
+    assertAllowed(ledger.admit(discover('turn-rel', { discoveryKey: 'd1' })));
+    ledger.releaseRepeatKey('turn-rel', { discoveryKey: 'd1' });
+    const retryDisc = ledger.admit(discover('turn-rel', { discoveryKey: 'd1' }));
+    assertAllowed(retryDisc);
+    assert.equal(retryDisc.counts.discovery, 2);
+
+    // Exhaustion still holds the turn, and releaseRepeatKey does not clear the hold.
+    assertDenied(ledger.admit(read('turn-rel', { pageKey: 'p2' })), 'read_budget_exhausted');
+    ledger.releaseRepeatKey('turn-rel', { pageKey: 'p1', discoveryKey: 'd1' });
+    assertDenied(ledger.admit(read('turn-rel', { pageKey: 'p1' })), 'turn_on_hold');
+    assert.equal(ledger.snapshot('turn-rel').counts.remoteReads, 2);
+    assert.equal(ledger.snapshot('turn-rel').counts.discovery, 2);
+
+    // Unknown turn or invalid input is a safe no-op.
+    ledger.releaseRepeatKey('missing-turn', { pageKey: 'p1' });
+    ledger.releaseRepeatKey('', { pageKey: 'p1' });
+    ledger.releaseRepeatKey('turn-rel', null);
+    ledger.releaseRepeatKey('turn-rel', []);
+  });
+});
