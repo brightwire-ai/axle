@@ -167,7 +167,11 @@ test('a runner brief on the control-api loopback gets the same Teams actor, and 
     method: 'GET',
     headers: { 'x-axle-actor': 'forged' },
   });
-  assert.equal(seen[1]['x-axle-actor'], 'forged', 'a non-loopback call is not rewritten');
+  assert.equal(
+    seen[1]['x-axle-actor'],
+    undefined,
+    'a caller-supplied actor on a non-loopback call is removed',
+  );
   close();
 });
 
@@ -460,9 +464,8 @@ test('a Teams channel site_preview_push ClientRequest carries the Microsoft user
   });
   assert.equal(
     outside.headers['x-axle-actor'],
-    // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
-    'msteams:' + OID,
-    'a non-loopback call is not rewritten',
+    undefined,
+    'a caller-supplied actor on a non-loopback call is removed',
   );
 
   I.beginLoopbackTool({
@@ -504,6 +507,114 @@ test('a forged persona header does not replace the session persona', () => {
   assert.equal(headers['x-axle-agent'], 'requester-persona');
   assert.equal(headers['x-axle-persona'], 'other-persona');
   I.endLoopbackTool({ toolCallId: 'dispatch' });
+});
+
+test('loopback spellings stamp the actor, and a non-loopback fetch drops a caller-supplied actor', async () => {
+  // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
+  I.persistTag(DM, 'msteams:' + OID, 'msteams');
+  const close = openTool(DM, 'loopback-spelling-tool');
+  const seen = [];
+  const transport = {
+    fetch: async (_url, init) => {
+      // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+      seen.push(init && init.headers);
+      return { ok: true };
+    },
+  };
+  assert.equal(
+    I.patchUndiciFetch({
+      requireBare: () => {
+        throw new Error("Cannot find module 'undici'");
+      },
+      loadTransport: () => ({
+        mod: transport,
+        resolved: '/opt/openclaw/lib/node_modules/openclaw/node_modules/undici/index.js',
+      }),
+    }),
+    true,
+  );
+  for (const url of [
+    'http://[::1]:8090/mcp/x',
+    'http://127.0.0.2:8090/mcp/x',
+    'http://localhost.:8090/mcp/x',
+  ]) {
+    await transport.fetch(url, {
+      method: 'POST',
+      headers: { 'x-axle-actor': 'forged' },
+    });
+  }
+  assert.equal(seen[0]['x-axle-actor'], OID);
+  assert.equal(seen[1]['x-axle-actor'], OID);
+  assert.equal(seen[2]['x-axle-actor'], OID);
+  await transport.fetch('https://example.com/mcp/x', {
+    method: 'GET',
+    headers: { 'x-axle-actor': 'forged', 'content-type': 'application/json' },
+  });
+  assert.equal(seen[3]['x-axle-actor'], undefined);
+  assert.equal(seen[3]['content-type'], 'application/json');
+  close();
+});
+
+test('http.get strips a caller-supplied actor off loopback and stamps a loopback call', () => {
+  // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
+  I.persistTag(DM, 'msteams:' + OID, 'msteams');
+  const close = openTool(DM, 'http-get-tool');
+  const seen = [];
+  function request(url, options, _cb) {
+    let opts = url;
+    // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+    if (typeof url === 'string' || (url && url.href)) {
+      opts = {
+        ...(options && typeof options === 'object' && typeof options !== 'function' ? options : {}),
+        href: typeof url === 'string' ? url : url.href,
+      };
+    }
+    // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+    seen.push(opts && opts.headers);
+    const req = {
+      end() {
+        return req;
+      },
+      write() {
+        return true;
+      },
+      on() {
+        return req;
+      },
+    };
+    return req;
+  }
+  function get(url, options, cb) {
+    // Node's get closes over the module-internal request, not the exported one.
+    const req = request(url, options, cb);
+    req.end();
+    return req;
+  }
+  const mod = {
+    request,
+    get,
+    ClientRequest: function OrigCR(options) {
+      // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+      this.headers = options && options.headers;
+    },
+  };
+  assert.equal(I.patchHttpModule(mod), true);
+  assert.equal(mod.get.__litellmEndUserPatched, true);
+  mod.get({
+    hostname: 'upstream',
+    path: '/mcp/x',
+    headers: { 'x-axle-actor': 'forged', 'content-type': 'application/json' },
+  });
+  assert.equal(seen[0]['x-axle-actor'], undefined);
+  assert.equal(seen[0]['content-type'], 'application/json');
+  mod.get({
+    hostname: '127.0.0.1',
+    port: 8090,
+    path: '/mcp/x',
+    headers: { 'x-axle-actor': 'forged' },
+  });
+  assert.equal(seen[1]['x-axle-actor'], OID);
+  close();
 });
 
 test('identity is on the shared process slot so a later plugin copy sees the turn', () => {
