@@ -263,6 +263,25 @@ export class AuditStream {
   }
 
   /**
+   * The earliest repo.write row for one comment this actor created. Used to prove a hub
+   * caller may edit or delete that comment. Reads are repo.read and do not match.
+   */
+  async findRepoWriteByActor({ slug, actor, commentId, ops = ['comment'] }) {
+    const list = Array.isArray(ops) && ops.length ? ops.map(String) : ['comment'];
+    const { rows } = await this.pool.query(
+      `SELECT data FROM audit_events
+        WHERE slug = $1 AND event = 'repo.write'
+          AND actor = $2
+          AND data->>'commentId' = $3
+          AND data->>'op' = ANY($4::text[])
+        ORDER BY ts ASC
+        LIMIT 1`,
+      [slug, String(actor), String(commentId), list],
+    );
+    return rows[0]?.data || null;
+  }
+
+  /**
    * How many of the newest `limit` rows match `event`. `slug` omitted counts
    * every tenant. The event name is a bind parameter. `core` counts only rows
    * whose `data.core` is true (the F11 coreMergeSkipped count). `unverified`

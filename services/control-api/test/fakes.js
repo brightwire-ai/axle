@@ -110,6 +110,20 @@ export class FakeAudit {
     return hit?.data || null;
   }
 
+  /** Same lookup as AuditStream.findRepoWriteByActor, over the in-memory events. Oldest match. */
+  async findRepoWriteByActor({ slug, actor, commentId, ops = ['comment'] } = {}) {
+    const allowed = new Set(Array.isArray(ops) && ops.length ? ops : ['comment']);
+    const hit = this.events.find(
+      (e) =>
+        e.slug === slug &&
+        e.event === 'repo.write' &&
+        e.actor === actor &&
+        String(e.data?.commentId) === String(commentId) &&
+        allowed.has(e.data?.op),
+    );
+    return hit?.data || null;
+  }
+
   /** Same windowed count as AuditStream.countEvents, over the in-memory events. */
   async countEvents({
     event,
