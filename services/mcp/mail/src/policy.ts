@@ -223,7 +223,9 @@ export function matchesAnyPattern(address: string, patterns: string[]): string |
  */
 export function assertRecipientAllowed(
   address: string,
-  policy: Pick<MailPolicy, 'allowedRecipientDomains' | 'deniedRecipientPatterns'>,
+  policy: Pick<MailPolicy, 'allowedRecipientDomains' | 'deniedRecipientPatterns'> & {
+    allowedRecipientDomainsSource?: string;
+  },
   ownFromAddress: string,
 ): void {
   if (address === ownFromAddress.toLowerCase()) {
@@ -240,10 +242,10 @@ export function assertRecipientAllowed(
   if (policy.allowedRecipientDomains.length > 0) {
     const d = domainOf(address);
     const ok = policy.allowedRecipientDomains.some((a) => d === a || d.endsWith(`.${a}`));
-    if (!ok)
-      throw new SafetyError(
-        `recipient domain '${d}' is not on MAIL_ALLOWED_RECIPIENT_DOMAINS; refusing`,
-      );
+    if (!ok) {
+      const source = policy.allowedRecipientDomainsSource ?? 'MAIL_ALLOWED_RECIPIENT_DOMAINS';
+      throw new SafetyError(`recipient domain '${d}' is not on ${source}; refusing`);
+    }
   }
 }
 
@@ -253,7 +255,12 @@ export function assertRecipientAllowed(
 export function validateRecipients(
   to: unknown,
   cc: unknown,
-  policy: Pick<MailPolicy, 'allowedRecipientDomains' | 'deniedRecipientPatterns' | 'maxRecipients'>,
+  policy: Pick<
+    MailPolicy,
+    'allowedRecipientDomains' | 'deniedRecipientPatterns' | 'maxRecipients'
+  > & {
+    allowedRecipientDomainsSource?: string;
+  },
   ownFromAddress: string,
 ): { to: string[]; cc: string[] } {
   const toList = normalizeList(to, 'to');

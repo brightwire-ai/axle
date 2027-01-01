@@ -394,6 +394,30 @@ for bad in \
   ! render --set mcp.servers.sharepoint.enabled=true --set mcp.servers.sharepoint.image=$IMG --set 'mcp.servers.sharepoint.tenants[0]=example' \
     --set-json "mcp.servers.sharepoint.tenantPolicy=$bad" >/dev/null 2>&1 || fail "schema accepted sharepoint tenantPolicy $bad"
 done
+# mcp-mail: allowedRecipientDomains replaces the env list for that tenant; an empty array is
+# allowed (no extra domain limit). Shapes the server would refuse fail the render.
+render --set mcp.servers.mail.enabled=true --set mcp.servers.mail.image=$IMG --set 'mcp.servers.mail.tenants[0]=example' \
+  --set-json 'mcp.servers.mail.tenantPolicy={"example":{"allowedRecipientDomains":["example.test","sub.example.co.uk"]}}' > "$out" \
+  || fail "schema refused a mail tenantPolicy the server accepts"
+python3 - "$out" <<'PY'
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+cm = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ConfigMap"}["mcp-mail-tenant-policy"]
+assert json.loads(cm["data"]["example.json"]) == {"allowedRecipientDomains": ["example.test", "sub.example.co.uk"]}, cm["data"]
+c = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment"}["mcp-mail"]["spec"]["template"]["spec"]["containers"][0]
+assert {e["name"]: e.get("value") for e in c["env"]}["MCP_TENANT_POLICY_DIR"] == "/etc/mcp/tenant-policy"
+print("mail tenant policy ConfigMap and env ok")
+PY
+render --set mcp.servers.mail.enabled=true --set mcp.servers.mail.image=$IMG --set 'mcp.servers.mail.tenants[0]=example' \
+  --set-json 'mcp.servers.mail.tenantPolicy={"example":{"allowedRecipientDomains":[]}}' > "$out" \
+  || fail "schema refused an empty mail allowedRecipientDomains list"
+for bad in '{"example":{"allowedRecipientDomains":["*.example.test"]}}' \
+  '{"example":{"allowedRecipientDomains":["@example.test"]}}' \
+  '{"example":{"deniedRecipientDomains":["example.test"]}}' \
+  '{"example":{"allowedRecipientDomains":"example.test"}}'; do
+  ! render --set mcp.servers.mail.enabled=true --set mcp.servers.mail.image=$IMG --set 'mcp.servers.mail.tenants[0]=example' \
+    --set-json "mcp.servers.mail.tenantPolicy=$bad" >/dev/null 2>&1 || fail "schema accepted mail tenantPolicy $bad"
+done
 # Other servers take a free-form object per tenant (their own keys).
 render --set mcp.servers.planka.enabled=true --set mcp.servers.planka.image=$IMG --set 'mcp.servers.planka.tenants[0]=example' \
   --set-json 'mcp.servers.planka.tenantPolicy={"example":{"anything":1}}' > "$out"

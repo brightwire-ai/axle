@@ -20,6 +20,20 @@ the operator enables it, start a new message. Package contract: `tools.yaml`.
   and `int--mail--<slug>--FROM_NAME` (display name), mounted at
   `/etc/mcp/tenants/<slug>__<KEY>` and read at request time. Absence is not an
   error: the defaults apply. A malformed alias fails closed naming the entry.
+- Per-tenant recipient domains (`tenant-policy.ts`): the hub chart renders
+  `mcp.servers.mail.tenantPolicy.<slug>` into ConfigMap `mcp-mail-tenant-policy`,
+  mounted at `MCP_TENANT_POLICY_DIR` (`<slug>.json`), read per request. Key:
+  `allowedRecipientDomains` (array of bare domains; exact or subdomain match,
+  same as the env list). When that key is set, it **replaces**
+  `MAIL_ALLOWED_RECIPIENT_DOMAINS` for that tenant. An empty array means no
+  extra domain limit. A missing file, a file that omits the key, or no
+  `MCP_TENANT_POLICY_DIR` falls back to the env list, so current behaviour is
+  unchanged. Built-in deny rules (the tenant's own address, agent addresses,
+  machine senders) still apply first. A malformed file, unknown key, or
+  non-bare domain fails closed: `mail_send` and `mail_send_reply` refuse
+  without calling Mailgun, and `mail_status` reports the error. Other MCP
+  servers have no `deniedRecipientDomains` key; deny patterns stay on
+  `MAIL_DENIED_RECIPIENT_PATTERNS`.
 - Egress: `api.mailgun.net` / `api.eu.mailgun.net` (platform `internet:443`
   baseline). Request: `POST {MAILGUN_API_BASE}/v3/{domain}/messages`, HTTP Basic
   `api:<key>`, form fields `from`, `to` (repeatable), `cc`, `subject`, `text`,
@@ -30,7 +44,7 @@ the operator enables it, start a new message. Package contract: `tools.yaml`.
 
 | Tool | Tier | Notes |
 |---|---|---|
-| `mail_status` | read | slug, from address/name in effect, sending domain, `domainOverride`, `sendEnabled`, `newMessageEnabled`, remaining quota, `mailgunConfigured`; never the key. No upstream call (canary smoke tool). |
+| `mail_status` | read | slug, from address/name in effect, sending domain, `domainOverride`, `sendEnabled`, `newMessageEnabled`, remaining quota, `mailgunConfigured`, and the effective `allowedRecipientDomains` for the calling tenant; never the key. No upstream call (canary smoke tool). |
 | `mail_send_reply` | write | one `to` (the original sender), `subject` (`Re: ` prefixed unless present), `text`, `inReplyTo` (required), `references?`, `cc?`, `html?`. `Auto-Submitted: auto-replied`. References = inbound references + inReplyTo. |
 | `mail_send` | write | new message: `to[]`, `subject`, `text`, `cc?`, `html?`. Gated by `MAIL_NEW_MESSAGE_ENABLED` (fail closed). `Auto-Submitted: auto-generated`. |
 
@@ -53,7 +67,8 @@ burns quota or touches the network.
 | `MAIL_MAX_RECIPIENTS` | `5` | to + cc after de-duplication. |
 | `MAIL_MAX_BODY_CHARS` | `20000` | Cap on `text` and on `html`. |
 | `MAIL_MAX_SUBJECT_CHARS` | `255` | Cap on the final subject. |
-| `MAIL_ALLOWED_RECIPIENT_DOMAINS` | (empty = any) | CSV; exact or subdomain match. |
+| `MAIL_ALLOWED_RECIPIENT_DOMAINS` | (empty = any) | CSV; exact or subdomain match. Used when the tenant has no `allowedRecipientDomains` in its policy file. |
+| `MCP_TENANT_POLICY_DIR` | _(unset)_ | Directory of `<slug>.json` tenant policy files (`allowedRecipientDomains`). |
 | `MAIL_DENIED_RECIPIENT_PATTERNS` | built-in | CSV of address globs; default `<localpart>@*.<suffix>` (agent-to-agent loops; plus `<localpart>+*@<override>` in soak mode), `noreply@*`, `no-reply@*`, `mailer-daemon@*`, `postmaster@*`, `bounce*@*`. The tenant's own from address is always denied. |
 | `MCP_TENANT_CREDS_DIR` | (unset) | Directory of `<slug>__FROM_ADDRESS` / `<slug>__FROM_NAME`; env fallback `MAIL__<SLUG>__<KEY>`. |
 | `AXLE_TENANT_PUBLIC_KEY_FILE` / `AXLE_TENANT_PUBLIC_KEY` | (unset) | Gateway signature verification. |
