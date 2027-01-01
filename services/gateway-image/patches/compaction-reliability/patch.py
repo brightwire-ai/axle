@@ -73,7 +73,8 @@ def find_embedded(dist: str) -> str:
             real = os.path.realpath(path)
             if real in seen:
                 continue
-            src = open(path, encoding="utf-8", errors="replace").read()
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                src = handle.read()
             if EMBEDDED_OLD in src or EMBEDDED_APPLIED in src:
                 seen.add(real)
                 hits.append(path)
