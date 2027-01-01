@@ -62,10 +62,10 @@ governed gateway. Package contract: `tools.yaml` (tools with risk tiers; PRD 14)
 | `planka_archive_list` | write | Refuses while the list holds cards; otherwise sets `type: closed`, prefixes `[ARCHIVED yyyy-mm-dd]` and moves it after the last list. Does not delete; undo with `planka_update_list` |
 | `planka_create_label` | write | Label created on a board (palette color) |
 | `planka_update_label` | write | Label renamed or recolored, after the label is confirmed on `boardId` |
-| `planka_add_board_member` | write | Board member added or role changed (`editor` or `viewer`). Username or display name; email is refused. Planka has no board manager role |
-| `planka_remove_board_member` | write | Board member removed |
-| `planka_add_project_manager` | write | Project manager added (the manager role). Does not change the user's global Planka role |
-| `planka_remove_project_manager` | write | Project manager removed. Does not delete the user |
+| `planka_add_board_member` | identity | Board member added or role changed (`editor` or `viewer`). Username or display name; email is refused. Planka has no board manager role |
+| `planka_remove_board_member` | identity | Board member removed |
+| `planka_add_project_manager` | identity | Project manager added (the manager role). Does not change the user's global Planka role |
+| `planka_remove_project_manager` | identity | Project manager removed. Does not delete the user |
 | `planka_archive_board` | destructive | Refuses unless the EPIC `## STATE` reads `status: done`; renames with `[ARCHIVED yyyy-mm-dd]` (Planka has no board archive), never deletes. Approval record required by the gateway |
 | `planka_delete_card` | destructive | Card deleted. Approval record required by the gateway |
 | `planka_delete_list` | destructive | List deleted. Approval record required by the gateway. Archiving without deleting is `planka_archive_list` |

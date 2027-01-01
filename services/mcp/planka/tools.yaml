@@ -101,13 +101,13 @@ spec:
     - name: planka_update_label
       tier: write
     - name: planka_add_board_member
-      tier: write
+      tier: identity
     - name: planka_remove_board_member
-      tier: write
+      tier: identity
     - name: planka_add_project_manager
-      tier: write
+      tier: identity
     - name: planka_remove_project_manager
-      tier: write
+      tier: identity
     - name: deploy_seed_board
       tier: write
     - name: planka_archive_board
