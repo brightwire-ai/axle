@@ -46,8 +46,9 @@ upstream container images.
    the upstream notices. Component, version, source URL, and how to replace
    the library are in the LGPL section of [NOTICE](../../NOTICE).
 
-3. **PostgreSQL client libraries.** `psycopg` 3.3.10 and `psycopg-binary` 3.3.10
-   are `LGPL-3.0-only` (`services/memory-archive/requirements.txt`, extra `binary`).
+3. **PostgreSQL client libraries.** `psycopg` and `psycopg-binary` are
+   `LGPL-3.0-only` (`services/memory-archive/requirements.txt`, extra `binary`).
+   The audit pin was 3.3.10; NOTICE also lists 3.3.11.
    `psycopg2-binary` 2.9.13 is "LGPL with exceptions"
    (`services/rag-api/requirements.txt`). The PyPI walk of the other pinned
    Python trees found no further GPL, AGPL, LGPL, or SSPL package.
@@ -240,20 +241,24 @@ table repeats them so a later lockfile change cannot drop them silently.
 The LGPL record (component, version, license, upstream source URL, and
 how a user replaces the library) is the LGPL section of
 [NOTICE](../../NOTICE). Versions there are the lockfile or requirements
-pin. Source URLs are the repository or Project-URL Code field on the
-published package. `psycopg2-binary` was re-read on 2026-12-10 at the
-requirements pin 2.9.13. `psycopg` and `psycopg-binary` were re-read on
-2026-12-21 at the requirements pin 3.3.10.
+pin. NOTICE also lists sharp 0.35.6, libvips 1.3.5, and psycopg 3.3.11
+so a matching pin bump still finds those versions. Source URLs are the
+repository or Project-URL Code field on the published package.
+`psycopg2-binary` was re-read on 2026-12-10 at the requirements pin
+2.9.13. `psycopg` and `psycopg-binary` were re-read on 2026-12-21 at
+the requirements pin 3.3.10 and on 2026-12-30 at 3.3.11.
 
 What the images keep, checked against those published packages:
 
-- `@img/sharp-libvips-linux-x64` 1.2.4 and 1.3.3 ship `README.md` and no
-  `LICENSE` or `COPYING`. `README.md` is the licensing notice.
-  `versions.json` in those tarballs names libvips 8.17.3 and 8.18.6.
-  Tarballs read 2026-12-08 that ship `LICENSE`: `sharp` 0.34.5 and
-  0.35.4, and `@img/sharp-linux-x64`, `@img/sharp-win32-x64`, and
-  `@img/sharp-wasm32` at those versions. The win32 and wasm license
-  fields are `Apache-2.0 AND LGPL-3.0-or-later` and
+- `@img/sharp-libvips-linux-x64` 1.2.4, 1.3.3, and 1.3.5 ship `README.md`
+  and no `LICENSE` or `COPYING`. `README.md` is the licensing notice.
+  `versions.json` in those tarballs names libvips 8.17.3, 8.18.6, and
+  8.18.8. Tarballs that ship `LICENSE`: `sharp` 0.34.5, 0.35.4, and
+  0.35.6, and `@img/sharp-linux-x64`, `@img/sharp-win32-x64`, and
+  `@img/sharp-wasm32` at those versions. The 0.34.5 and 0.35.4 tarballs
+  were read 2026-12-08; 0.35.6 and libvips 1.3.5 were read 2026-12-30.
+  The win32 and wasm license fields are
+  `Apache-2.0 AND LGPL-3.0-or-later` and
   `Apache-2.0 AND LGPL-3.0-or-later AND MIT`.
 - A Next.js standalone trace drops files the JavaScript graph does not
   import. `services/pulse/Dockerfile` copies `node_modules/sharp` and
@@ -262,7 +267,7 @@ What the images keep, checked against those published packages:
   tree. The linux images install the optional package that matches the
   build. The win32 and wasm packages stay in the lockfile and are not
   in those images.
-- `psycopg` 3.3.10 and `psycopg-binary` 3.3.10 ship
+- `psycopg` 3.3.10 and 3.3.11 and `psycopg-binary` 3.3.10 and 3.3.11 ship
   `*.dist-info/licenses/LICENSE.txt`. `psycopg2-binary` 2.9.13 ships
   `*.dist-info/licenses/LICENSE`. The psycopg2-binary sdist also has
   `doc/COPYING.LESSER`; the wheel pip installs does not. Its `LICENSE`
@@ -274,8 +279,9 @@ What the images keep, checked against those published packages:
 Replace libvips by replacing the installed `@img/sharp-libvips-*`
 directory, or by reinstalling `sharp` with `SHARP_FORCE_GLOBAL_LIBVIPS`
 set (`useGlobalLibvips` in sharp 0.34.5 `lib/libvips.js` and sharp 0.35.4
-`dist/libvips.cjs`). Replace a psycopg driver by installing another build
-into `/opt/py` (memory archive) or the image Python (`rag-api`).
+and 0.35.6 `dist/libvips.cjs`). Replace a psycopg driver by installing
+another build into `/opt/py` (memory archive) or the image Python
+(`rag-api`).
 
 ## NOTICE
 
