@@ -312,8 +312,20 @@ test('comment and closed-issue reads authorize linked callers on src:hub issues 
     10: { state: 'closed', labels: ['bug', NEUTRAL_CALLER_LABEL] },
   });
   const links = new MemIssueCallerLinkStore();
-  await links.link({ repo: REPO, issueNumber: 10, caller: 'acme', relation: 'from', source: 'filed' });
-  await links.link({ repo: REPO, issueNumber: 10, caller: 'alpha', relation: 'affects', source: 'filed' });
+  await links.link({
+    repo: REPO,
+    issueNumber: 10,
+    caller: 'acme',
+    relation: 'from',
+    source: 'filed',
+  });
+  await links.link({
+    repo: REPO,
+    issueNumber: 10,
+    caller: 'alpha',
+    relation: 'affects',
+    source: 'filed',
+  });
   await links.markMigrated(REPO, 10);
   const { repos } = makeRepos({ github, links });
 
@@ -521,12 +533,36 @@ test('list filters and issueWatcher.discover merge legacy and neutral linked iss
     37: { state: 'open', labels: ['from:beta'] },
   });
   const links = new MemIssueCallerLinkStore();
-  await links.link({ repo: REPO, issueNumber: 32, caller: 'acme', relation: 'from', source: 'filed' });
+  await links.link({
+    repo: REPO,
+    issueNumber: 32,
+    caller: 'acme',
+    relation: 'from',
+    source: 'filed',
+  });
   await links.markMigrated(REPO, 32);
-  await links.link({ repo: REPO, issueNumber: 33, caller: 'beta', relation: 'from', source: 'filed' });
+  await links.link({
+    repo: REPO,
+    issueNumber: 33,
+    caller: 'beta',
+    relation: 'from',
+    source: 'filed',
+  });
   await links.markMigrated(REPO, 33);
-  await links.link({ repo: REPO, issueNumber: 34, caller: 'alpha', relation: 'affects', source: 'filed' });
-  await links.link({ repo: REPO, issueNumber: 36, caller: 'hub', relation: 'from', source: 'filed' });
+  await links.link({
+    repo: REPO,
+    issueNumber: 34,
+    caller: 'alpha',
+    relation: 'affects',
+    source: 'filed',
+  });
+  await links.link({
+    repo: REPO,
+    issueNumber: 36,
+    caller: 'hub',
+    relation: 'from',
+    source: 'filed',
+  });
 
   const { repos } = makeRepos({ github, links });
 

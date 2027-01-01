@@ -2774,7 +2774,11 @@ export class Repos {
         for (const issue of candidates.values()) {
           if (restricted && issue.pullRequest) continue;
           const labelSet = new Set(
-            (issue.labels || []).map((lbl) => String(lbl || '').trim().toLowerCase()),
+            (issue.labels || []).map((lbl) =>
+              String(lbl || '')
+                .trim()
+                .toLowerCase(),
+            ),
           );
           if (singleLabel && !labelSet.has(singleLabel.toLowerCase())) continue;
           if (fromId && !fromLinkedNums.has(issue.number) && !labelSet.has(`from:${fromId}`)) {
@@ -3355,7 +3359,7 @@ export class Repos {
     // issue is readable only by the spoke that filed it or is affected by it.
     const parent = Number(comment.issueNumber);
     if (!Number.isInteger(parent) || parent < 1) {
-      throw new HttpError(404, 'comment ' + commentId + ' was not found in ' + r);
+      throw new HttpError(404, `comment ${commentId} was not found in ${r}`);
     }
     await this.spokeVisibleIssue(r, parent, owner);
     const { issueNumber: _parent, ...visible } = comment;
@@ -4337,7 +4341,11 @@ export class Repos {
     const neutralizeCaller = caller !== 'hub';
     const neutralizeAffects = Boolean(affectId && affectId !== 'hub');
     const needsPrivateLinks = neutralizeCaller || neutralizeAffects;
-    const legacyApplied = dedupeLabels([...asked, fromLabel, ...(affectLabel ? [affectLabel] : [])]);
+    const legacyApplied = dedupeLabels([
+      ...asked,
+      fromLabel,
+      ...(affectLabel ? [affectLabel] : []),
+    ]);
     const neutralApplied = dedupeLabels([
       ...asked,
       ...(neutralizeCaller ? [NEUTRAL_CALLER_LABEL] : [fromLabel]),
@@ -4403,7 +4411,11 @@ export class Repos {
         this.github.createIssue(r, { title: redTitle.text, body: text, labels: targetLabels }),
       );
       const presentLabels = new Set(
-        (out.labels || []).map((lbl) => String(lbl || '').trim().toLowerCase()),
+        (out.labels || []).map((lbl) =>
+          String(lbl || '')
+            .trim()
+            .toLowerCase(),
+        ),
       );
       const missingRequired = requiredLabels.filter((lbl) => !presentLabels.has(lbl.toLowerCase()));
       if (missingRequired.length) {
@@ -4565,7 +4577,11 @@ export class Repos {
         this.github.createIssue(r, { title: redTitle.text, body: text, labels: targetLabels }),
       );
       const presentLabels = new Set(
-        (out.labels || []).map((lbl) => String(lbl || '').trim().toLowerCase()),
+        (out.labels || []).map((lbl) =>
+          String(lbl || '')
+            .trim()
+            .toLowerCase(),
+        ),
       );
       const missingRequired = requiredLabels.filter((lbl) => !presentLabels.has(lbl.toLowerCase()));
       if (missingRequired.length) {
@@ -4634,7 +4650,10 @@ export class Repos {
   /** Create any label the repo does not already have. A missing label is a GitHub 422. */
   async ensureAppliedLabels(repo, labels) {
     for (const label of labels) {
-      const neutral = String(label || '').trim().toLowerCase() === NEUTRAL_CALLER_LABEL;
+      const neutral =
+        String(label || '')
+          .trim()
+          .toLowerCase() === NEUTRAL_CALLER_LABEL;
       const attribution = SPOKE_LABEL_RE.test(label);
       const affects = AFFECTS_LABEL_RE.test(label);
       await this.gh(
@@ -4675,7 +4694,11 @@ export class Repos {
   async callerRelations(repo, number, labels) {
     const normalizedLabels = new Set(
       (Array.isArray(labels) ? labels : [])
-        .map((lbl) => String(lbl || '').trim().toLowerCase())
+        .map((lbl) =>
+          String(lbl || '')
+            .trim()
+            .toLowerCase(),
+        )
         .filter(Boolean),
     );
     const hasNeutral = normalizedLabels.has(NEUTRAL_CALLER_LABEL);
@@ -4756,7 +4779,9 @@ export class Repos {
   async observeIssueAttribution(repo, number, labels) {
     if (!this.issueCallerLinks || !Array.isArray(labels) || !labels.length) return;
     const relevant = labels.some((lbl) => {
-      const folded = String(lbl || '').trim().toLowerCase();
+      const folded = String(lbl || '')
+        .trim()
+        .toLowerCase();
       return (
         folded === NEUTRAL_CALLER_LABEL ||
         (SPOKE_LABEL_RE.test(folded) && folded !== 'from:hub') ||

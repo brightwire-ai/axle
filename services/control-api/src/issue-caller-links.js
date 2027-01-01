@@ -58,7 +58,9 @@ function formatLinkRow(row) {
     relation: String(row.relation).toLowerCase(),
     source: String(row.source || 'filed').toLowerCase(),
     createdAt:
-      row.created_at ?? row.createdAt ? new Date(row.created_at ?? row.createdAt).toISOString() : null,
+      (row.created_at ?? row.createdAt)
+        ? new Date(row.created_at ?? row.createdAt).toISOString()
+        : null,
   };
 }
 
