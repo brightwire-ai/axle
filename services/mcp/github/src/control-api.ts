@@ -138,6 +138,17 @@ export function validateOptionalSha(raw: string | undefined): string | undefined
   return s.toLowerCase();
 }
 
+/** Require a 40-hex commit SHA. Empty or missing values fail closed. */
+export function validateRequiredSha(raw: string | undefined): string {
+  const sha = validateOptionalSha(raw);
+  if (!sha) {
+    throw new ControlApiValidationError(
+      'sha is required and must be a 40-character hexadecimal commit SHA',
+    );
+  }
+  return sha;
+}
+
 export interface CallerContext {
   slug: string;
   persona: string | null;

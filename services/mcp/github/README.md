@@ -32,6 +32,9 @@ headers.
     search scope qualifier stripping, and secret scrubbing). `github_pull_merge` on
     customer-owned repositories stays refused (`403`) unless both
     `MCP_GITHUB_DESTRUCTIVE_ENABLED=true` and `tenantPolicy.<slug>.allowPullMerge=true`.
+    A customer-owned merge also requires the expected 40-hex head SHA and refuses
+    unless the live pull request head matches, the pull request is not a draft,
+    and GitHub reports `mergeable_state` as `clean`.
 - **Fail-closed kill switches:**
   - `MCP_GITHUB_WRITES_ENABLED` (default `false`): must be `"true"` to allow `write` or
     `destructive` tools.
