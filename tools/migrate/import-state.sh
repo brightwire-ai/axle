@@ -86,6 +86,22 @@ while [ $# -gt 0 ]; do case "$1" in
   *) die "unknown flag $1" ;;
 esac; done
 need kubectl tar gzip split sha256sum python3 jq
+SAFE_EXTRACT="$LIB_DIR/safe_extract.py"
+safe_extract() { # <archive> <dest>
+  python3 "$SAFE_EXTRACT" "$1" "$2" || die "archive $1 contains an unsafe member"
+}
+safe_copy_tree() { # <src-dir> <dest-dir> [tar create options...]
+  local src=$1 dest=$2 tmp
+  shift 2
+  tmp=$(mktemp)
+  tar -C "$src" "${TAR_OPTS[@]}" "$@" -cf "$tmp" . || { rm -f "$tmp"; die "cannot archive $src"; }
+  mkdir -p "$dest"
+  if ! python3 "$SAFE_EXTRACT" "$tmp" "$dest"; then
+    rm -f "$tmp"
+    die "archive $src contains an unsafe member"
+  fi
+  rm -f "$tmp"
+}
 [ "$PROVIDER" = azure ] && [ "$RESTART" = 1 ] && need az
 SRC_KIND=legacy
 if [ -n "$FROM_BACKUP" ]; then
@@ -147,32 +163,32 @@ if [ "$SRC_KIND" = backup ]; then
   [ -n "$want" ] && [ "$want" = "$have" ] || die "backup sha256 $have does not match its manifest (${want:-none})"
   [ -z "$bytes" ] || [ "$bytes" = "$(stat -c %s "$BK/state.tar.gz")" ] || die "backup size does not match its manifest ($bytes bytes)"
   log "backup verified: $FROM_BACKUP sha256 $have, trees $(jq -c '.trees' "$BK/manifest.json")"
-  tar -C "$STAGE" "${TAR_OPTS[@]}" -xzf "$BK/state.tar.gz"
+  safe_extract "$BK/state.tar.gz" "$STAGE"
   rm -rf "$BK"
   [ "$OVERLAY" = 1 ] || rm -rf "$STAGE/overlay"
 else
 T="$SNAP/tree"
-[ -d "$T/workspace" ] && tar -C "$T/workspace" "${TAR_OPTS[@]}" --exclude=./skills --exclude=./tmp --exclude=./node_modules --exclude=./personas --exclude=./legacy-agent-config -cf - . | tar -C "$STAGE/workspace" -xf -
+[ -d "$T/workspace" ] && safe_copy_tree "$T/workspace" "$STAGE/workspace" --exclude=./skills --exclude=./tmp --exclude=./node_modules --exclude=./personas --exclude=./legacy-agent-config
 for a in "$T"/agents/*/; do
   [ -d "$a" ] || continue; id=$(basename "$a")
-  [ -d "$a/workspace" ] && { mkdir -p "$STAGE/workspace/personas/$id"; tar -C "$a/workspace" "${TAR_OPTS[@]}" --exclude=./skills --exclude=./tmp --exclude=./node_modules -cf - . | tar -C "$STAGE/workspace/personas/$id" -xf -; }
+  [ -d "$a/workspace" ] && { mkdir -p "$STAGE/workspace/personas/$id"; safe_copy_tree "$a/workspace" "$STAGE/workspace/personas/$id" --exclude=./skills --exclude=./tmp --exclude=./node_modules; }
   [ -f "$a/agent/models.json" ] && { mkdir -p "$STAGE/workspace/legacy-agent-config/$id"; cp "$a/agent/models.json" "$STAGE/workspace/legacy-agent-config/$id/"; }
 done
 if [ -d "$T/workspace/skills" ] && [ -s "$SNAP/tenant-skills.txt" ]; then
-  while read -r sk; do [ -n "$sk" ] && [ -d "$T/workspace/skills/$sk" ] && { mkdir -p "$STAGE/tenant-skills/$sk"; tar -C "$T/workspace/skills/$sk" "${TAR_OPTS[@]}" -cf - . | tar -C "$STAGE/tenant-skills/$sk" -xf -; }; done < "$SNAP/tenant-skills.txt"
+  while read -r sk; do [ -n "$sk" ] && [ -d "$T/workspace/skills/$sk" ] && { mkdir -p "$STAGE/tenant-skills/$sk"; safe_copy_tree "$T/workspace/skills/$sk" "$STAGE/tenant-skills/$sk"; }; done < "$SNAP/tenant-skills.txt"
 fi
 if [ "$SRC_KIND" = axle ]; then
   # An Axle spoke's own state: the mempalace subPath (live palace, palace-legacy, config), user crons and the
   # memory tree go back to the same PVC paths; class 4 indexes were never exported.
   for d in mempalace runtime/cron memory; do
-    [ -d "$T/$d" ] && { mkdir -p "$STAGE/$d"; tar -C "$T/$d" "${TAR_OPTS[@]}" -cf - . | tar -C "$STAGE/$d" -xf -; }
+    [ -d "$T/$d" ] && { mkdir -p "$STAGE/$d"; safe_copy_tree "$T/$d" "$STAGE/$d"; }
   done
   [ -d "$T/runtime/cron" ] && log "user cron jobs staged at runtime/cron (crons-import.sh converges the declared ones afterwards)"
 # The legacy palace is a *legacy* plane: chart convention <state>/mempalace/palace-legacy behind the read-only
 # `mempalace-legacy` MCP server; nothing reads memory/mempalace (first brightwire import landed it there and the
 # live server saw an empty palace). The legacy tree's EXCLUDE_AGENTS.md and any config travel beside it.
 elif [ -d "$T/mempalace/palace" ]; then
-  mkdir -p "$STAGE/mempalace/palace-legacy"; tar -C "$T/mempalace/palace" "${TAR_OPTS[@]}" -cf - . | tar -C "$STAGE/mempalace/palace-legacy" -xf -
+  mkdir -p "$STAGE/mempalace/palace-legacy"; safe_copy_tree "$T/mempalace/palace" "$STAGE/mempalace/palace-legacy"
   for f in "$T"/mempalace/*.md; do [ -f "$f" ] && cp -p "$f" "$STAGE/mempalace/"; done
   log "legacy palace staged as mempalace/palace-legacy: set gateway.memory.mempalace.legacy.enabled: true in the spoke values"
   if ! find "$T/mempalace/palace" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9a-f-]{36}$' | grep -q .; then
@@ -194,7 +210,7 @@ for d in [ws] + sorted(os.path.join(ws, "personas", p) for p in os.listdir(os.pa
         print(f"[import-state] WARNING: bootstrap files in workspace/{rel}: {', '.join(f'{n}={c}' for n, c in big.items()) or 'none'} over 20000 chars; total {total}/60000."
               f" OpenClaw truncates them: set gateway.agents.bootstrapMaxChars (and bootstrapTotalMaxChars) in the spoke values (lossless) or split the file.")
 PY
-[ -d "$T/state/gmail-ingest" ] && { mkdir -p "$STAGE/runtime/state/gmail-ingest"; tar -C "$T/state/gmail-ingest" "${TAR_OPTS[@]}" -cf - . | tar -C "$STAGE/runtime/state/gmail-ingest" -xf -; }
+[ -d "$T/state/gmail-ingest" ] && { mkdir -p "$STAGE/runtime/state/gmail-ingest"; safe_copy_tree "$T/state/gmail-ingest" "$STAGE/runtime/state/gmail-ingest"; }
 if [ "$OVERLAY" = 1 ]; then
   if [ -n "$CONV" ]; then cp "$CONV"/overlay/*.local.json5 "$STAGE/overlay/"
   else for f in "$T"/*.local.json5; do [ -f "$f" ] && cp "$f" "$STAGE/overlay/"; done; fi
@@ -311,6 +327,7 @@ parts_dir="$WORK/import/parts-$TS"
 remote_parts="/tmp/import-$TS"
 rm -rf "$parts_dir"; mkdir -p "$parts_dir"
 tar -C "$STAGE" "${TAR_OPTS[@]}" -czf "$archive" .
+python3 "$SAFE_EXTRACT" --check "$archive" || die "staged archive contains an unsafe member"
 split -b 1m -a 4 "$archive" "$parts_dir/part-"
 axle kubectl -n "$AXLE_NS" exec "$JP" -- sh -c "rm -rf '$remote_parts' && mkdir -p '$remote_parts'"
 for part in "$parts_dir"/part-*; do
@@ -348,10 +365,15 @@ if [ "$RESTART" = 1 ]; then
   sec_read_var platform--control-api--HUB_TOKEN HUB || die "cannot read the hub token"
   # A free local port (a stale forward on a fixed port made the forward exit and `kill` fail under set -e).
   CPORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+  DIRECTIVE_OUT=$(mktemp)
+  PF=""
+  cleanup_restart() { rm -f "$DIRECTIVE_OUT"; [ -n "${PF:-}" ] && kill "$PF" 2>/dev/null || true; unset HUB; }
+  trap cleanup_restart EXIT
   axle kubectl -n platform port-forward svc/control-api "$CPORT:8080" >/dev/null 2>&1 & PF=$!; sleep 3
-  code=$(curl -s -o /tmp/import-directive.$$ -w '%{http_code}' -X POST "http://127.0.0.1:$CPORT/api/tenants/$SLUG/directives" -H "authorization: Bearer $HUB" -H 'content-type: application/json' \
+  # Token travels on curl stdin config, never on argv.
+  code=$(printf 'header = "authorization: Bearer %s"\n' "$HUB" | curl -s -o "$DIRECTIVE_OUT" -w '%{http_code}' -X POST "http://127.0.0.1:$CPORT/api/tenants/$SLUG/directives" -K - -H 'content-type: application/json' \
     -d "{\"type\":\"restart\",\"reason\":\"legacy state import $TS\",\"ticket\":\"MIGRATE-$SLUG\",\"params\":{\"idleWaitSeconds\":120}}" || true)
-  kill $PF 2>/dev/null || true; unset HUB
-  log "directive: HTTP $code $(jq -c '{id,status}' /tmp/import-directive.$$ 2>/dev/null || true)"; rm -f /tmp/import-directive.$$
+  log "directive: HTTP $code $(jq -c '{id,status}' "$DIRECTIVE_OUT" 2>/dev/null || true)"
+  cleanup_restart; trap - EXIT
 fi
 log "done. Next: import-modules.sh $SLUG (if modules) then test-spoke.sh $SLUG"

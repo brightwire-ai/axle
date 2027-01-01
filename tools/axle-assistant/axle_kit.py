@@ -29,6 +29,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import http_safe as _http_safe  # noqa: E402
+
 FORBIDDEN_RUNTIME_ENV_VARS = (
     "GH_TOKEN",
     "GITHUB_TOKEN",
@@ -523,7 +529,8 @@ def _http_reconcile(hub_url: str, token: str) -> Callable[[dict[str, Any]], None
                 "authorization": f"Bearer {token}",
             },
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _http_safe.build_opener().open(req, timeout=10) as resp:
+            _http_safe.read_capped(resp)
             if resp.status < 200 or resp.status >= 300:
                 raise RuntimeError(f"hub reconcile returned HTTP {resp.status}")
 
@@ -542,8 +549,8 @@ def _http_queue_client(
             method="GET",
             headers=headers,
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        with _http_safe.build_opener().open(req, timeout=10) as resp:
+            data = json.loads(_http_safe.read_capped(resp).decode("utf-8"))
             rows = data.get("rows") if isinstance(data, dict) else data
             return rows if isinstance(rows, list) else []
 
@@ -556,7 +563,8 @@ def _http_queue_client(
             method="POST",
             headers=headers,
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _http_safe.build_opener().open(req, timeout=10) as resp:
+            _http_safe.read_capped(resp)
             if resp.status < 200 or resp.status >= 300:
                 raise RuntimeError(f"queue {action} returned HTTP {resp.status}")
 

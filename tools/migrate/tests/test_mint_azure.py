@@ -400,15 +400,15 @@ case "$*" in
       echo "ERROR: ALREADY_EXISTS" >&2; exit 1
     fi
     : > "$SM_DIR/$sec.versions"
-    if [ -n "$df" ] && [ "$df" != "-" ]; then
+    if [ -n "$df" ]; then
       echo "1	ENABLED" > "$SM_DIR/$sec.versions"
-      cat "$df" > "$SM_DIR/$sec.val"
+      if [ "$df" = "-" ]; then cat > "$SM_DIR/$sec.val"; else cat "$df" > "$SM_DIR/$sec.val"; fi
     fi ;;
   "secrets versions add "*)
     sec="$4"; df=""; for a in "$@"; do [[ "$a" == --data-file=* ]] && df="${a#--data-file=}"; done
     n=$(($(wc -l < "$SM_DIR/$sec.versions") + 1))
     echo "$n	ENABLED" >> "$SM_DIR/$sec.versions"
-    [ -n "$df" ] && cat "$df" > "$SM_DIR/$sec.val" ;;
+    if [ "$df" = "-" ]; then cat > "$SM_DIR/$sec.val"; elif [ -n "$df" ]; then cat "$df" > "$SM_DIR/$sec.val"; fi ;;
   "secrets versions list "*)
     sec="$4"
     if [[ "$*" == *"state=ENABLED"* ]]; then

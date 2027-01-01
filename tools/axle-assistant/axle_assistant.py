@@ -48,6 +48,7 @@ if str(HERE) not in sys.path:
 
 import codex_sessions as _codex_sessions  # noqa: E402
 import failover as _failover  # noqa: E402
+import http_safe as _http_safe  # noqa: E402
 import model_auth_worker as _model_auth  # noqa: E402
 import restricted_session as _restricted  # noqa: E402
 
@@ -419,8 +420,10 @@ def load_config_dict(raw, *, base_dir: Path | None = None) -> dict:
                 f"config must not list tools ({key}); the server publishes them"
             )
     mcp = str(raw.get("mcpBase") or "").rstrip("/")
-    if not mcp.startswith(("https://", "http://")):
-        raise ConfigError("mcpBase must be an http(s) URL")
+    try:
+        mcp = _http_safe.require_https_or_loopback(mcp, what="mcpBase")
+    except ValueError as err:
+        raise ConfigError(str(err)) from None
     responder = raw.get("responder")
     if not isinstance(responder, str) or not _failover.SLUG_RE.fullmatch(responder):
         raise ConfigError("responder must be a short slug")
@@ -763,7 +766,9 @@ def bearer(cfg: dict, run=subprocess.run) -> str:
 
 
 # The MCP URL is explicit. An ambient HTTP_PROXY must not see the bearer.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# Redirects drop Authorization so a 3xx cannot carry the bearer to another host.
+_OPENER = _http_safe.build_opener()
+MAX_HTTP_BODY = _http_safe.MAX_HTTP_BODY
 
 
 def http_status_class(value: object) -> str:
@@ -815,7 +820,7 @@ def http_json(cfg: dict, token: str, method: str, path: str, body=None, timeout=
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with _OPENER.open(req, timeout=timeout) as res:
-            raw = res.read()
+            raw = _http_safe.read_capped(res, MAX_HTTP_BODY)
             if not raw:
                 raise HttpStatusError(
                     f"{method} {path} returned an empty body",
@@ -824,7 +829,10 @@ def http_json(cfg: dict, token: str, method: str, path: str, body=None, timeout=
             parsed = json.loads(raw.decode())
             return res.status, parsed
     except urllib.error.HTTPError as err:
-        raw_err = err.read()
+        try:
+            raw_err = _http_safe.read_capped(err, MAX_HTTP_BODY)
+        except ValueError:
+            raw_err = b""
         already_replied, not_claimed = _parse_safe_http_error_flags(raw_err)
         raise HttpStatusError(
             f"{method} {path} failed ({err.code})",
@@ -833,7 +841,12 @@ def http_json(cfg: dict, token: str, method: str, path: str, body=None, timeout=
             already_replied=already_replied,
             not_claimed=not_claimed,
         ) from None
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as err:
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        json.JSONDecodeError,
+        ValueError,
+    ) as err:
         raise HttpStatusError(
             f"{method} {path} failed",
             status=None,
