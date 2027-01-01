@@ -286,7 +286,7 @@ assert_grep 'name: tenant-client-secrets-alpha' "$out3" "tenant Role"
 assert_grep '"tenant--alpha--keycloak-client-planka"' "$out3" "planka hand-off Secret name in the Role"
 assert_grep '"tenant--alpha--keycloak-client-twenty"' "$out3" "twenty hand-off Secret name in the Role"
 assert_grep 'namespace: spoke-alpha' "$out3" "subject is the tenant ESO ServiceAccount"
-assert_grep 'verbs: \[get, list, watch\]' "$out3" "read-only"
+assert_grep 'verbs: \[get\]' "$out3" "read-only"
 assert_not_grep 'tenant-client-secrets-example-plain' "$out3" "string entries render no Role"
 python3 - "$out3" <<'PY'
 import sys, yaml, json

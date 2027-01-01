@@ -103,7 +103,7 @@ rules:
       {{- if $mailHandoff }}
       - {{ include "axle-hub.tenantMailSecretName" .slug | quote }}
       {{- end }}
-    verbs: [get, list, watch]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
