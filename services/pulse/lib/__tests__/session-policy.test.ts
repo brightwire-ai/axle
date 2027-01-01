@@ -124,6 +124,17 @@ describe('evaluateSession', () => {
     );
   });
 
+  it('does not apply idle, max, or missing-timestamp enforcement in spoke mode', () => {
+    const spoke = { ...base, mode: 'spoke' as const, requireTimestamps: true };
+    expect(evaluateSession({ iat: Math.floor((NOW - 1_000) / 1000) }, spoke).valid).toBe(true);
+    expect(
+      evaluateSession(
+        { sessionMaxExpiresAt: NOW + 3_600_000, lastActivityAt: NOW - 13 * 3_600_000 },
+        spoke,
+      ).valid,
+    ).toBe(true);
+  });
+
   it('rejects hub refresh-failed sessions in hub mode only', () => {
     const t = {
       hub: { error: 'refresh-failed' },

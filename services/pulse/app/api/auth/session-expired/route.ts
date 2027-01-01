@@ -38,7 +38,7 @@ function sessionIsLive(token: Record<string, unknown> | null): boolean {
     idleSeconds: timeouts.idleSeconds,
     maxSeconds: timeouts.maxSeconds,
     now: Date.now(),
-    requireTimestamps: true,
+    requireTimestamps: pulseMode() === 'hub',
   });
   return check.valid;
 }

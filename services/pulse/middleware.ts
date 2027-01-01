@@ -131,7 +131,7 @@ export async function middleware(req: NextRequest) {
         idleSeconds: timeouts.idleSeconds,
         maxSeconds: timeouts.maxSeconds,
         now,
-        requireTimestamps: true,
+        requireTimestamps: pulseMode() === 'hub',
       })
     : null;
 

@@ -171,6 +171,19 @@ export function evaluateSession(
     return { valid: false, reason: 'hub-refresh-failed' };
   }
 
+  // Spoke Pulse keeps the previous Auth.js lifetime. Idle, absolute, and
+  // missing-timestamp enforcement apply only to Hub Pulse.
+  if (opts.mode === 'spoke') {
+    return {
+      valid: true,
+      operator: false,
+      lastActivityAt: finiteNumber(token.lastActivityAt) ?? now,
+      maxExpiresAt: finiteNumber(token.sessionMaxExpiresAt) ?? now + opts.maxSeconds * 1000,
+      effectiveExpiresAt: now + opts.maxSeconds * 1000,
+      needsActivityTouch: false,
+    };
+  }
+
   const maxExpiresAt = finiteNumber(token.sessionMaxExpiresAt);
   const lastActivityAt = finiteNumber(token.lastActivityAt);
 

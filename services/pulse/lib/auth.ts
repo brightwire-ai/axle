@@ -191,7 +191,7 @@ export function buildAuthConfig(): NextAuthConfig {
             idleSeconds: cfg.auth.sessionIdleSeconds,
             maxSeconds: cfg.auth.sessionMaxSeconds,
             now: Date.now(),
-            requireTimestamps: true,
+            requireTimestamps: mode === 'hub',
           });
           if (!check.valid) return null;
           if (token.hub) {
@@ -277,8 +277,12 @@ export function buildAuthConfig(): NextAuthConfig {
     pages: { signIn: '/auth/signin' },
     session: {
       strategy: 'jwt',
-      maxAge: cfg.auth.sessionIdleSeconds,
-      updateAge: Math.min(300, Math.floor(cfg.auth.sessionIdleSeconds / 2)),
+      // Spoke Pulse keeps the previous Auth.js lifetime (14-day maxAge, 24-hour updateAge).
+      maxAge: pulseMode() === 'hub' ? cfg.auth.sessionIdleSeconds : 14 * 24 * 60 * 60,
+      updateAge:
+        pulseMode() === 'hub'
+          ? Math.min(300, Math.floor(cfg.auth.sessionIdleSeconds / 2))
+          : 24 * 60 * 60,
     },
   };
 }

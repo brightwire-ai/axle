@@ -201,6 +201,26 @@ describe('Pulse middleware session policy', () => {
     expect(expired.cookies.get(SECURE)?.maxAge).toBe(0);
   });
 
+  it('keeps spoke sessions on the previous Auth.js lifetime and accepts legacy tokens', async () => {
+    process.env.PULSE_MODE = 'spoke';
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      iat: Math.floor(NOW / 1000) - 60,
+    };
+    const legacy = await middleware(req('/', { cookie: `${SECURE}=tok` }));
+    expect(legacy.status).toBe(200);
+    expect(legacy.cookies.get(SECURE)).toBeUndefined();
+
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 86_400_000,
+      lastActivityAt: NOW - 13 * 3_600_000,
+    };
+    const idle = await middleware(req('/', { cookie: `${SECURE}=tok` }));
+    expect(idle.status).toBe(200);
+    expect(idle.cookies.get(SECURE)?.maxAge).not.toBe(0);
+  });
+
   it('leaves /api/auth/session and /api/auth/session-expired public without touching lastActivityAt', async () => {
     jwtMock.tokens[SECURE] = {
       sub: 'u1',

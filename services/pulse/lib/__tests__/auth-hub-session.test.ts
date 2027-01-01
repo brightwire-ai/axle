@@ -506,3 +506,60 @@ describe('session groups claim propagation (PL Q8)', () => {
     expect((out.user as Record<string, unknown>).groups).toEqual([]);
   });
 });
+
+describe('spoke session defaults', () => {
+  const SPOKE_ENV = {
+    PULSE_TENANT_SLUG: 'sample',
+    PULSE_MODE: 'spoke',
+    KEYCLOAK_URL: 'https://auth.example.test',
+    KEYCLOAK_REALM: 'client-sample',
+    CONTROL_API_URL: 'http://control-api:8080',
+    PULSE_DASHBOARDS_BUCKET: 'sample-dashboards',
+    PULSE_DATASETS_BUCKET: 'sample-datasets',
+    PULSE_PUBLIC_URL: 'https://sample-pulse.example.test',
+    PULSE_AUTH_SECRET: 'x'.repeat(32),
+  };
+
+  beforeEach(() => {
+    for (const [k, v] of Object.entries(SPOKE_ENV)) process.env[k] = v;
+    resetConfigForTests();
+  });
+  afterEach(() => {
+    for (const k of Object.keys(SPOKE_ENV)) delete process.env[k];
+    resetConfigForTests();
+  });
+
+  it('keeps the previous Auth.js 14-day maxAge and 24-hour updateAge', () => {
+    const authCfg = buildAuthConfig();
+    expect(authCfg.session?.maxAge).toBe(14 * 24 * 60 * 60);
+    expect(authCfg.session?.updateAge).toBe(24 * 60 * 60);
+  });
+
+  it('accepts a legacy spoke token that lacks idle/max timestamps', async () => {
+    const token = await jwt({
+      token: {
+        sub: 'u1',
+        iat: Math.floor(Date.now() / 1000) - 60,
+        roles: ['pulse-viewer'],
+      },
+    });
+    expect(token).not.toBeNull();
+    expect(token?.sub).toBe('u1');
+  });
+
+  it('does not expire a spoke session that has been idle for 12 hours', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.parse('2026-12-31T12:00:00Z');
+    vi.setSystemTime(start);
+    const signed = await jwt({
+      token: {
+        sub: 'u1',
+        roles: ['pulse-viewer'],
+        lastActivityAt: start,
+        sessionMaxExpiresAt: start + 86_400_000,
+      },
+    });
+    vi.setSystemTime(start + 43_200_000);
+    expect(await jwt({ token: signed ?? {} })).not.toBeNull();
+  });
+});

@@ -476,12 +476,15 @@ KEYCLOAK_REALM: {{ $pu.config.realm | default (printf "client-%s" $slug) | quote
 KEYCLOAK_CLIENT_ID: pulse
 PULSE_ADMIN_GROUP: {{ $pu.config.adminGroup | quote }}
 PULSE_VIEWER_GROUP: {{ $pu.config.viewerGroup | quote }}
+{{- $idleSet := and (hasKey $pu.config "sessionIdleSeconds") (not (kindIs "invalid" $pu.config.sessionIdleSeconds)) }}
+{{- $maxSet := and (hasKey $pu.config "sessionMaxSeconds") (not (kindIs "invalid" $pu.config.sessionMaxSeconds)) }}
+{{- if or (eq $pu.profile "hub") $idleSet $maxSet }}
 {{- $sessionIdle := 43200 }}
-{{- if and (hasKey $pu.config "sessionIdleSeconds") (not (kindIs "invalid" $pu.config.sessionIdleSeconds)) }}
+{{- if $idleSet }}
 {{- $sessionIdle = int $pu.config.sessionIdleSeconds }}
 {{- end }}
 {{- $sessionMax := 86400 }}
-{{- if and (hasKey $pu.config "sessionMaxSeconds") (not (kindIs "invalid" $pu.config.sessionMaxSeconds)) }}
+{{- if $maxSet }}
 {{- $sessionMax = int $pu.config.sessionMaxSeconds }}
 {{- end }}
 {{- if or (lt $sessionIdle 300) (gt $sessionIdle 86400) }}
@@ -495,6 +498,7 @@ PULSE_VIEWER_GROUP: {{ $pu.config.viewerGroup | quote }}
 {{- end }}
 PULSE_SESSION_IDLE_SECONDS: {{ $sessionIdle | quote }}
 PULSE_SESSION_MAX_SECONDS: {{ $sessionMax | quote }}
+{{- end }}
 CONTROL_API_URL: {{ .Values.platform.controlApi.url | quote }}
 PULSE_DASHBOARDS_BUCKET: {{ $pu.config.dashboardsBucket | quote }}
 PULSE_DATASETS_BUCKET: {{ $pu.config.datasetsBucket | quote }}

@@ -36,6 +36,8 @@ docs=[d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 cfg=next(d for d in docs if d['kind']=='ConfigMap' and d['metadata']['name']=='pulse-config')['data']
 assert cfg['PULSE_MODE']=='spoke',cfg
 assert cfg['PULSE_ADMIN_GROUP']=='pulse-admins',cfg
+assert 'PULSE_SESSION_IDLE_SECONDS' not in cfg, cfg
+assert 'PULSE_SESSION_MAX_SECONDS' not in cfg, cfg
 PY
 
 # checksum/config hashes the rendered pulse-config data: a hostname change (or anything else envFrom reads) must
