@@ -68,6 +68,27 @@ test('a source-reported incomplete crawl is a failed run and report, even after 
   assert.strictEqual(reports[0].result.error, 'listing partial');
 });
 
+test('a source warning is included in the run summary line', async () => {
+  const logs = [];
+  const status = await runAll({
+    sources: ['gdrive'],
+    registry: {
+      gdrive: fakeSource('gdrive', {
+        source: 'gdrive',
+        indexed: 1,
+        skipped: 0,
+        total: 1,
+        warning: 'Drive audience not approved',
+      }),
+    },
+    ctx: {},
+    log: (m) => logs.push(m),
+  });
+  assert.strictEqual(status.ok, true);
+  assert.strictEqual(status.per_source.gdrive.warning, 'Drive audience not approved');
+  assert.ok(logs.some((m) => String(m).includes('warning=Drive audience not approved')));
+});
+
 test('buildStatus carries ran_at + duration + ok', () => {
   const s = buildStatus({
     results: { docs: { indexed: 3, skipped: 0, total: 3 } },

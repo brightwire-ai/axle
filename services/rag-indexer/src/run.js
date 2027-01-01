@@ -20,6 +20,7 @@ async function runAll({ sources, registry, ctx, log = () => {}, report }) {
       const extra = [];
       if (r.unchanged !== undefined) extra.push(`unchanged=${r.unchanged}`);
       if (r.reconciled !== undefined) extra.push(`reconciled=${r.reconciled}`);
+      if (r.warning) extra.push(`warning=${r.warning}`);
       log(
         `${name}: indexed=${r.indexed} skipped=${r.skipped} total=${r.total}${r.skippedReason ? ` (${r.skippedReason})` : ''}${
           // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order

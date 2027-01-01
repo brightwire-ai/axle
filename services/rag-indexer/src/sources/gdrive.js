@@ -13,7 +13,8 @@ const parse = require('../parse');
 // url = webViewLink; modifiedTime short-circuits unchanged files without a read.
 //
 // Env: GDRIVE_MAX_DEPTH (8), GDRIVE_MAX_FILES (2000), GDRIVE_COLLECTION (drive), GDRIVE_SERVER (gdrive),
-//      GDRIVE_INDEX_IMAGES (false: images are skipped as image_skipped)
+//      GDRIVE_INDEX_IMAGES (false: images are skipped as image_skipped),
+//      GDRIVE_FULL_AUDIENCE_APPROVED (unset: warn and continue; true: approved; false: refuse)
 const { GovernedMcp } = require('../mcp');
 const { runConnector } = require('./connector');
 const { isIndexable, toDocument } = require('../extractors/text');
@@ -24,6 +25,18 @@ const GOOGLE_BINARY = new Set([
   'application/vnd.google-apps.presentation',
 ]);
 const FOLDER = 'application/vnd.google-apps.folder';
+const AUDIENCE_WARNING = 'Drive audience not approved';
+
+// Staged full-audience approval: unset warns, true proceeds, false refuses.
+// A later release will treat unset as refuse. Check before any provider call.
+function audienceApproval(env) {
+  const raw = env.GDRIVE_FULL_AUDIENCE_APPROVED;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 'unset';
+  const value = String(raw).trim();
+  if (value === 'true') return 'approved';
+  if (value === 'false') return 'refused';
+  throw new Error('GDRIVE_FULL_AUDIENCE_APPROVED must be true, false, or unset');
+}
 
 function parseJson(text) {
   try {
@@ -82,6 +95,18 @@ async function run({
   fetchImpl = fetch,
   sleep,
 } = {}) {
+  const approval = audienceApproval(env);
+  if (approval === 'refused')
+    throw new Error('Drive needs full-audience approval before shared-corpus ingestion');
+  if (approval === 'unset') {
+    log(
+      JSON.stringify({
+        type: 'gdrive.audience',
+        level: 'warn',
+        warning: AUDIENCE_WARNING,
+      }),
+    );
+  }
   const client = mcp || GovernedMcp.fromEnv(env, { fetchImpl });
   const server = env.GDRIVE_SERVER || 'gdrive';
   const collection = env.GDRIVE_COLLECTION || 'drive';
@@ -181,7 +206,7 @@ async function run({
   };
 
   const binaryExt = /\.(pdf|docx|pptx|xlsx|png|jpe?g|tiff?|bmp|webp)$/i;
-  return runConnector({
+  const result = await runConnector({
     name: 'gdrive',
     collection,
     ragUrl,
@@ -243,6 +268,8 @@ async function run({
       return toDocument(name, Buffer.from(r.text, 'utf8'), { env, fetchImpl });
     },
   });
+  if (approval === 'unset') return { ...result, warning: AUDIENCE_WARNING };
+  return result;
 }
 
-module.exports = { run, folderIdsOf, itemsOf, readTool };
+module.exports = { run, folderIdsOf, itemsOf, readTool, audienceApproval };

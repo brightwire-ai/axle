@@ -15,6 +15,11 @@
 {{- if not (regexMatch "^[a-z0-9]{26}$" (toString $channel)) }}{{ fail "Mattermost requires exact channel ids" }}{{- end }}
 {{- end }}
 {{- end }}
+{{- if eq $name "gdrive" }}
+{{- if and (hasKey $c "fullAudienceApproved") (ne $c.fullAudienceApproved nil) }}
+{{- if and (ne (toString $c.fullAudienceApproved) "true") (ne (toString $c.fullAudienceApproved) "false") }}{{ fail "connectors.gdrive.fullAudienceApproved must be true, false, or unset" }}{{- end }}
+{{- end }}
+{{- end }}
 {{- if eq $name "teams" }}
 {{- if ne (toString $c.fullAudienceApproved) "true" }}{{ fail "Teams ingestion requires connectors.teams.fullAudienceApproved=true" }}{{- end }}
 {{- if or (not $c.channels) (gt (len $c.channels) 40) }}{{ fail "Teams ingestion requires 1-40 explicit channels" }}{{- end }}
@@ -148,6 +153,10 @@ spec:
                 - name: SHAREPOINT_COLLECTION
                   value: {{ $c.collection | quote }}
                 {{- else if eq $name "gdrive" }}
+                {{- if and (hasKey $c "fullAudienceApproved") (ne $c.fullAudienceApproved nil) }}
+                - name: GDRIVE_FULL_AUDIENCE_APPROVED
+                  value: {{ $c.fullAudienceApproved | quote }}
+                {{- end }}
                 - name: GDRIVE_MAX_DEPTH
                   value: {{ $c.maxDepth | quote }}
                 - name: GDRIVE_MAX_FILES
