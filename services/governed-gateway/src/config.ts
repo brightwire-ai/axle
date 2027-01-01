@@ -1,10 +1,12 @@
 /**
  * File-backed configuration with cheap reloads. Kubernetes swaps mounted
- * ConfigMap/Secret files atomically; the loader re-reads when the mtime
- * changes, checked at most every `checkIntervalMs`.
+ * ConfigMap/Secret files atomically; the loader re-parses when the file
+ * content changes, checked at most every `checkIntervalMs`. A content hash
+ * catches an in-place rewrite that lands in the same mtime tick.
  */
 
-import { readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { normalizeRepo } from './guards.js';
 import { BUILTIN_AXLE_ROLES, GROUP_RE, REALM_RE } from './jwt.js';
 import { PERSONA_RE } from './policy.js';
@@ -32,9 +34,13 @@ const ACTOR_POLICY_RULE_KEYS = new Set([
   'message',
 ]);
 
+function contentFingerprint(raw: string): string {
+  return createHash('sha256').update(raw).digest('hex');
+}
+
 export class ReloadableJson<T> {
   private value: T | null = null;
-  private mtimeMs = -1;
+  private fingerprint: string | null = null;
   private lastCheck = 0;
   private lastError: string | null = null;
 
@@ -51,17 +57,18 @@ export class ReloadableJson<T> {
     if (this.value === null || t - this.lastCheck >= this.checkIntervalMs) {
       this.lastCheck = t;
       try {
-        const st = statSync(this.path);
-        if (st.mtimeMs !== this.mtimeMs) {
-          const raw = JSON.parse(readFileSync(this.path, 'utf8'));
+        const rawText = readFileSync(this.path, 'utf8');
+        const fingerprint = contentFingerprint(rawText);
+        if (fingerprint !== this.fingerprint) {
+          const raw = JSON.parse(rawText);
           this.value = this.validate(raw);
-          this.mtimeMs = st.mtimeMs;
+          this.fingerprint = fingerprint;
           this.lastError = null;
         }
       } catch (e) {
         if (this.failClosed) {
           this.value = null;
-          this.mtimeMs = -1;
+          this.fingerprint = null;
         }
         this.lastError = e instanceof Error ? e.message : String(e);
       }

@@ -76,7 +76,7 @@ import { modelAuthRows } from '@/lib/model-auth';
 type Route = [string, () => Response][];
 
 /** Worst-case strings on top of the fixtures: a long slug, an unbroken token and a long URL. */
-const LONG_SLUG = 'tenant-d-litigation-support';
+const LONG_SLUG = 'example-long-tenant-slug-for-layout-wrap';
 // A long unbroken run of letters (not key-shaped, so secret scanners stay quiet) to force the wrap path.
 const LONG_TOKEN = 'commerciallitigationcampaign'.repeat(2);
 const LONG_REQUEST = {
@@ -99,7 +99,7 @@ const BREAKGLASS_LONG = [
     id: 'bg-9',
     slug: LONG_SLUG,
     status: 'active',
-    requester: 'operator.with.a.long.name@tenant-d.example',
+    requester: 'operator.with.a.long.name@example.com',
     ticket: 'T-1874950394673628655',
     grantedAt: '2026-10-06T10:00:00.000Z',
     expiresAt: '2026-10-06T13:00:00.000Z',
@@ -121,16 +121,16 @@ const QUEUE_ROUTES = (): Route => [
       json([
         {
           id: 'bg1',
-          slug: 'brightwire',
+          slug: 'example',
           status: 'active',
-          requester: 'casey@brightwire.ai',
+          requester: 'operator@example.com',
           ticket: 'T-42',
           grantedAt: '2026-10-06T10:00:00Z',
           expiresAt: '2026-10-06T13:00:00Z',
         },
       ]),
   ],
-  ['/api/tenants', () => json([{ slug: 'brightwire' }, { slug: LONG_SLUG }])],
+  ['/api/tenants', () => json([{ slug: 'example' }, { slug: LONG_SLUG }])],
 ];
 const TODAY_ROUTES = (): Route => [
   ['/api/fleet/status', () => json(FLEET_STATUS)],
@@ -170,7 +170,7 @@ async function views(): Promise<Record<string, ReactElement>> {
     ...STATUS_WITH_BW,
     tenants: [...STATUS_WITH_BW.tenants, { ...STATUS_WITH_BW.tenants[0], slug: LONG_SLUG }],
   };
-  const tenant = await loadTenantDetail('brightwire', opts(TENANT_ROUTES()));
+  const tenant = await loadTenantDetail('example', opts(TENANT_ROUTES()));
   if (!tenant.found) throw new Error('tenant fixture not found');
   return {
     today: page(
@@ -245,8 +245,8 @@ async function views(): Promise<Record<string, ReactElement>> {
     ),
     tenant: (
       <div className="space-y-8 py-6">
-        <HubHeader title="Brightwire (brightwire)" subtitle="Tenant detail from the Control API." />
-        <DiagnosticControl slug="brightwire" gate={diagnosticGate(admin)} />
+        <HubHeader title="Example (example)" subtitle="Tenant detail from the Control API." />
+        <DiagnosticControl slug="example" gate={diagnosticGate(admin)} />
         <TenantDetailView model={tenant.model} argoBase="https://argocd.axle.example" />
         <ModelAuthView
           rows={{
@@ -254,7 +254,7 @@ async function views(): Promise<Record<string, ReactElement>> {
             data: modelAuthRows(
               [
                 {
-                  slug: 'brightwire',
+                  slug: 'example',
                   reportedAt: '2026-10-06T11:00:00Z',
                   stale: false,
                   agents: [
@@ -265,7 +265,7 @@ async function views(): Promise<Record<string, ReactElement>> {
                           provider: 'openai-codex',
                           status: 'ok',
                           expiresAt: NOW + 86_400_000,
-                          accountEmail: 'operations.mailbox@brightwire.example',
+                          accountEmail: 'operations.mailbox@example.com',
                         },
                         { provider: 'anthropic', status: 'static' },
                       ],
