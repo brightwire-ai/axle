@@ -188,5 +188,37 @@ env = {e["name"]: e.get("value") for e in sc["env"]}
 assert env["AXLE_CONTROL_PROXY_DISABLE_LEGACY_GITHUB"] == "true", env.get("AXLE_CONTROL_PROXY_DISABLE_LEGACY_GITHUB")
 print("legacy github disable gate sidecar flag ok")
 PY
-rm -f "$out.boot" "$out.cohort-off" "$out.cohort" "$out.p5b"
+# GITHUB_EVENT pack-policy opt-in is default-off: the sidecar env is absent
+# unless sidecar.githubEventAllowPackPolicyEnforcement is true. Chart-deployed
+# spokes then reject every GITHUB_EVENT turn until an operator opts in.
+python3 - "$out.boot" <<'PY' || fail "github event pack-policy opt-in default off"
+import sys, yaml
+dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+sc = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "sidecar")
+env = {e["name"]: e.get("value") for e in sc["env"]}
+assert "AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT" not in env, env.get("AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT")
+print("github event pack-policy opt-in default off (env absent)")
+PY
+render "${common[@]}" --set sidecar.githubEventAllowPackPolicyEnforcement=false > "$out.gh-off"
+python3 - "$out.gh-off" <<'PY' || fail "github event pack-policy opt-in explicit false"
+import sys, yaml
+dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+sc = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "sidecar")
+env = {e["name"]: e.get("value") for e in sc["env"]}
+assert env.get("AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT") in (None, "false"), env.get("AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT")
+print("github event pack-policy opt-in explicit false")
+PY
+render "${common[@]}" --set sidecar.githubEventAllowPackPolicyEnforcement=true > "$out.gh-on"
+python3 - "$out.gh-on" <<'PY' || fail "github event pack-policy opt-in true"
+import sys, yaml
+dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+sc = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "sidecar")
+env = {e["name"]: e.get("value") for e in sc["env"]}
+assert env["AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT"] == "true", env.get("AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT")
+gw = next(c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"] == "gateway")
+gw_env = {e["name"] for e in gw.get("env", [])}
+assert "AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT" not in gw_env, "opt-in stays on the sidecar"
+print("github event pack-policy opt-in true")
+PY
+rm -f "$out.boot" "$out.cohort-off" "$out.cohort" "$out.p5b" "$out.gh-off" "$out.gh-on"
 pass

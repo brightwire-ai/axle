@@ -1561,10 +1561,20 @@ test('Refs #54: GITHUB_EVENT rejects unsupported gateway when opt-in is off or n
       id,
     );
 
-  // Default off via config
-  const gwOff = new FakeGateway({ agents: ['reviewer'] });
-  const offTurn = await setup({ gw: gwOff, pack: ghPack });
-  const rOff = await offTurn.handlers['run-turn'](ghDirective('d-gh-optin-off'));
+  // Default off via config. Unset the ambient env so a host that already
+  // exported the opt-in cannot make this case pass or fail by accident.
+  const prevDefaultEnv = process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+  delete process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+  let rOff;
+  let gwOff;
+  try {
+    gwOff = new FakeGateway({ agents: ['reviewer'] });
+    const offTurn = await setup({ gw: gwOff, pack: ghPack });
+    rOff = await offTurn.handlers['run-turn'](ghDirective('d-gh-optin-off'));
+  } finally {
+    if (prevDefaultEnv === undefined) delete process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+    else process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT = prevDefaultEnv;
+  }
   assert.equal(rOff.__status, 'rejected');
   assert.equal(rOff.error, 'installed gateway does not enforce a per-turn tool allowlist');
   assert.equal(rOff.enforcement, 'rejected');
@@ -1757,4 +1767,131 @@ test('Refs #54: non-GITHUB_EVENT rules do not gain an enforcement field', async 
   const rTicket = await handlers['run-turn'](ticketTurn({}, 'd-non-gh-ticket'));
   assert.equal(rTicket.__status, undefined, JSON.stringify(rTicket));
   assert.equal('enforcement' in rTicket, false);
+});
+
+test('Refs #54: GITHUB_EVENT rejects a present but malformed pack tools.deny', async () => {
+  const ghDirective = (id) =>
+    directive(
+      {
+        agent: 'reviewer',
+        cardId: 'gh-1001-pr-11',
+        rule: 'GITHUB_EVENT',
+        correlationId: 'ghroute:000000000000000000000004',
+        tools: ['github__github_get_pull', 'github__github_get_pull_diff'],
+        message: 'GitHub event wake for example-org/axle',
+      },
+      id,
+    );
+  const cases = [
+    { name: 'deny is a string', deny: 'github__github_get_pull_diff' },
+    { name: 'deny array has a non-string entry', deny: ['github__github_get_pull_diff', 1] },
+    { name: 'deny array has a nested array', deny: [['github__github_get_pull_diff']] },
+    { name: 'deny is an object', deny: { 0: 'github__github_get_pull_diff' } },
+    { name: 'deny is null', deny: null },
+  ];
+  for (const c of cases) {
+    const gw = new FakeGateway({ agents: ['reviewer'] });
+    const turn = await setup({
+      gw,
+      pack: {
+        entries: {
+          reviewer: {
+            tools: {
+              allow: ['github__github_get_pull', 'github__github_get_pull_diff'],
+              deny: c.deny,
+            },
+          },
+        },
+      },
+      runTurn: { githubEventAllowPackPolicyEnforcement: true },
+    });
+    const res = await turn.handlers['run-turn'](ghDirective(`d-gh-deny-malformed-${c.name}`));
+    assert.equal(res.__status, 'rejected', c.name);
+    assert.equal(
+      res.error,
+      'GITHUB_EVENT run-turn persona pack tools.deny is malformed',
+      `${c.name}: ${JSON.stringify(res)}`,
+    );
+    assert.equal(res.enforcement, 'rejected', c.name);
+    assert.equal(gw.requests.filter((f) => f.method === 'agent').length, 0, c.name);
+  }
+
+  // A missing deny list and an empty deny list stay valid (no denies).
+  for (const deny of [undefined, []]) {
+    const gw = new FakeGateway({ agents: ['reviewer'] });
+    const tools = { allow: ['github__github_get_pull'] };
+    if (deny !== undefined) tools.deny = deny;
+    const turn = await setup({
+      gw,
+      pack: { entries: { reviewer: { tools } } },
+      runTurn: { githubEventAllowPackPolicyEnforcement: true },
+    });
+    const res = await turn.handlers['run-turn'](ghDirective(`d-gh-deny-ok-${deny === undefined}`));
+    assert.equal(res.__status, undefined, JSON.stringify(res));
+    assert.deepEqual(res.tools, ['github__github_get_pull']);
+  }
+});
+
+test('Refs #54: GITHUB_EVENT honors a bundle-mcp deny as deny-all for MCP tools', async () => {
+  const cases = [
+    {
+      name: 'bundle-mcp deny drops github MCP tools and rejects when nothing remains',
+      allow: ['github/*', 'planka-reviewer/*'],
+      deny: ['bundle-mcp'],
+      requested: ['github__github_get_pull', 'github__github_get_file'],
+      expected: null,
+    },
+    {
+      name: 'bundle-mcp deny drops MCP names and keeps unprefixed planka tools',
+      allow: ['github/*', 'planka-reviewer/*'],
+      deny: ['bundle-mcp'],
+      requested: ['github__github_get_pull', 'planka_get_card'],
+      expected: ['planka_get_card'],
+    },
+    {
+      name: 'BUNDLE-MCP deny is case-insensitive like the gateway',
+      allow: ['github/*'],
+      deny: ['BUNDLE-MCP'],
+      requested: ['github__github_get_pull'],
+      expected: null,
+    },
+    {
+      name: 'bundle-mcp deny does not drop a non-MCP tool that has no server prefix',
+      allow: ['github__github_get_pull', 'planka_get_card'],
+      deny: ['bundle-mcp'],
+      requested: ['planka_get_card'],
+      expected: ['planka_get_card'],
+    },
+  ];
+
+  for (const c of cases) {
+    const gw = new FakeGateway({ agents: ['reviewer'] });
+    const turn = await setup({
+      gw,
+      pack: { entries: { reviewer: { tools: { allow: c.allow, deny: c.deny } } } },
+      runTurn: { githubEventAllowPackPolicyEnforcement: true },
+    });
+    const res = await turn.handlers['run-turn'](
+      directive(
+        {
+          agent: 'reviewer',
+          cardId: 'gh-1001-pr-12',
+          rule: 'GITHUB_EVENT',
+          correlationId: 'ghroute:000000000000000000000005',
+          tools: c.requested,
+          message: 'GitHub event wake for example-org/axle',
+        },
+        'd-gh-bundle-mcp',
+      ),
+    );
+    if (c.expected === null) {
+      assert.equal(res.__status, 'rejected', c.name);
+      assert.equal(res.enforcement, 'rejected', c.name);
+      assert.equal(gw.requests.filter((f) => f.method === 'agent').length, 0, c.name);
+    } else {
+      assert.equal(res.__status, undefined, `${c.name}: ${JSON.stringify(res)}`);
+      assert.equal(res.enforcement, 'pack-policy', c.name);
+      assert.deepEqual(res.tools, c.expected, c.name);
+    }
+  }
 });

@@ -126,6 +126,12 @@ function toolDeniedByPack(tool, denyEntries) {
     const raw = entry.trim().toLowerCase();
     if (!raw) continue;
     if (raw === '*' || raw === target) return true;
+    // Pinned OpenClaw 2026.10.35 treats a `bundle-mcp` deny as deny-all for MCP
+    // tools: expandPluginGroups maps plugin id `bundle-mcp` onto every tool with
+    // that pluginId, and createMcpServerToolDenyMatcher excludes every MCP
+    // server when the denylist contains `bundle-mcp`. MCP tool names are
+    // `<server>__<tool>` (buildSafeToolName).
+    if (raw === 'bundle-mcp' && (target === 'bundle-mcp' || target.includes('__'))) return true;
     if (raw.startsWith('group:')) {
       const group = raw.slice('group:'.length);
       if (
@@ -237,9 +243,18 @@ async function readPersonaPackToolPolicy(overlayDir, agent) {
   ) {
     return null;
   }
-  const deny = [
-    ...new Set((Array.isArray(tools.deny) ? tools.deny : []).filter((t) => typeof t === 'string')),
-  ];
+  // A present tools.deny must be an array of strings. A string, a non-array, or
+  // an array with a non-string entry is malformed: GITHUB_EVENT fails closed
+  // instead of treating the deny list as empty.
+  let deny = [];
+  let malformedDeny = false;
+  if (Object.hasOwn(tools, 'deny')) {
+    if (!Array.isArray(tools.deny) || tools.deny.some((t) => typeof t !== 'string')) {
+      malformedDeny = true;
+    } else {
+      deny = [...new Set(tools.deny)];
+    }
+  }
   const allow = [
     ...new Set(
       tools.allow.filter(
@@ -247,7 +262,7 @@ async function readPersonaPackToolPolicy(overlayDir, agent) {
       ),
     ),
   ];
-  return { allow, deny };
+  return { allow, deny, malformedDeny };
 }
 
 /**
@@ -757,6 +772,12 @@ export function createHandlers({
       const packPolicy = await readPersonaPackToolPolicy(cfg.overlayDir, agent);
       if (!packPolicy) {
         return rejected('GITHUB_EVENT run-turn requires a persona pack tool policy on this spoke', {
+          toolsFromPack: false,
+          enforcement: 'rejected',
+        });
+      }
+      if (packPolicy.malformedDeny) {
+        return rejected('GITHUB_EVENT run-turn persona pack tools.deny is malformed', {
           toolsFromPack: false,
           enforcement: 'rejected',
         });

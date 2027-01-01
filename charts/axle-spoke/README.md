@@ -235,7 +235,23 @@ second hub Application (`bootstrap/hub-agents.yaml` in the fleet) sourcing this 
 | Kubernetes access | sidecar only | sidecar only. **Phase 6 decision:** the hub gateway gets no Kubernetes token and no kubectl; hub personas read cluster state through the Control API (`telemetry`, `tenants`, `audit`) and change it through PRs (Control API `runners`, GitHub App) |
 
 Everything else (pack verify, overlay seeding, profiles, NetworkPolicies, sidecar directives,
-backups to `sidecar.backupBucket`) is the spoke contract unchanged. Per-persona Control API
+backups to `sidecar.backupBucket`) is the spoke contract unchanged.
+
+## GitHub event turns (`sidecar.githubEventAllowPackPolicyEnforcement`)
+
+`GITHUB_EVENT` `run-turn` directives fail closed on the sidecar unless the
+installed gateway can enforce a per-turn tool allowlist. The pinned gateway
+does not, so the default is reject. Chart value
+`sidecar.githubEventAllowPackPolicyEnforcement` is default `false`: the
+sidecar container does not receive
+`AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT`, and a chart-deployed spoke
+rejects every `GITHUB_EVENT` turn. Set the value to `true` to pass that env as
+`"true"` on the sidecar only. The sidecar then treats the persona pack policy
+as the enforced bound, which may be wider than the role's read-only tool list.
+Only the exact env string `true` enables the opt-in.
+
+Release note: with the chart default, chart-deployed spokes reject every
+`GITHUB_EVENT` turn. Per-persona Control API
 tokens and Mattermost bot tokens reach the gateway as `secrets.extra` keys plus
 `gateway.extraEnv` `secretKeyRef`s. `tests/test_hub_mode.sh` asserts the table above and that
 the spoke defaults do not move.

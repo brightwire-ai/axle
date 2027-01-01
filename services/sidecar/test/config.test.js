@@ -129,11 +129,20 @@ test('config requires slug and control api url; derives layer paths', () => {
       .disableLegacyGithub,
     false,
   );
-  assert.equal(
-    c.runTurn.githubEventAllowPackPolicyEnforcement,
-    false,
-    'GITHUB_EVENT pack-policy enforcement opt-in defaults off',
-  );
+  const defaultOffEnv = { ...base };
+  delete defaultOffEnv.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+  const prevAmbient = process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+  process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT = 'true';
+  try {
+    assert.equal(
+      loadConfig(defaultOffEnv).runTurn.githubEventAllowPackPolicyEnforcement,
+      false,
+      'GITHUB_EVENT pack-policy enforcement opt-in defaults off',
+    );
+  } finally {
+    if (prevAmbient === undefined) delete process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+    else process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT = prevAmbient;
+  }
   assert.equal(
     loadConfig({ ...base, AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT: 'true' }).runTurn
       .githubEventAllowPackPolicyEnforcement,

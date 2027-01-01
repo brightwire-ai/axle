@@ -31,6 +31,8 @@ Who may merge is the approval table in [ADR-006](../adr/ADR-006-operating-model.
 
 A docs-only merge publishes neither an image nor a chart. The path filters on the two workflows below do not include `docs/**`.
 
+Release note: spoke chart `sidecar.githubEventAllowPackPolicyEnforcement` defaults to `false`. With that default, a chart-deployed spoke omits `AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT` and the sidecar rejects every `GITHUB_EVENT` turn, because the pinned gateway does not enforce a per-turn tool allowlist.
+
 ## Images
 
 `.github/workflows/build-images.yml` runs on a push to `main` that touches `services/**`, the build manifest, or the workflow itself, and on `workflow_dispatch`.
