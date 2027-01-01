@@ -178,7 +178,7 @@ export function getAssetsBucket(): ObjectBucket {
 
 /**
  * Short-lived access token of the tenant identity for DuckDB's object reads (lib/datasets/duck.ts). On Azure it is
- * the identity provider's `objects` token; on GCP the Storage SDK's ADC client mints it.
+ * the identity provider's `objects` token; on GCP Application Default Credentials mint it.
  */
 export async function getAccessToken(): Promise<string> {
   if (cloudProvider() === 'azure') return getIdentity().token('objects');
