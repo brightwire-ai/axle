@@ -240,6 +240,22 @@ Run this short re-check and append the results to the deployment's commissioning
 - **After a VM kit re-render (`update-vm.sh`):** re-run **A1**, **A2**, and verify any local systemd drop-in or config
   override recorded in the issue is still present.
 
+## Verifier provenance
+
+A1 and section B depend on verifier evidence. The contract for signed,
+pinned, timestamped evidence is
+[commissioning-verifier-provenance.md](commissioning-verifier-provenance.md).
+That page builds on the limitation documented in pull request #116.
+
+Provenance enforcement is opt-in. This repository does not ship a
+commissioning signing key. Until the operator supplies a trusted public key
+and a pinned verifier revision or digest, records stay `unverified` and the
+existing A1 and section B pass rules still apply.
+
+When the operator turns enforcement on, A1 and section B pass only when
+`python3 tools/commissioning-evidence/verify.py` exits 0 for that gate's
+record. Evidence that fails the check cannot satisfy A1 or section B.
+
 ## Appendix: self-check prompt
 
 Replace the angle-bracket placeholders before sending. Keep the approval sentence intact: the assistant requires explicit

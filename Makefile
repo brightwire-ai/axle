@@ -41,6 +41,7 @@ test-python:
 	@python3 -m unittest discover -s ci -p 'test_license_metadata.py'
 	@python3 -m unittest discover -s ci -p 'test_module_licenses.py'
 	@python3 -m unittest discover -s .github/scripts -p 'test_cosign_retry.py'
+	@python3 -m unittest discover -s tools/commissioning-evidence/tests -p 'test_*.py'
 	@python3 -m unittest discover -s modules/open-webui/functions/tests -v
 
 # Aggregate the root test targets. CI jobs still run their own suites.
