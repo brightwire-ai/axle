@@ -1,7 +1,7 @@
 ---
 name: openclaw-version-monitor
 version: 0.1.0
-description: "Weekly OpenClaw pin vs upstream review for hub admins. Use when asked to schedule or run OpenClaw version monitoring, upgrade-or-wait analysis, or the CUR-PILOT Cursor/Claude harness job. Do NOT use to bump fleet pins or merge production without an explicit ask from a hub admin."
+description: "Weekly OpenClaw pin vs upstream review for hub admins. Use when asked to schedule or run OpenClaw version monitoring, upgrade-or-wait analysis, or the CUR-PILOT Cursor/Claude harness job. Do NOT use to bump fleet pins or merge production without an explicit ask from the installation owner."
 ---
 
 # OpenClaw version monitor
@@ -28,7 +28,7 @@ The hub Planka watchdog tracks the card just as for hub tasks, routing assistant
 - Produce an upgrade-or-wait decision for CUR-PILOT.
 - Wire a local schedule that matches the routine's `schedule` and `timezone`.
 
-Do not use this skill to bump fleet pins, change gateway config, or merge a production version change. Those wait for an explicit ask from a hub admin in the run's wake payload.
+Do not use this skill to bump fleet pins, change gateway config, or merge a production version change. Those wait for an explicit ask from the installation owner in the run's wake payload.
 
 ## Setup (any harness)
 
