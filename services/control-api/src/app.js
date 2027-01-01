@@ -3041,12 +3041,17 @@ export function buildRouter(svc) {
     'GET',
     '/api/tenants/:slug/hub-repo/issues',
     async ({ principal, params, query }) => {
+      if (query.has('cursor')) {
+        throw new HttpError(
+          400,
+          'spoke issue lists use page and per_page; cursor is not supported',
+        );
+      }
       return spokeIssueReady().issues({
         slug: params.slug,
         state: query.get('state'),
         page: query.get('page'),
         perPage: query.get('per_page'),
-        cursor: query.get('cursor'),
         repo: query.get('repo'),
         principal,
       });
@@ -6793,12 +6798,14 @@ export function buildRouter(svc) {
   // is refused here and is not replaced with the platform object.
   r.add('GET', '/api/platform-repos/spoke-reads/issues', async ({ principal, query }) => {
     requirePlatformEdge(principal);
+    if (query.has('cursor')) {
+      throw new HttpError(400, 'spoke issue lists use page and per_page; cursor is not supported');
+    }
     return reposReady().readSpokeIssues({
       repo: query.get('repo'),
       state: query.get('state'),
       page: query.get('page'),
       perPage: query.get('per_page'),
-      cursor: query.get('cursor'),
       actor: actorOf(principal),
     });
   });

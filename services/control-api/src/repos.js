@@ -3464,22 +3464,29 @@ export class Repos {
     defaultRepo = null,
   }) {
     const r = this.resolveSpokeRepo(slug, repo, { op: 'read', defaultRepo });
+    if (cursor != null && cursor !== '') {
+      throw new HttpError(400, 'spoke issue lists use page and per_page; cursor is not supported');
+    }
+    // Spoke listings are unfiltered and paginate only by page number.
+    const pageOnly = (out) => {
+      if (!out || typeof out !== 'object') return out;
+      const { nextCursor: _nextCursor, truncated: _truncated, ...rest } = out;
+      return rest;
+    };
     if (this.isSpokePlatform(r)) {
       if (state != null && state !== '' && String(state).trim().toLowerCase() !== 'open') {
         throw new HttpError(403, 'the platform repo lists open issues only');
       }
-      return this.issues({
-        repo: r,
-        state: 'open',
-        page,
-        perPage,
-        cursor,
-        actor,
-        forcePlatform: true,
-      });
-    }
-    if (cursor != null && cursor !== '') {
-      throw new HttpError(400, 'cursor is only supported for filtered issue queries');
+      return pageOnly(
+        await this.issues({
+          repo: r,
+          state: 'open',
+          page,
+          perPage,
+          actor,
+          forcePlatform: true,
+        }),
+      );
     }
     const pg = validatePage(page);
     const per = validatePerPage(perPage, 30);
@@ -3497,7 +3504,7 @@ export class Repos {
         count: out.count,
         via: 'platform-hub',
       });
-      return out;
+      return pageOnly(out);
     }
     this.requireReadable();
     const st = validatePullState(state == null || state === '' ? 'open' : state);
@@ -3522,7 +3529,6 @@ export class Repos {
       perPage: per,
       count: issues.length,
       hasNext: list.length === per,
-      nextCursor: null,
       redactions,
       issues,
     };

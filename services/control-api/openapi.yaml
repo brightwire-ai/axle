@@ -2738,12 +2738,12 @@ paths:
       description: 'MCP hub_repo_search / github_search_code. Issue search is refused; issues are GET .../hub-repo/issues.'
       responses: { '200': { description: '{repo, q, kind, count, items}' }, '403': { description: not this tenant token, repo not authorized, or kind is not code } }
   /api/tenants/{slug}/hub-repo/issues:
-    parameters: [ { name: slug, in: path, required: true, schema: { type: string } }, { name: repo, in: query, schema: { type: string } }, { name: state, in: query, schema: { type: string, enum: [open, closed, all] } }, { name: page, in: query, schema: { type: integer } }, { name: per_page, in: query, schema: { type: integer } }, { name: cursor, in: query, schema: { type: string }, description: 'optional opaque continuation cursor returned as nextCursor on filtered issue listings' } ]
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } }, { name: repo, in: query, schema: { type: string } }, { name: state, in: query, schema: { type: string, enum: [open, closed, all] } }, { name: page, in: query, schema: { type: integer } }, { name: per_page, in: query, schema: { type: integer } } ]
     get:
       security: [ { bearer: [] } ]
       summary: list issues on an authorized spoke repo
       description: 'MCP hub_issues / github_list_issues. The platform repo is open-only with pull requests omitted; other authorized repos support state=open|closed|all.'
-      responses: { '200': { description: '{repo, state, page, perPage, count, hasNext, nextCursor, truncated?, redactions, issues}' }, '400': { description: invalid or unsupported cursor }, '403': { description: not this tenant token, repo not authorized, or non-open state on platform repo } }
+      responses: { '200': { description: '{repo, state, page, perPage, count, hasNext, redactions, issues}. Page-based pagination: increment page while hasNext is true.' }, '400': { description: cursor is not supported on this route }, '403': { description: not this tenant token, repo not authorized, or non-open state on platform repo } }
   /api/tenants/{slug}/hub-repo/issues/{number}:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } }, { name: number, in: path, required: true, schema: { type: integer } }, { name: repo, in: query, schema: { type: string }, description: 'owner/name authorized by this spoke policy. Omitted is the platform repo. Any unauthorized name is 403 and never falls back to the platform object.' } ]
     get:
@@ -7782,10 +7782,9 @@ paths:
         - { name: state, in: query, schema: { type: string } }
         - { name: page, in: query, schema: { type: integer } }
         - { name: per_page, in: query, schema: { type: integer } }
-        - { name: cursor, in: query, schema: { type: string }, description: 'optional opaque continuation cursor for filtered issue queries' }
       responses:
-        '200': { description: '{repo, state, page, perPage, count, hasNext, nextCursor, truncated?, redactions, issues}' }
-        '400': { description: invalid or unsupported cursor }
+        '200': { description: '{repo, state, page, perPage, count, hasNext, redactions, issues}' }
+        '400': { description: cursor is not supported on this route }
         '403': { description: not a platform edge or repo outside spoke read allowlist }
   /api/platform-repos/spoke-reads/issues/{number}:
     parameters: [ { name: number, in: path, required: true, schema: { type: integer } } ]

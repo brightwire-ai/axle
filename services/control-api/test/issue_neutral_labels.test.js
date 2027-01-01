@@ -15,6 +15,7 @@ import { IssueWatcher, MemIssueWatchStore } from '../src/issue-watch.js';
 import { PlatformHubClient } from '../src/platform-repos.js';
 import { NEUTRAL_CALLER_LABEL, Repos } from '../src/repos.js';
 import { SpokeIssueFiling } from '../src/spoke-issue.js';
+import { spokeIssuesTool } from '../src/spoke-issue-contract.js';
 import { FakeAudit } from './fakes.js';
 
 const REPO = 'brightwire-ai/axle';
@@ -1546,6 +1547,57 @@ test('delegated cursor forwarding across HTTP routes, PlatformHubClient, and spo
     tenant,
   );
   assert.equal(spokeBad.status, 400);
+
+  // Spoke listings use page-based pagination on both the direct and forwarded routes.
+  const spokeTool = JSON.stringify(spokeIssuesTool());
+  assert.equal(spokeTool.includes('cursor'), false);
+  assert.equal(spokeTool.includes('nextCursor'), false);
+  const spokeOpenApi = (await readFile(new URL('../openapi.yaml', import.meta.url), 'utf8')).split(
+    '\n',
+  );
+  for (const path of [
+    '  /api/tenants/{slug}/hub-repo/issues:',
+    '  /api/platform-repos/spoke-reads/issues:',
+  ]) {
+    const start = spokeOpenApi.indexOf(path);
+    assert.ok(start >= 0, path);
+    let end = start + 1;
+    while (end < spokeOpenApi.length && !/^ {2}\/api\//.test(spokeOpenApi[end])) end += 1;
+    const section = spokeOpenApi.slice(start, end).join('\n');
+    assert.equal(section.includes('name: cursor'), false, path);
+    assert.equal(section.includes('nextCursor'), false, path);
+  }
+  for (const [path, principal] of [
+    ['/api/tenants/acme/hub-repo/issues?', tenant],
+    [`/api/platform-repos/spoke-reads/issues?repo=${encodeURIComponent(REPO)}&`, edgePrincipal],
+  ]) {
+    const first = await invoke(
+      'GET',
+      `https://hub.example.test${path}per_page=2&page=1`,
+      principal,
+    );
+    assert.equal(first.status, 200);
+    const firstBody = await first.json();
+    assert.equal(firstBody.hasNext, true, path);
+    assert.equal(Object.hasOwn(firstBody, 'nextCursor'), false, path);
+    assert.equal(Object.hasOwn(firstBody, 'truncated'), false, path);
+    const second = await invoke(
+      'GET',
+      `https://hub.example.test${path}per_page=2&page=2`,
+      principal,
+    );
+    assert.equal(second.status, 200);
+    const secondBody = await second.json();
+    assert.equal(secondBody.count, 1, path);
+    assert.equal(secondBody.hasNext, false, path);
+    assert.equal(Object.hasOwn(secondBody, 'nextCursor'), false, path);
+    const refused = await invoke(
+      'GET',
+      `https://hub.example.test${path}cursor=${encodeURIComponent(p1.nextCursor)}`,
+      principal,
+    );
+    assert.equal(refused.status, 400, path);
+  }
 
   // Delegated store failure preserves 503 through PlatformHubClient.
   hub.repos.issueCallerLinks = {

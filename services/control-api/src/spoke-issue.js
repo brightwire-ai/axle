@@ -237,7 +237,7 @@ export class SpokeIssueFiling {
    * Issues in an authorized repository. The platform repo stays open-only and omits pull requests;
    * other authorized repositories support state=open|closed|all.
    */
-  async issues({ slug, state, page, perPage, cursor = null, principal, repo }) {
+  async issues({ slug, state, page, perPage, principal, repo }) {
     this.requireEnabled();
     await this.tenants.mustExist(slug);
     return this.repos.readSpokeIssues({
@@ -247,7 +247,6 @@ export class SpokeIssueFiling {
       state,
       page,
       perPage,
-      cursor,
       actor: this.actor(slug, principal),
     });
   }

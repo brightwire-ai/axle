@@ -208,15 +208,11 @@ const REPO_ARG = {
 export function spokeIssuesTool() {
   return readTool(
     SPOKE_ISSUES_TOOL,
-    'List open issues. The platform repo omits pull requests. Pass repo to read another repository authorized for this spoke and that list includes pull requests. Closed platform issues are not listed; the ones this spoke filed are hub_issue_status. Read-only. page, perPage, and cursor (for filtered continuation responses) optional.',
+    'List open issues. The platform repo omits pull requests. Pass repo to read another repository authorized for this spoke and that list includes pull requests. Closed platform issues are not listed; the ones this spoke filed are hub_issue_status. Read-only. page and perPage optional.',
     {
       repo: REPO_ARG,
       page: { type: 'integer', description: 'Page, from 1. Default 1.' },
       perPage: { type: 'integer', description: 'Page size, 1 to 100. Default 30.' },
-      cursor: {
-        type: 'string',
-        description: 'Optional opaque continuation cursor returned as nextCursor.',
-      },
     },
   );
 }
@@ -401,7 +397,7 @@ const SPOKE_READ_FIELDS = Object.freeze({
   [SPOKE_REPO_FILE_TOOL]: { optional: ['path', 'ref'], required: ['path'], integers: [] },
   [SPOKE_REPO_SEARCH_TOOL]: { optional: ['q'], required: ['q'], integers: [] },
   [SPOKE_ISSUES_TOOL]: {
-    optional: ['page', 'perPage', 'cursor', 'repo'],
+    optional: ['page', 'perPage', 'repo'],
     required: [],
     integers: ['page', 'perPage'],
   },
