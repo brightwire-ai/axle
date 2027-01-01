@@ -9,6 +9,7 @@ import { postSubagentReport } from '../src/card-dispatch.js';
 import { ReportScopes, scopedReportWriter } from '../src/dispatch-grants.js';
 import {
   boardIdOf,
+  classifyBoardLookupFailure,
   classifyRunnerFailure,
   extractCardRef,
   FAILURE_REASONS,
@@ -601,6 +602,43 @@ test('a comment 404 does not add a board member', async () => {
     'a rounded snowflake is not a board id',
   );
   assert.equal(boardIdOf({ item: { boardId: 42 } }), '42');
+
+  assert.equal(
+    classifyBoardLookupFailure(
+      new Error(
+        'tool error: Planka HTTP 404 (spoke): {"code":"E_NOT_FOUND","message":"Board not found"}',
+      ),
+    ),
+    'not-found',
+  );
+  assert.equal(
+    classifyBoardLookupFailure(
+      new Error("tool error: Denied: 'planka_list_board_members' is not a seat tool"),
+    ),
+    'permission',
+  );
+  assert.equal(
+    classifyBoardLookupFailure(new Error('tool error: Planka HTTP 403 (spoke): Forbidden')),
+    'permission',
+  );
+  assert.equal(
+    classifyBoardLookupFailure(new Error('gateway 404 on planka_list_board_members: Not Found')),
+    'unreachable',
+  );
+  assert.equal(
+    classifyBoardLookupFailure(new Error('gateway 503 on planka_list_board_members: busy')),
+    'unreachable',
+  );
+  assert.equal(classifyBoardLookupFailure(new Error('fetch failed: ECONNREFUSED')), 'unreachable');
+  assert.equal(
+    classifyBoardLookupFailure(new Error('planka_list_board_members returned no members array')),
+    'malformed',
+  );
+  assert.equal(
+    classifyBoardLookupFailure(new Error('board member list contained unresolved usernames')),
+    'malformed',
+  );
+  assert.equal(classifyBoardLookupFailure(new Error('something unexpected')), 'unreadable');
 
   const membership = [];
   const client = new FakeClient();
