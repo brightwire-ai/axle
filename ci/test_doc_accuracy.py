@@ -122,3 +122,61 @@ class DocAccuracyTest(unittest.TestCase):
         self.assertNotIn("belong in the fleet repositories and in `docs/`", rule)
         self.assertIn("live only in the fleet repositories", rule)
         self.assertIn("`example.com`", rule)
+
+
+class CardRouteDocAccuracyTest(unittest.TestCase):
+    """Runbooks and architecture docs align with the policy plugin's card route."""
+
+    def test_policy_plugin_card_route_contract(self):
+        text = read("plugins/policy-engine/dist/card-spawn.js")
+        self.assertIn("CARD_ROUTE", text)
+        self.assertIn("runner: subagent", text)
+        self.assertIn("agent: <seat>", text)
+        self.assertIn("/api/tenants/<slug>/runners", text)
+        self.assertIn("/api/runners", text)
+
+    def test_spoke_wiki_hand_off_uses_card_route_or_sessions_send(self):
+        text = read("docs/runbooks/spoke-wiki.md")
+        self.assertNotIn("sessions_spawn", text)
+        self.assertIn("sessions_send", text)
+        self.assertIn("BRIEF", text)
+        self.assertIn("runner: subagent", text)
+        self.assertIn("agent: <scribe>", text)
+        self.assertIn(
+            'control_api_request POST /api/tenants/<slug>/runners {"cardId": "<id>"}',
+            text,
+        )
+
+    def test_agent_runtime_tiers_use_card_subagents(self):
+        text = read("docs/architecture/agent-runtime.md")
+        self.assertNotIn("Tier 2 sessions_spawn", text)
+        self.assertNotIn("Tier 3 sessions_spawn", text)
+        self.assertIn("Tiers 2 and 3 run as card sub-agents", text)
+        self.assertIn("BRIEF", text)
+        self.assertIn("runner: subagent", text)
+        self.assertIn("agent: <seat>", text)
+        self.assertIn("/api/tenants/<slug>/runners", text)
+        self.assertIn("/api/runners", text)
+        self.assertIn("plugins/policy-engine/dist/card-spawn.js", text)
+
+    def test_runbooks_and_architecture_sessions_spawn_mentions_are_allowed(self):
+        offenders: list[str] = []
+        for folder in ("docs/runbooks", "docs/architecture"):
+            for path in sorted((ROOT / folder).rglob("*.md")):
+                rel = path.relative_to(ROOT).as_posix()
+                for lineno, line in enumerate(
+                    path.read_text(encoding="utf-8").splitlines(), 1
+                ):
+                    if "sessions_spawn" not in line:
+                        continue
+                    is_channel_post = (
+                        "channelPost=true" in line or "channelPost: true" in line
+                    )
+                    is_tool_inheritance = (
+                        "subagents.allowAgents" in line
+                        and "overlap of its requester's tools" in line
+                    )
+                    names_card_route = "card route" in line.lower()
+                    if not (is_channel_post or is_tool_inheritance or names_card_route):
+                        offenders.append(f"{rel}:{lineno}: {line}")
+        self.assertEqual(offenders, [])

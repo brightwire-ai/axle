@@ -133,7 +133,9 @@ nobody creates it by hand any more:
 - **Wiki off:** the message tells `main` to read `ENVIRONMENT.md` first; when the `Wiki:` line says off it stops
   with no reply, so a spoke can switch the wiki off in fleet values without a pack change.
 - **Scribe on another seat:** the declaration names `main`; when `wiki.scribe` is another persona, `main` hands
-  the run to it (`sessions_spawn` or `sessions_send`).
+  the run to it via `sessions_send`, or a card (`BRIEF`, `BUDGET` `runner: subagent` and `budget_usd`, and `SCOPE`
+  `agent: <scribe>`) dispatched through the Control API
+  (`control_api_request POST /api/tenants/<slug>/runners {"cardId": "<id>"}`).
 - **Applier behaviour:** a pin of a pack that declares the job converges the gateway's job with the same key in
   place. A declared job that OpenClaw has disabled, including an auto-disable after failures, is enabled again
   (`openclaw cron enable <id>`). `cron edit` does not change that bit, and `openclaw cron list` without `--all`
