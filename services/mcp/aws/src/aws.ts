@@ -9,6 +9,7 @@ import {
   type ChangeAction,
   type ChangeInfo,
   ChangeResourceRecordSetsCommand,
+  GetHostedZoneCommand,
   type HostedZone,
   ListHostedZonesCommand,
   ListResourceRecordSetsCommand,
@@ -61,6 +62,18 @@ export async function stsGetCallerIdentity(creds: TenantCreds): Promise<CallerId
     arn: out.Arn,
     userId: out.UserId,
   };
+}
+
+export async function r53GetHostedZone(
+  creds: TenantCreds,
+  hostedZoneId: string,
+): Promise<HostedZone> {
+  const client = makeRoute53Client(creds);
+  const out = await client.send(new GetHostedZoneCommand({ Id: hostedZoneId }));
+  if (!out.HostedZone) {
+    throw new Error(`hosted zone '${hostedZoneId}' was not found`);
+  }
+  return out.HostedZone;
 }
 
 export async function r53ListHostedZones(creds: TenantCreds): Promise<HostedZone[]> {

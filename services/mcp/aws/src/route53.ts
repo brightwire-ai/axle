@@ -4,6 +4,8 @@
  * Safety:
  *   - Always refuse NS / SOA mutations
  *   - Refuse MX unless force=true
+ *   - Refuse mail-authentication records unless force=true
+ *   - Multi-value TXT replace requires expected_values matching the current set
  *   - Default allowlist for writes: A / AAAA / CNAME / TXT
  *   - If tenant has route53HostedZoneId pin, reject other zone ids
  */
@@ -14,6 +16,7 @@ import {
   type ResourceRecordSet,
   type RRType,
   r53ChangeResourceRecordSets,
+  r53GetHostedZone,
   r53ListHostedZones,
   r53ListResourceRecordSets,
 } from './aws.js';
@@ -93,6 +96,107 @@ function ensureFqdn(name: string): string {
   return n.endsWith('.') ? n : `${n}.`;
 }
 
+function normalizeFqdn(name: string): string {
+  return ensureFqdn(name).toLowerCase();
+}
+
+function dnsLabels(name: string): string[] {
+  return normalizeFqdn(name).replace(/\.$/, '').split('.').filter(Boolean);
+}
+
+function isDmarcName(name: string): boolean {
+  return normalizeFqdn(name).startsWith('_dmarc.');
+}
+
+function hasDomainkeyLabel(name: string): boolean {
+  return dnsLabels(name).includes('_domainkey');
+}
+
+function recordValues(record: ResourceRecordSet | null): string[] {
+  return (record?.ResourceRecords ?? []).map((r) => String(r.Value ?? '').trim()).filter(Boolean);
+}
+
+function sameValues(left: string[], right: string[]): boolean {
+  const a = left
+    .map((v) => String(v).trim())
+    .filter(Boolean)
+    .sort();
+  const b = right
+    .map((v) => String(v).trim())
+    .filter(Boolean)
+    .sort();
+  if (a.length !== b.length) return false;
+  return a.every((v, i) => v === b[i]);
+}
+
+type RequestCache = {
+  zoneName?: string;
+};
+
+async function hostedZoneApex(
+  creds: TenantCreds,
+  zoneId: string,
+  cache: RequestCache,
+): Promise<string> {
+  if (cache.zoneName) return cache.zoneName;
+  const zone = await r53GetHostedZone(creds, zoneId);
+  const name = (zone.Name ?? '').trim();
+  if (!name) {
+    throw new Route53SafetyError('hosted zone name is unavailable');
+  }
+  cache.zoneName = normalizeFqdn(name);
+  return cache.zoneName;
+}
+
+async function assertMailAuthWrite(
+  creds: TenantCreds,
+  zoneId: string,
+  name: string,
+  type: string,
+  force: boolean | undefined,
+  cache: RequestCache,
+): Promise<void> {
+  if (force) return;
+  const fqdn = normalizeFqdn(name);
+  const t = type.toUpperCase();
+  let mailAuth = isDmarcName(fqdn);
+  if (!mailAuth && (t === 'TXT' || t === 'CNAME') && hasDomainkeyLabel(fqdn)) {
+    mailAuth = true;
+  }
+  if (!mailAuth && t === 'TXT') {
+    const apex = await hostedZoneApex(creds, zoneId, cache);
+    mailAuth = fqdn === apex;
+  }
+  if (mailAuth) {
+    throw new Route53SafetyError(
+      `Refusing to mutate ${t} records unless force=true (mail protection)`,
+    );
+  }
+}
+
+async function assertTxtReplaceGuard(
+  creds: TenantCreds,
+  zoneId: string,
+  name: string,
+  type: string,
+  expectedValues: string[] | undefined,
+): Promise<void> {
+  if (type !== 'TXT') return;
+  const { record } = await getRecord(creds, { hostedZoneId: zoneId, name, type });
+  const current = recordValues(record);
+  if (expectedValues != null) {
+    if (!sameValues(expectedValues, current)) {
+      throw new Route53SafetyError('expected_values does not match the current TXT record set');
+    }
+    return;
+  }
+  if (current.length > 1) {
+    throw new Route53SafetyError(
+      'Refusing to replace a multi-value TXT set without expected_values; fetch with aws_route53_get_record first',
+    );
+  }
+}
+
 function buildRecordSet(opts: {
   name: string;
   type: string;
@@ -155,9 +259,10 @@ export type UpsertInput = {
   type: string;
   ttl?: number;
   values: string[];
+  expected_values?: string[];
   force?: boolean;
   comment?: string;
-  /** When false, skip AWS call (used by write gate tests / dry paths). Default true. */
+  /** When false, skip the change call (used by write gate tests / dry paths). Default true. */
   execute?: boolean;
 };
 
@@ -167,6 +272,9 @@ export async function upsertRecord(
 ): Promise<{ hostedZoneId: string; change?: ChangeInfo; record: ResourceRecordSet }> {
   const type = assertWriteRecordType(input.type, { force: input.force });
   const zoneId = resolveHostedZoneId(creds, input.hostedZoneId);
+  const cache: RequestCache = {};
+  await assertMailAuthWrite(creds, zoneId, input.name, type, input.force, cache);
+  await assertTxtReplaceGuard(creds, zoneId, input.name, type, input.expected_values);
   const ttl = input.ttl != null && input.ttl > 0 ? input.ttl : 300;
   const record = buildRecordSet({
     name: input.name,
@@ -206,6 +314,8 @@ export async function deleteRecord(
 ): Promise<{ hostedZoneId: string; change?: ChangeInfo; record: ResourceRecordSet }> {
   const type = assertWriteRecordType(input.type, { force: input.force });
   const zoneId = resolveHostedZoneId(creds, input.hostedZoneId);
+  const cache: RequestCache = {};
+  await assertMailAuthWrite(creds, zoneId, input.name, type, input.force, cache);
   if (!input.values?.length) {
     throw new Route53SafetyError('delete requires exact values[] to match the existing record set');
   }
