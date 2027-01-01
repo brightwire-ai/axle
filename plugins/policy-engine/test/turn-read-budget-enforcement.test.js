@@ -1568,7 +1568,7 @@ describe('turn read budget enforcement: cross-review regressions', () => {
     assert.equal(exhausted.allow, false);
     enforcer.endAgentRun({ now: 1_200 }, { sessionKey: sk, runId: 'run-hold' });
 
-    // Retries within turnTtlMs keep the hold, but denied calls do not refresh lastActivityAt.
+    // Retries within turnTtlMs keep the hold, and a live held run never expires by TTL.
     enforcer.beginTurn({
       turnId: 'run-hold-retry',
       sessionKey: sk,
@@ -1582,16 +1582,28 @@ describe('turn read budget enforcement: cross-review regressions', () => {
     );
     assert.equal(denied.allow, false);
     assert.equal(denied.reason, 'turn_on_hold');
-    // Past the original 30-minute TTL from t=1100, the hold expires instead of sticking forever.
+    // While run-hold-retry is still live (no agent_end), hold remains active even past 30m.
+    const livePastTtl = enforcer.admitToolCall(
+      { toolName: 'message', params: { text: 'done' }, now: 1_200 + 40 * 60 * 1000 },
+      { sessionKey: sk },
+    );
+    assert.equal(livePastTtl.allow, false);
+    assert.equal(livePastTtl.reason, 'turn_on_hold');
+    // Ending run-hold-retry does NOT refresh firstHoldEndedAt (still 1_200),
+    // so once ended past the original 30-minute TTL, the hold expires.
+    enforcer.endAgentRun(
+      { now: 1_200 + 40 * 60 * 1000 + 10 },
+      { sessionKey: sk, runId: 'run-hold-retry' },
+    );
     enforcer.beginTurn({
       turnId: 'run-hold-retry-2',
       sessionKey: sk,
       prompt: 'audit fleet',
       trigger: 'retry',
-      now: 1_200 + 40 * 60 * 1000,
+      now: 1_200 + 40 * 60 * 1000 + 20,
     });
     const afterTtl = enforcer.admitToolCall(
-      { toolName: 'message', params: { text: 'done' }, now: 1_200 + 40 * 60 * 1000 },
+      { toolName: 'message', params: { text: 'done' }, now: 1_200 + 40 * 60 * 1000 + 20 },
       { sessionKey: sk },
     );
     assert.equal(afterTtl.allow, true);
@@ -2559,5 +2571,387 @@ describe('turn read budget enforcement: cross-review regressions', () => {
     const nestedSnap = pe.getTurnReadBudgetSnapshot('run-cm-nested-kind');
     assert.equal(nestedSnap.counts.nestedReads, 1);
     assert.equal(nestedSnap.counts.invocations, 1);
+  });
+
+  it('X1 repro: distinct clean sessions_send deliveries get fresh budgets while held/errored turns stay protected', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 3, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const sk = 'agent:specialist:main';
+    const prov = {
+      kind: 'inter_session',
+      sourceTool: 'sessions_send',
+      sourceSessionKey: 'agent:main:main',
+    };
+
+    // Three distinct clean sessions_send deliveries (no message_received): AAA|AAA|AAA.
+    const deliveryResults = [];
+    for (let d = 1; d <= 3; d++) {
+      const runId = `run-x1-ss-${d}`;
+      gw.startRun(
+        sk,
+        runId,
+        { prompt: `peer request ${d}` },
+        { trigger: 'user', inputProvenance: prov },
+      );
+      const reads = [];
+      for (let r = 1; r <= 3; r++) {
+        const res = gw.toolCall(sk, `tc-x1-ss-${d}-${r}`, 'web_fetch', {
+          url: `https://example.com/${d}/${r}`,
+        });
+        reads.push(res === undefined ? 'A' : 'D');
+      }
+      const msg = gw.toolCall(sk, `tc-x1-ss-${d}-msg`, 'message', { text: `done ${d}` });
+      assert.equal(msg, undefined, `delivery ${d} should be allowed to send message`);
+      deliveryResults.push(reads.join(''));
+      gw.endRun(sk, runId, { messages: [], success: true, durationMs: 50 });
+    }
+    assert.deepEqual(deliveryResults, ['AAA', 'AAA', 'AAA']);
+
+    // Exhaust a delivery so it becomes held, end it cleanly, then send a new runId:
+    // the held turn must NOT be released by a subsequent inter_session delivery.
+    gw.startRun(
+      sk,
+      'run-x1-ss-hold',
+      { prompt: 'peer request hold' },
+      { trigger: 'user', inputProvenance: prov },
+    );
+    for (let r = 1; r <= 3; r++) {
+      assert.equal(
+        gw.toolCall(sk, `tc-x1-ss-h-${r}`, 'web_fetch', {
+          url: `https://example.com/hold/${r}`,
+        }),
+        undefined,
+      );
+    }
+    const fourth = gw.toolCall(sk, 'tc-x1-ss-h-4', 'web_fetch', {
+      url: 'https://example.com/hold/4',
+    });
+    assert.equal(fourth.block, true);
+    assert.match(fourth.blockReason, /read_budget_exhausted/);
+    gw.endRun(sk, 'run-x1-ss-hold', { messages: [], success: true, durationMs: 50 });
+
+    gw.startRun(
+      sk,
+      'run-x1-ss-after-hold',
+      { prompt: 'new peer request while held' },
+      { trigger: 'user', inputProvenance: prov },
+    );
+    const blockedRead = gw.toolCall(sk, 'tc-x1-ss-ah-1', 'web_fetch', {
+      url: 'https://example.com/after-hold/1',
+    });
+    assert.equal(blockedRead.block, true);
+    assert.match(blockedRead.blockReason, /turn_on_hold/);
+    const blockedMsg = gw.toolCall(sk, 'tc-x1-ss-ah-msg', 'message', { text: 'no' });
+    assert.equal(blockedMsg.block, true);
+    assert.match(blockedMsg.blockReason, /turn_on_hold/);
+    gw.endRun(sk, 'run-x1-ss-after-hold', { messages: [], success: true, durationMs: 50 });
+
+    // An errored non-held turn must carry its read count across a subsequent sessions_send runId.
+    const errSk = 'agent:specialist-err:main';
+    gw.startRun(
+      errSk,
+      'run-x1-ss-err',
+      { prompt: 'peer request err' },
+      { trigger: 'user', inputProvenance: prov },
+    );
+    assert.equal(
+      gw.toolCall(errSk, 'tc-x1-ss-e-1', 'web_fetch', { url: 'https://example.com/e/1' }),
+      undefined,
+    );
+    assert.equal(
+      gw.toolCall(errSk, 'tc-x1-ss-e-2', 'web_fetch', { url: 'https://example.com/e/2' }),
+      undefined,
+    );
+    gw.endRun(errSk, 'run-x1-ss-err', { success: false, error: 'timeout' });
+
+    gw.startRun(
+      errSk,
+      'run-x1-ss-after-err',
+      { prompt: 'peer request after err' },
+      { trigger: 'user', inputProvenance: prov },
+    );
+    assert.equal(
+      gw.toolCall(errSk, 'tc-x1-ss-ae-1', 'web_fetch', { url: 'https://example.com/ae/1' }),
+      undefined,
+      '3rd read across errored turn should be allowed',
+    );
+    const errExhausted = gw.toolCall(errSk, 'tc-x1-ss-ae-2', 'web_fetch', {
+      url: 'https://example.com/ae/2',
+    });
+    assert.equal(errExhausted.block, true);
+    assert.match(errExhausted.blockReason, /read_budget_exhausted/);
+  });
+
+  it('X1 repro: distinct clean gateway agent RPC runs get fresh budgets while same-runId retries and held/errored turns carry state', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 3, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const sk = 'agent:ops:card-session-1';
+
+    // Three distinct clean gateway agent RPC turns (trigger: 'user', no message_received): AAA|AAA|AAA.
+    const runResults = [];
+    for (let t = 1; t <= 3; t++) {
+      const runId = `run-x1-rpc-${t}`;
+      gw.startRun(sk, runId, { prompt: `card turn ${t}` }, { trigger: 'user' });
+      const reads = [];
+      for (let r = 1; r <= 3; r++) {
+        const res = gw.toolCall(sk, `tc-x1-rpc-${t}-${r}`, 'web_fetch', {
+          url: `https://example.com/rpc/${t}/${r}`,
+        });
+        reads.push(res === undefined ? 'A' : 'D');
+      }
+      runResults.push(reads.join(''));
+      gw.endRun(sk, runId, { messages: [], success: true, durationMs: 50 });
+    }
+    assert.deepEqual(runResults, ['AAA', 'AAA', 'AAA']);
+
+    // Same-runId retry after clean agent_end({ success: true }) MUST still carry the 3/3 budget (B1 preserved).
+    gw.startRun(sk, 'run-x1-rpc-3', { prompt: 'automatic retry' }, { trigger: 'user' });
+    const sameRunRetry = gw.toolCall(sk, 'tc-x1-rpc-3-retry', 'web_fetch', {
+      url: 'https://example.com/rpc/3/4',
+    });
+    assert.equal(sameRunRetry.block, true);
+    assert.match(sameRunRetry.blockReason, /read_budget_exhausted/);
+    gw.endRun(sk, 'run-x1-rpc-3', { messages: [], success: true, durationMs: 50 });
+
+    // Now the turn is held; a new runId with trigger: 'user' and no message_received stays held.
+    gw.startRun(sk, 'run-x1-rpc-after-hold', { prompt: 'next card turn' }, { trigger: 'user' });
+    const afterHold = gw.toolCall(sk, 'tc-x1-rpc-ah-1', 'web_fetch', {
+      url: 'https://example.com/rpc/ah/1',
+    });
+    assert.equal(afterHold.block, true);
+    assert.match(afterHold.blockReason, /turn_on_hold/);
+
+    // Errored non-held turn carries counts across a new runId with trigger: 'user' and no message_received.
+    const errSk = 'agent:ops:card-session-err';
+    gw.startRun(errSk, 'run-x1-rpc-err', { prompt: 'card err' }, { trigger: 'user' });
+    assert.equal(
+      gw.toolCall(errSk, 'tc-x1-rpc-e-1', 'web_fetch', { url: 'https://example.com/rpc/e/1' }),
+      undefined,
+    );
+    assert.equal(
+      gw.toolCall(errSk, 'tc-x1-rpc-e-2', 'web_fetch', { url: 'https://example.com/rpc/e/2' }),
+      undefined,
+    );
+    gw.endRun(errSk, 'run-x1-rpc-err', { success: false, error: 'upstream reset' });
+
+    gw.startRun(errSk, 'run-x1-rpc-after-err', { prompt: 'next card turn' }, { trigger: 'user' });
+    assert.equal(
+      gw.toolCall(errSk, 'tc-x1-rpc-ae-1', 'web_fetch', { url: 'https://example.com/rpc/ae/1' }),
+      undefined,
+    );
+    const ae2 = gw.toolCall(errSk, 'tc-x1-rpc-ae-2', 'web_fetch', {
+      url: 'https://example.com/rpc/ae/2',
+    });
+    assert.equal(ae2.block, true);
+    assert.match(ae2.blockReason, /read_budget_exhausted/);
+  });
+
+  it('X2 repro: held live run stays held past turnTtlMs until agent_end and post-end TTL', () => {
+    const min = 60 * 1000;
+    const enforcer = mod.createTurnReadBudgetEnforcer(
+      { defaultLimits: { maxReads: 3, maxDiscovery: 0 } },
+      { turnTtlMs: 30 * min },
+    );
+    const sk = 'agent:main:msteams:direct:user-x2';
+
+    enforcer.beginTurn({
+      turnId: 'run-x2-live',
+      sessionKey: sk,
+      prompt: 'long investigation',
+      trigger: 'user',
+      now: 0,
+    });
+    for (let i = 1; i <= 3; i++) {
+      assert.equal(
+        enforcer.admitToolCall(
+          { toolName: 'web_fetch', params: { url: `https://example.com/${i}` }, now: 5 * min },
+          { sessionKey: sk, runId: 'run-x2-live' },
+        ).allow,
+        true,
+      );
+    }
+    const exhausted = enforcer.admitToolCall(
+      { toolName: 'web_fetch', params: { url: 'https://example.com/4' }, now: 5 * min + 100 },
+      { sessionKey: sk, runId: 'run-x2-live' },
+    );
+    assert.equal(exhausted.allow, false);
+    assert.equal(exhausted.reason, 'read_budget_exhausted');
+
+    // No agent_end: live run stays held at 15m, 35m (past 30m TTL), and 120m.
+    for (const t of [15 * min, 35 * min, 120 * min]) {
+      assert.equal(
+        enforcer.admitToolCall(
+          { toolName: 'read', params: { path: 'README.md' }, now: t },
+          { sessionKey: sk },
+        ).allow,
+        true,
+        `local read should remain allowed at t=${t / min}m`,
+      );
+      for (const ctx of [{ sessionKey: sk, runId: 'run-x2-live' }, { sessionKey: sk }]) {
+        const blockedRead = enforcer.admitToolCall(
+          { toolName: 'web_fetch', params: { url: `https://example.com/t-${t}` }, now: t },
+          ctx,
+        );
+        assert.equal(blockedRead.allow, false, `web_fetch must stay held at t=${t / min}m`);
+        assert.equal(blockedRead.reason, 'turn_on_hold');
+        const blockedMsg = enforcer.admitToolCall(
+          { toolName: 'message', params: { text: 'escaped' }, now: t },
+          ctx,
+        );
+        assert.equal(blockedMsg.allow, false, `message must stay held at t=${t / min}m`);
+        assert.equal(blockedMsg.reason, 'turn_on_hold');
+      }
+    }
+
+    // First agent_end at t=120m+1000 starts the post-end hold TTL window.
+    enforcer.endAgentRun(
+      { messages: [], success: true, now: 120 * min + 1000 },
+      { sessionKey: sk, runId: 'run-x2-live' },
+    );
+
+    // Same-runId retry immediately after agent_end MUST stay held.
+    enforcer.beginTurn({
+      turnId: 'run-x2-live',
+      sessionKey: sk,
+      prompt: 'retry',
+      trigger: 'user',
+      now: 120 * min + 2000,
+    });
+    const retryBlocked = enforcer.admitToolCall(
+      {
+        toolName: 'web_fetch',
+        params: { url: 'https://example.com/retry' },
+        now: 120 * min + 2000,
+      },
+      { sessionKey: sk, runId: 'run-x2-live' },
+    );
+    assert.equal(retryBlocked.allow, false);
+    assert.equal(retryBlocked.reason, 'turn_on_hold');
+    enforcer.endAgentRun(
+      { messages: [], success: true, now: 120 * min + 3000 },
+      { sessionKey: sk, runId: 'run-x2-live' },
+    );
+
+    // After 30m past firstHoldEndedAt (120m+1000), a new run gets a fresh budget.
+    enforcer.beginTurn({
+      turnId: 'run-x2-after-end-ttl',
+      sessionKey: sk,
+      prompt: 'after ttl',
+      trigger: 'user',
+      now: 151 * min,
+    });
+    const afterEndTtl = enforcer.admitToolCall(
+      { toolName: 'web_fetch', params: { url: 'https://example.com/fresh' }, now: 151 * min },
+      { sessionKey: sk, runId: 'run-x2-after-end-ttl' },
+    );
+    assert.equal(afterEndTtl.allow, true);
+  });
+
+  it('Capacity pruning prefers evicting ended clean turns over held live turns while keeping memory bounded', () => {
+    const enforcer = mod.createTurnReadBudgetEnforcer(
+      { defaultLimits: { maxReads: 1, maxDiscovery: 0 } },
+      { turnTtlMs: 30 * 60 * 1000, maxTrackedTurns: 3 },
+    );
+
+    // Oldest turn is live and held.
+    enforcer.beginTurn({ turnId: 'held-live', sessionKey: 'agent:main:hl', now: 1_000 });
+    assert.equal(
+      enforcer.admitToolCall(
+        { toolName: 'web_fetch', params: { url: 'https://example.com/1' }, now: 1_000 },
+        { sessionKey: 'agent:main:hl', runId: 'held-live' },
+      ).allow,
+      true,
+    );
+    assert.equal(
+      enforcer.admitToolCall(
+        { toolName: 'web_fetch', params: { url: 'https://example.com/2' }, now: 1_050 },
+        { sessionKey: 'agent:main:hl', runId: 'held-live' },
+      ).allow,
+      false,
+    );
+
+    // Two newer turns end cleanly.
+    enforcer.beginTurn({ turnId: 'clean-1', sessionKey: 'agent:main:c1', now: 2_000 });
+    enforcer.admitToolCall(
+      { toolName: 'web_fetch', params: { url: 'https://example.com/c1' }, now: 2_000 },
+      { sessionKey: 'agent:main:c1', runId: 'clean-1' },
+    );
+    enforcer.endAgentRun(
+      { messages: [], success: true, now: 2_100 },
+      { sessionKey: 'agent:main:c1', runId: 'clean-1' },
+    );
+
+    enforcer.beginTurn({ turnId: 'clean-2', sessionKey: 'agent:main:c2', now: 3_000 });
+    enforcer.admitToolCall(
+      { toolName: 'web_fetch', params: { url: 'https://example.com/c2' }, now: 3_000 },
+      { sessionKey: 'agent:main:c2', runId: 'clean-2' },
+    );
+    enforcer.endAgentRun(
+      { messages: [], success: true, now: 3_100 },
+      { sessionKey: 'agent:main:c2', runId: 'clean-2' },
+    );
+
+    // Adding live-4 and live-5 must evict clean-1 and clean-2 while preserving held-live.
+    enforcer.beginTurn({ turnId: 'live-4', sessionKey: 'agent:main:l4', now: 4_000 });
+    assert.equal(enforcer.snapshot('clean-1').counts.remoteReads, 0, 'clean-1 evicted first');
+    assert.equal(enforcer.isTurnHeld('held-live'), true, 'held-live must be preserved');
+
+    enforcer.beginTurn({ turnId: 'live-5', sessionKey: 'agent:main:l5', now: 5_000 });
+    assert.equal(enforcer.snapshot('clean-2').counts.remoteReads, 0, 'clean-2 evicted second');
+    assert.equal(enforcer.isTurnHeld('held-live'), true, 'held-live must still be preserved');
+    assert.equal(
+      enforcer.admitToolCall(
+        { toolName: 'web_fetch', params: { url: 'https://example.com/hl-3' }, now: 5_100 },
+        { sessionKey: 'agent:main:hl', runId: 'held-live' },
+      ).reason,
+      'turn_on_hold',
+    );
+    assert.equal(
+      enforcer.admitToolCall(
+        { toolName: 'message', params: { text: 'no' }, now: 5_100 },
+        { sessionKey: 'agent:main:hl', runId: 'held-live' },
+      ).reason,
+      'turn_on_hold',
+    );
+
+    // When all slots are filled with live held turns, the oldest IS evicted to bound memory.
+    const enforcerAllHeld = mod.createTurnReadBudgetEnforcer(
+      { defaultLimits: { maxReads: 1, maxDiscovery: 0 } },
+      { turnTtlMs: 30 * 60 * 1000, maxTrackedTurns: 3 },
+    );
+    for (let i = 1; i <= 4; i++) {
+      const tid = `hh-${i}`;
+      const hsk = `agent:main:hh-${i}`;
+      const base = i * 1_000;
+      enforcerAllHeld.beginTurn({ turnId: tid, sessionKey: hsk, now: base });
+      enforcerAllHeld.admitToolCall(
+        { toolName: 'web_fetch', params: { url: `https://example.com/hh/${i}/1` }, now: base },
+        { sessionKey: hsk, runId: tid },
+      );
+      enforcerAllHeld.admitToolCall(
+        { toolName: 'web_fetch', params: { url: `https://example.com/hh/${i}/2` }, now: base + 10 },
+        { sessionKey: hsk, runId: tid },
+      );
+    }
+    assert.equal(enforcerAllHeld.isTurnHeld('hh-1'), false, 'oldest live held evicted at cap');
+    assert.equal(enforcerAllHeld.isTurnHeld('hh-2'), true);
+    assert.equal(enforcerAllHeld.isTurnHeld('hh-3'), true);
+    assert.equal(enforcerAllHeld.isTurnHeld('hh-4'), true);
   });
 });

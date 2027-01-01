@@ -795,14 +795,25 @@ function isFixedScheduledSessionKey(sessionKey) {
  * requesting turn (resetting the ledger) or a retry/failover/continuation
  * (carrying counters, repeat keys, pinned role, and holds).
  * @param {any} prevMeta
- * @param {{ trigger: string, promptDigest: string | null, messageId: string | null, provenanceKind: string, provenanceKey: string | null, senderId: string | null, sessionKey: string | undefined }} nextInfo
+ * @param {{ trigger: string, promptDigest: string | null, messageId: string | null, provenanceKind: string, provenanceKey: string | null, senderId: string | null, sessionKey: string | undefined, hasDistinctRunId?: boolean, prevHeld?: boolean }} nextInfo
  * @param {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null, contentDigest: string | null } | undefined} sessionMsg
  * @returns {boolean}
  */
 function isGenuineNewTurn(prevMeta, nextInfo, sessionMsg) {
   const trigger = nextInfo.trigger;
   if (trigger && NON_USER_TRIGGERS.has(trigger)) return false;
-  // Peer deliveries must not clear a hold, even if a leftover inbound record exists.
+  // Same-runId retries are already handled in step 1 of beginTurn. A distinct
+  // runId after a cleanly ended turn (no hold, no error) starts a fresh budget
+  // even without inbound message_received (e.g. sessions_send, gateway agent RPC).
+  if (
+    nextInfo.hasDistinctRunId &&
+    prevMeta.ended &&
+    !prevMeta.endedWithError &&
+    !nextInfo.prevHeld
+  ) {
+    return true;
+  }
+  // Peer deliveries must not clear a hold or errored/active turn, even if a leftover inbound record exists.
   if (nextInfo.provenanceKind === "inter_session") return false;
 
   const hasNewInboundMessage = Boolean(sessionMsg && sessionMsg.seq > prevMeta.userMessageSeq);
@@ -902,7 +913,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
   const cancelledTurns = new Set();
   /** @type {Map<string, string>} */
   const turnIdByRunId = new Map();
-  /** @type {Map<string, { turnId: string, sessionKey: string | undefined, lane: "user" | "scheduled", runIds: Set<string>, ended: boolean, endedWithError: boolean, endedAt: number, promptDigest: string | null, messageId: string | null, userMessageSeq: number, provenanceKey: string | null, requesterSender: string | null, lastActivityAt: number }>} */
+  /** @type {Map<string, { turnId: string, sessionKey: string | undefined, lane: "user" | "scheduled", runIds: Set<string>, ended: boolean, endedWithError: boolean, endedAt: number, firstHoldEndedAt: number, promptDigest: string | null, messageId: string | null, userMessageSeq: number, provenanceKey: string | null, requesterSender: string | null, lastActivityAt: number }>} */
   const turnMetaByTurn = new Map();
   /** @type {Map<string, string>} */
   const sessionKeyBySessionId = new Map();
@@ -1100,6 +1111,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
         ended: false,
         endedWithError: false,
         endedAt: 0,
+        firstHoldEndedAt: 0,
         promptDigest: null,
         messageId: null,
         userMessageSeq: sessionMsg ? sessionMsg.seq : 0,
@@ -1198,7 +1210,24 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
   }
 
   /**
+   * Eviction priority for overflow pruning (lower numbers are evicted first).
+   * @param {string} id
+   * @param {{ ended: boolean, endedWithError: boolean }} meta
+   * @returns {number}
+   */
+  function evictionPriority(id, meta) {
+    const isHeld = heldTurns.has(id);
+    if (meta.ended && !isHeld && !meta.endedWithError) return 0;
+    if (meta.ended && !isHeld) return 1;
+    if (!meta.ended && !isHeld) return 2;
+    if (meta.ended && isHeld) return 3;
+    return 4;
+  }
+
+  /**
    * Prune expired and overflow entries so long-lived gateways never leak turn state.
+   * Live held turns do not expire by TTL before agent_end; ended holds expire
+   * turnTtlMs after their first agent_end (firstHoldEndedAt).
    * @param {number} now
    * @param {number} [maxAllowed]
    */
@@ -1206,14 +1235,18 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const cap = typeof maxAllowed === "number" ? Math.max(0, maxAllowed) : maxTrackedTurns;
     const cutoff = now - turnTtlMs;
     for (const [id, meta] of [...turnMetaByTurn.entries()]) {
-      if (meta.lastActivityAt < cutoff) {
+      const isHeld = heldTurns.has(id);
+      if (isHeld && !meta.ended) continue;
+      const expiryBase = isHeld ? meta.firstHoldEndedAt || meta.lastActivityAt : meta.lastActivityAt;
+      if (expiryBase < cutoff) {
         endTurn(id);
       }
     }
     if (turnMetaByTurn.size > cap) {
-      const sorted = Array.from(turnMetaByTurn.entries()).sort(
-        (a, b) => a[1].lastActivityAt - b[1].lastActivityAt
-      );
+      const sorted = Array.from(turnMetaByTurn.entries()).sort((a, b) => {
+        const tierDiff = evictionPriority(a[0], a[1]) - evictionPriority(b[0], b[1]);
+        return tierDiff !== 0 ? tierDiff : a[1].lastActivityAt - b[1].lastActivityAt;
+      });
       for (const [id] of sorted) {
         if (turnMetaByTurn.size <= cap) break;
         endTurn(id);
@@ -1570,7 +1603,17 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
 
         const newTurn = isGenuineNewTurn(
           prevMeta,
-          { trigger, promptDigest, messageId, provenanceKind, provenanceKey, senderId, sessionKey },
+          {
+            trigger,
+            promptDigest,
+            messageId,
+            provenanceKind,
+            provenanceKey,
+            senderId,
+            sessionKey,
+            hasDistinctRunId: Boolean(incomingRunId && !prevMeta.runIds.has(incomingRunId)),
+            prevHeld: heldTurns.has(prevId),
+          },
           sessionMsg
         );
 
@@ -1619,6 +1662,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       ended: false,
       endedWithError: false,
       endedAt: 0,
+      firstHoldEndedAt: 0,
       promptDigest,
       messageId: messageId || (sessionMsg && sessionMsg.messageId) || null,
       userMessageSeq: sessionMsg ? sessionMsg.seq : 0,
@@ -1675,7 +1719,11 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     meta.ended = true;
     meta.endedWithError = isErrorOrAbort;
     meta.endedAt = now;
-    if (!isHeld) {
+    if (isHeld) {
+      if (!meta.firstHoldEndedAt) {
+        meta.firstHoldEndedAt = now;
+      }
+    } else {
       meta.lastActivityAt = now;
     }
     const sid = sessionKey || sessionByTurn.get(turnId) || meta.sessionKey;
