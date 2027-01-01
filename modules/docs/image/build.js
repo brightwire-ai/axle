@@ -15,6 +15,8 @@
 //      brand.json for colours/title), FORCE_BUILD (true rebuilds even when the source is unchanged),
 //      BUILDER_IMAGE (chart pin; folded into source hash so image rolls rebuild — F3),
 //      WORK_DIR (/work), SITE_DIR (/app/site), GCS_ACCESS_TOKEN (tests only),
+//      DOCS_SOURCE_MAX_OBJECTS / DOCS_SOURCE_MAX_OBJECT_BYTES / DOCS_SOURCE_MAX_TOTAL_BYTES
+//      (source download caps; defaults 5000 objects, 32 MiB per object, 512 MiB total),
 //      AZURE_BLOB_ENDPOINT (Blob endpoint template with {account}; default https://{account}.blob.core.windows.net).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -1028,6 +1030,82 @@ async function download(bucket, name, tok) {
   return res.data;
 }
 
+const DEFAULT_SOURCE_MAX_OBJECTS = 5000;
+const DEFAULT_SOURCE_MAX_OBJECT_BYTES = 32 * 1024 * 1024;
+const DEFAULT_SOURCE_MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+
+function parsePositiveInt(raw, fallback, name) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`${name} must be a positive integer`);
+  return n;
+}
+
+/** Configurable source download caps. Unset env uses defaults well above a normal docs tree. */
+function sourceLimits(env = {}) {
+  return {
+    maxObjects: parsePositiveInt(
+      env.DOCS_SOURCE_MAX_OBJECTS,
+      DEFAULT_SOURCE_MAX_OBJECTS,
+      'DOCS_SOURCE_MAX_OBJECTS',
+    ),
+    maxObjectBytes: parsePositiveInt(
+      env.DOCS_SOURCE_MAX_OBJECT_BYTES,
+      DEFAULT_SOURCE_MAX_OBJECT_BYTES,
+      'DOCS_SOURCE_MAX_OBJECT_BYTES',
+    ),
+    maxTotalBytes: parsePositiveInt(
+      env.DOCS_SOURCE_MAX_TOTAL_BYTES,
+      DEFAULT_SOURCE_MAX_TOTAL_BYTES,
+      'DOCS_SOURCE_MAX_TOTAL_BYTES',
+    ),
+  };
+}
+
+function sourceObjectSize(item) {
+  const n = Number(item.size);
+  if (!Number.isFinite(n) || n < 0)
+    throw new Error(`source object ${item.name} has an invalid size`);
+  return n;
+}
+
+/** Fail the build when the listed source set exceeds the object-count or byte caps. */
+function assertSourceListing(items, limits) {
+  if (items.length > limits.maxObjects)
+    throw new Error(
+      `source object count ${items.length} exceeds DOCS_SOURCE_MAX_OBJECTS ${limits.maxObjects}`,
+    );
+  let total = 0;
+  for (const it of items) {
+    const size = sourceObjectSize(it);
+    if (size > limits.maxObjectBytes)
+      throw new Error(
+        `source object ${it.name} is ${size} bytes, exceeds DOCS_SOURCE_MAX_OBJECT_BYTES ${limits.maxObjectBytes}`,
+      );
+    total += size;
+    if (total > limits.maxTotalBytes)
+      throw new Error(
+        `source total ${total} bytes exceeds DOCS_SOURCE_MAX_TOTAL_BYTES ${limits.maxTotalBytes}`,
+      );
+  }
+  return total;
+}
+
+/** Fail the build when a downloaded body exceeds the per-object or remaining total cap. Returns the new total. */
+function assertDownloadedObject(name, buf, totalBefore, limits) {
+  const size = buf.length;
+  if (size > limits.maxObjectBytes)
+    throw new Error(
+      `source object ${name} is ${size} bytes, exceeds DOCS_SOURCE_MAX_OBJECT_BYTES ${limits.maxObjectBytes}`,
+    );
+  const total = totalBefore + size;
+  if (total > limits.maxTotalBytes)
+    throw new Error(
+      `source total ${total} bytes exceeds DOCS_SOURCE_MAX_TOTAL_BYTES ${limits.maxTotalBytes}`,
+    );
+  return total;
+}
+
 async function upload(bucket, name, body, contentType, tok, cacheControl) {
   await objectStore(tok).put(objectUrlOf(bucket, name), body, {
     contentType,
@@ -1153,6 +1231,8 @@ async function main() {
   const builderId = builderIdentity(env);
 
   const sources = await list(bucket, sourcePrefix, tok);
+  const limits = sourceLimits(env);
+  assertSourceListing(sources, limits);
   const scaffoldProxy = crypto
     .createHash('sha256')
     .update(
@@ -1198,12 +1278,15 @@ async function main() {
   const docsDir = path.join(site, 'docs');
   fs.mkdirSync(docsDir, { recursive: true });
   let copied = 0;
+  let downloaded = 0;
   for (const it of sources) {
     const rel = safeRel(it.name, sourcePrefix);
     if (!rel) continue;
     const dest = path.join(docsDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, await download(bucket, it.name, tok));
+    const buf = await download(bucket, it.name, tok);
+    downloaded = assertDownloadedObject(it.name, buf, downloaded, limits);
+    fs.writeFileSync(dest, buf);
     copied++;
   }
 
@@ -1347,6 +1430,9 @@ module.exports = {
   AZURE_SCOPES,
   list,
   download,
+  sourceLimits,
+  assertSourceListing,
+  assertDownloadedObject,
   upload,
   remove,
   objectUrlOf,
@@ -1358,4 +1444,5 @@ module.exports = {
   hasRootDocument,
   sectionSummary,
   builderIdentity,
+  main,
 };

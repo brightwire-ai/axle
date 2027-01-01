@@ -111,4 +111,65 @@ render --set verify.forceFail=true > "$out"; grep -A1 'name: VERIFY_FORCE_FAIL' 
 render --set tenant.profile=regulated > "$out"; assert_grep 'runtimeClassName: gvisor' "$out" "gvisor"
 ! render --set docs.bucket= >/dev/null 2>&1 || fail "docs.bucket must be required"
 ! render --set tenant.hostname= >/dev/null 2>&1 || fail "hostname must be required (oauth2-proxy redirect)"
+# Nested add_header replaces inherited headers: every location must send the same
+# security headers as the server block, including static-asset locations that set Cache-Control.
+render --set public.enabled=true > "$out"
+python3 - "$out" <<'PYHDR' || fail "nginx locations must send the full security header set"
+import re, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+cm = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "module-docs-nginx"][0]["data"]
+
+def locations(conf):
+    out = []
+    for m in re.finditer(r"location\s+([^{]+)\{", conf):
+        start = m.end()
+        depth = 1
+        i = start
+        while i < len(conf) and depth:
+            if conf[i] == "{":
+                depth += 1
+            elif conf[i] == "}":
+                depth -= 1
+            i += 1
+        out.append((m.group(1).strip(), conf[start:i - 1]))
+    return out
+
+def assert_headers(label, body, required):
+    missing = [h for h in required if h not in body]
+    assert not missing, (label, missing, body)
+
+private_required = [
+    "add_header X-Content-Type-Options nosniff always;",
+    "add_header Referrer-Policy strict-origin-when-cross-origin always;",
+    "add_header X-Frame-Options SAMEORIGIN always;",
+]
+public_required = [
+    "add_header X-Content-Type-Options nosniff always;",
+    "add_header Referrer-Policy strict-origin-when-cross-origin always;",
+    "add_header X-Frame-Options DENY always;",
+    'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;',
+    'add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;',
+    'add_header Content-Security-Policy "default-src \'self\';',
+]
+asset_spec = r"~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|webp)$"
+for name, conf, required in (("private.conf", cm["private.conf"], private_required), ("public.conf", cm["public.conf"], public_required)):
+    assets = [body for spec, body in locations(conf) if spec == asset_spec]
+    assert assets, (name, "missing static-asset location")
+    assert_headers(f"{name} static assets", assets[0], required)
+    for spec, body in locations(conf):
+        assert_headers(f"{name} location {spec}", body, required)
+print("nginx location headers ok")
+PYHDR
+python3 - "$out" <<'PYLIM' || fail "builder must pass source download cap defaults"
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+jobs = [d for d in docs if d["kind"] == "Job" and str(d["metadata"]["labels"].get("axle.dev/hook", "")).startswith("build")]
+assert jobs, "missing build hook"
+for job in jobs:
+    env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["DOCS_SOURCE_MAX_OBJECTS"] == "5000", env
+    assert env["DOCS_SOURCE_MAX_OBJECT_BYTES"] == "33554432", env
+    assert env["DOCS_SOURCE_MAX_TOTAL_BYTES"] == "536870912", env
+print("builder source cap defaults ok")
+PYLIM
 pass
