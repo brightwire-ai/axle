@@ -129,27 +129,39 @@ async function ingest(ragUrl, doc, { fetchImpl = fetch } = {}) {
   return res;
 }
 
-async function listDocuments(ragUrl, { fetchImpl = fetch } = {}) {
-  const res = await fetchImpl(`${ragUrl}/documents`, { headers: _authHeaders() });
-  if (!res.ok) throw new Error(`/documents -> HTTP ${res.status}`);
-  const body = await res.text();
-  try {
-    const v = JSON.parse(body);
-    return Array.isArray(v) ? v : [];
-  } catch {
-    throw new Error('/documents returned non-JSON');
+const DOCUMENT_LIST_PAGE = 1000;
+
+async function listDocumentPages(ragUrl, query, { fetchImpl = fetch } = {}) {
+  const docs = [];
+  for (let offset = 0; ; offset += DOCUMENT_LIST_PAGE) {
+    const params = new URLSearchParams(query);
+    params.set('limit', String(DOCUMENT_LIST_PAGE));
+    params.set('offset', String(offset));
+    const res = await fetchImpl(`${ragUrl}/documents?${params.toString()}`, {
+      headers: _authHeaders(),
+    });
+    if (!res.ok) throw new Error(`/documents -> HTTP ${res.status}`);
+    const body = await res.text();
+    let page;
+    try {
+      page = JSON.parse(body);
+    } catch {
+      throw new Error('/documents returned non-JSON');
+    }
+    if (!Array.isArray(page)) return docs;
+    docs.push(...page);
+    if (page.length < DOCUMENT_LIST_PAGE) return docs;
   }
 }
 
+async function listDocuments(ragUrl, opts = {}) {
+  return listDocumentPages(ragUrl, {}, opts);
+}
+
 // v2 listing: include_unembedded so reconcile and incremental see every row the API holds.
-async function listAllDocuments(ragUrl, { fetchImpl = fetch } = {}) {
+async function listAllDocuments(ragUrl, opts = {}) {
   // access_all: the indexer manages every row, including restricted (SharePoint) ones the assistant's searches filter.
-  const res = await fetchImpl(`${ragUrl}/documents?include_unembedded=true&access_all=true`, {
-    headers: _authHeaders(),
-  });
-  if (!res.ok) throw new Error(`/documents -> HTTP ${res.status}`);
-  const v = JSON.parse(await res.text());
-  return Array.isArray(v) ? v : [];
+  return listDocumentPages(ragUrl, { include_unembedded: 'true', access_all: 'true' }, opts);
 }
 
 async function getHealth(ragUrl, { fetchImpl = fetch } = {}) {

@@ -15,7 +15,7 @@ function fixture(fail) {
   const bad = { ok: false, status: 503 };
   const fetchImpl = async (url, opts = {}) => {
     if (url === 'http://rag/health') return ok({ embed_profile: 'test-profile' });
-    if (url === 'http://rag/documents?include_unembedded=true&access_all=true')
+    if (String(url).startsWith('http://rag/documents?include_unembedded=true&access_all=true'))
       return fail === 'list'
         ? bad
         : ok([{ id: 7, source: 'sharepoint://old', metadata: { collection: 'sharepoint' } }]);

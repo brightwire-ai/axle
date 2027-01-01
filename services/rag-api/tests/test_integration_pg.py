@@ -673,3 +673,47 @@ def test_chat_reader_cannot_assert_a_private_workspace_scope(client):
         ).status_code
         == 200
     )
+
+
+def test_invalid_modified_fields_return_400(client):
+    bad_ingest = client.post(
+        "/ingest",
+        headers=AUTH,
+        json={
+            "document_name": "n.md",
+            "source": "gs://b/n.md",
+            "chunks": ["hello world about planning"],
+            "modified_at": "not-a-timestamp",
+        },
+    )
+    assert bad_ingest.status_code == 400
+    bad_search = client.post(
+        "/search",
+        headers=AUTH,
+        json={"query": "planning", "filters": {"modified_after": "not-a-timestamp"}},
+    )
+    assert bad_search.status_code == 400
+
+
+def test_get_document_omits_acl_like_the_list_route(client):
+    doc_id = _ingest(
+        client,
+        "acl.md",
+        "gs://b/documents/acl.md",
+        ["A document whose listing and fetch responses stay consistent."],
+        acl={"visibility": "tenant", "site_id": "s1"},
+    )
+    fetched = client.get(f"/documents/{doc_id}", headers=AUTH).json()
+    listed = client.get("/documents", headers=AUTH).json()
+    assert "acl" not in fetched
+    assert all("acl" not in row for row in listed)
+
+
+def test_documents_default_page_and_maximum_limit(client):
+    _seed(client)
+    default_page = client.get("/documents", headers=AUTH)
+    assert default_page.status_code == 200
+    assert len(default_page.json()) == 4
+    assert len(client.get("/documents?limit=2", headers=AUTH).json()) == 2
+    over = client.get("/documents?limit=1001", headers=AUTH)
+    assert over.status_code == 422

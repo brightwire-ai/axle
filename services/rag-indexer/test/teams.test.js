@@ -80,7 +80,8 @@ function world({
   });
   const fetchImpl = async (url, opts = {}) => {
     if (url === 'http://rag/health') return ok({ embed_profile: 'profile' });
-    if (url === 'http://rag/documents?include_unembedded=true&access_all=true') return ok(indexed);
+    if (String(url).startsWith('http://rag/documents?include_unembedded=true&access_all=true'))
+      return ok(indexed);
     if (url === 'http://rag/ingest') {
       calls.ingest.push(JSON.parse(opts.body));
       return ok({});

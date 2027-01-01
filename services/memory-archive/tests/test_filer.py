@@ -8,12 +8,15 @@ directories it was asked to mine; the integration test
 PATH.
 """
 
+import hashlib
+import json
 import os
 import shutil
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from conftest import HOUR, NOW, public_thread
 from memory_archive.exporter import run_export
 from memory_archive.filer import (
@@ -440,3 +443,140 @@ def test_local_output_filer_surface(tmp_path):
     assert run_dir == staging / "R1"
     out.delete_run("R1")
     assert not (staging / "R1").exists()
+
+
+def _rewrite_manifest(staging, rows, runid="R1"):
+    path = Path(staging) / runid / "manifest.jsonl"
+    path.write_text(
+        "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+    old = time.time() - 3600
+    os.utime(path, (old, old))
+
+
+def test_manifest_absolute_file_entry_is_rejected(tmp_path):
+    staging = _staged_run(str(tmp_path / "staging"))
+    out = open_output(str(staging))
+    rows = out.read_manifest("R1")
+    rows[0]["file"] = "/etc/passwd"
+    _rewrite_manifest(staging, rows)
+    mine = FakeMine()
+    summary = run_filing(
+        out,
+        FakeHub(filed={"root1"}),
+        mine,
+        str(tmp_path / "work"),
+        stable_seconds=STABLE,
+    )
+    record = summary["runs"][0]
+    assert record["complete"] is False
+    assert "absolute" in record["error"]
+    assert mine.mined == []
+    assert (staging / "R1").exists()
+
+
+def test_manifest_dotdot_file_entry_is_rejected(tmp_path):
+    staging = _staged_run(str(tmp_path / "staging"))
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text("secret\n", encoding="utf-8")
+    out = open_output(str(staging))
+    rows = out.read_manifest("R1")
+    rows[0]["file"] = "R1/../../outside.jsonl"
+    rows[0]["sha256"] = hashlib.sha256(outside.read_bytes()).hexdigest()
+    _rewrite_manifest(staging, rows)
+    mine = FakeMine()
+    summary = run_filing(
+        out,
+        FakeHub(filed={"root1"}),
+        mine,
+        str(tmp_path / "work"),
+        stable_seconds=STABLE,
+    )
+    record = summary["runs"][0]
+    assert record["complete"] is False
+    assert "outside" in record["error"]
+    assert mine.mined == []
+    assert outside.read_text(encoding="utf-8") == "secret\n"
+
+
+def test_mine_only_reads_inside_the_run_directory(tmp_path):
+    staging = _staged_run(str(tmp_path / "staging"))
+    out = open_output(str(staging))
+    work = tmp_path / "work"
+    work.mkdir()
+    mine = FakeMine()
+    run_filing(
+        out,
+        FakeHub(filed={"root1"}),
+        mine,
+        str(work),
+        stable_seconds=STABLE,
+    )
+    run_dir = (staging / "R1").resolve()
+    assert mine.mined
+    for directory in mine.mined:
+        resolved = Path(directory).resolve()
+        assert resolved == run_dir or run_dir in resolved.parents
+
+
+def test_sha256_mismatch_fails_the_run(tmp_path):
+    staging = _staged_run(str(tmp_path / "staging"))
+    thread = staging / "R1" / "town-square" / "root1.jsonl"
+    thread.write_text(
+        thread.read_text(encoding="utf-8") + "tampered\n", encoding="utf-8"
+    )
+    out = open_output(str(staging))
+    mine = FakeMine()
+    summary = run_filing(
+        out,
+        FakeHub(filed={"root1"}),
+        mine,
+        str(tmp_path / "work"),
+        stable_seconds=STABLE,
+    )
+    record = summary["runs"][0]
+    assert record["complete"] is False
+    assert "sha256" in record["error"]
+    assert mine.mined == []
+    assert (staging / "R1").exists()
+
+
+def test_gs_sha256_mismatch_fails_the_run(tmp_path, monkeypatch):
+    store = FakeStore()
+    monkeypatch.setattr(GcsOutput, "_client", lambda self: store.client())
+    spec = "gs://b/chat-archive-staging/hub"
+    run_export(public_thread(), spec, now_ms=NOW, runid="R1")
+    key = "chat-archive-staging/hub/R1/town-square/root1.jsonl"
+    store.objects[key]["text"] = store.objects[key]["text"] + "tampered\n"
+    entry = store.objects["chat-archive-staging/hub/R1/manifest.jsonl"]
+    entry["updated"] = datetime.now(UTC) - timedelta(seconds=3600)
+    out = open_output(spec)
+    mine = FakeMine()
+    summary = run_filing(
+        out,
+        FakeHub(filed={"root1"}),
+        mine,
+        str(tmp_path / "work"),
+        stable_seconds=STABLE,
+    )
+    record = summary["runs"][0]
+    assert record["complete"] is False
+    assert "sha256" in record["error"]
+    assert mine.mined == []
+
+
+@pytest.mark.parametrize("runid", ["..", "../outside", "a/b", "a\\b", ".", ""])
+def test_local_delete_run_rejects_escaping_ids(tmp_path, runid):
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    marker = outside / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+    (staging / "R1").mkdir()
+    out = LocalOutput(str(staging))
+    with pytest.raises(ValueError):
+        out.delete_run(runid)
+    assert marker.read_text(encoding="utf-8") == "keep"
+    assert (staging / "R1").is_dir()

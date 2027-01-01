@@ -8,6 +8,8 @@ const {
   _authHeaders,
   fingerprintsBySource,
   isUnchanged,
+  listAllDocuments,
+  listDocuments,
 } = require('../src/ragClient');
 
 test('buildIngestPayload matches the rag-api contract and strips NUL', () => {
@@ -76,6 +78,46 @@ test('computeOrphans is collection-scoped', () => {
   ];
   assert.deepStrictEqual(computeOrphans(docs, new Set(['s1']), 'docs'), ['b']);
   assert.strictEqual(indexBySource(docs).get('s1'), undefined);
+});
+
+test('listDocuments pages until a short page', async () => {
+  process.env.RAG_API_TOKEN = process.env.RAG_API_TOKEN || 'tok';
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    const parsed = new URL(url);
+    const offset = Number(parsed.searchParams.get('offset') || 0);
+    const limit = Number(parsed.searchParams.get('limit') || 0);
+    assert.strictEqual(limit, 1000);
+    const page =
+      offset === 0 ? Array.from({ length: 1000 }, (_, i) => ({ id: String(i) })) : [{ id: 'last' }];
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(page),
+    };
+  };
+  const docs = await listDocuments('http://rag', { fetchImpl });
+  assert.strictEqual(docs.length, 1001);
+  assert.strictEqual(docs[1000].id, 'last');
+  assert.strictEqual(calls.length, 2);
+});
+
+test('listAllDocuments requests unembedded rows and access_all on every page', async () => {
+  process.env.RAG_API_TOKEN = process.env.RAG_API_TOKEN || 'tok';
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    return { ok: true, status: 200, text: async () => '[]' };
+  };
+  const docs = await listAllDocuments('http://rag', { fetchImpl });
+  assert.deepStrictEqual(docs, []);
+  assert.strictEqual(calls.length, 1);
+  const parsed = new URL(calls[0]);
+  assert.strictEqual(parsed.searchParams.get('include_unembedded'), 'true');
+  assert.strictEqual(parsed.searchParams.get('access_all'), 'true');
+  assert.strictEqual(parsed.searchParams.get('limit'), '1000');
+  assert.strictEqual(parsed.searchParams.get('offset'), '0');
 });
 
 test('auth header is mandatory', () => {

@@ -19,6 +19,9 @@ fails here.
 Env: `PARSE_MAX_BYTES` (25 MiB), `PARSE_MAX_PAGES` (200), `PARSE_MAX_OUTPUT_CHARS` (2 million), `PARSE_TIMEOUT_S` (120),
 `PARSE_OCR` (1), `PARSE_TABLES` (1).
 
+`POST /convert` enforces `PARSE_MAX_BYTES` while the body streams: a `Content-Length` above the
+cap is refused with 413 `over_size`, and a body that grows past the cap is stopped at that point.
+
 The models are baked into the image at build time, since pods have no outbound HTTPS. The image
 is about 5 GB: CPU torch plus about 1.4 GB of models.
 

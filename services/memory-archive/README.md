@@ -38,7 +38,13 @@ memory-archive hub-notes file [--once] \
   the pod's served palace from the registry under `--palace-home` (HOME in the
   container) and forwards to the single writer (PRD decision D14), and
   verification calls `mempalace_search` on the same hub over loopback HTTP
-  (`--hub-url`, the bearer from `--hub-token-env`, never printed). Each pass
+  (`--hub-url`, the bearer from `--hub-token-env`, never printed). Manifest
+  `file` entries must stay inside the run directory after `..` is resolved;
+  absolute paths are refused. Each downloaded file is checked against the
+  manifest `sha256`, and a mismatch fails the run. `mempalace mine` is only
+  given directories inside that run directory. Local `delete_run` refuses a
+  run id that is `..`, contains a path separator, or resolves outside the
+  staging root. The palace hub client does not follow redirects. Each pass
   writes `filedAt` and `verified` into the run's `manifest.jsonl`, appends a
   record to `filed.jsonl` at the prefix root, and deletes the staged run
   directory once every row is verified. Without `--once` it loops: a routine

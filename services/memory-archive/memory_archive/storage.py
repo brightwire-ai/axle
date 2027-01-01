@@ -18,6 +18,7 @@ directories, reads and rewrites each run's manifest, appends to filed.jsonl and
 deletes a run directory once every row is verified.
 """
 
+import hashlib
 import json
 import shutil
 import tempfile
@@ -35,6 +36,69 @@ def _read_jsonl(text):
 
 def _write_jsonl(rows):
     return "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+
+
+def validate_run_id(runid):
+    """A run id is one path segment: not empty, not `.` or `..`, and no separators."""
+    if not isinstance(runid, str) or not runid or runid in (".", ".."):
+        raise ValueError("invalid run id")
+    if "/" in runid or "\\" in runid or "\x00" in runid:
+        raise ValueError("invalid run id")
+    return runid
+
+
+def resolve_under(root, *parts):
+    """Join `parts` under `root` and reject a result that resolves outside it."""
+    root_r = Path(root).resolve()
+    candidate = root_r.joinpath(*parts).resolve()
+    if candidate != root_r and root_r not in candidate.parents:
+        raise ValueError("path resolves outside the allowed directory")
+    return candidate
+
+
+def manifest_target(run_dir, runid, file_field):
+    """Resolve a manifest `file` entry inside `run_dir`.
+
+    Absolute entries, and entries that resolve outside the run directory after
+    `..` is applied, are rejected.
+    """
+    validate_run_id(runid)
+    if not isinstance(file_field, str) or not file_field.strip():
+        raise ValueError("manifest file entry is missing")
+    raw = file_field.strip()
+    if raw.startswith(("/", "\\")) or Path(raw).is_absolute() or "\x00" in raw:
+        raise ValueError("manifest file entry is absolute")
+    normalized = raw.replace("\\", "/")
+    first, _, rest = normalized.partition("/")
+    rel = rest if first == runid and rest else normalized
+    if not rel or rel in (".", ".."):
+        raise ValueError("manifest file entry is invalid")
+    return resolve_under(run_dir, *Path(rel).parts)
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_manifest_files(run_dir, runid, rows):
+    """Check every manifest row names a file inside `run_dir` whose sha256 matches."""
+    verified = []
+    for row in rows:
+        target = manifest_target(run_dir, runid, row.get("file"))
+        if not target.is_file():
+            raise FileNotFoundError(f"staged run {runid} is missing files")
+        expected = row.get("sha256")
+        if not isinstance(expected, str) or not expected:
+            raise ValueError("manifest sha256 is missing")
+        actual = file_sha256(target)
+        if actual != expected.lower():
+            raise ValueError("manifest sha256 mismatch")
+        verified.append(target)
+    return verified
 
 
 class StagedRun:
@@ -141,13 +205,17 @@ class LocalOutput:
         manifest row's file. Local output: the staged directory itself (nothing
         to copy). gs:// output: rows are downloaded into dest (a directory the
         filer owns, shared with the palace writer's container in the pod)."""
-        run_dir = self.root / runid
-        if all((run_dir / row["file"].split("/", 1)[1]).is_file() for row in rows):
-            return run_dir
-        raise FileNotFoundError(f"staged run {runid} is missing files")
+        validate_run_id(runid)
+        run_dir = resolve_under(self.root, runid)
+        verify_manifest_files(run_dir, runid, rows)
+        return run_dir
 
     def delete_run(self, runid):
-        shutil.rmtree(self.root / runid, ignore_errors=True)
+        validate_run_id(runid)
+        target = resolve_under(self.root, runid)
+        if target == self.root.resolve():
+            raise ValueError("run id resolves outside the staging root")
+        shutil.rmtree(target, ignore_errors=True)
 
 
 class GcsOutput:
@@ -249,11 +317,12 @@ class GcsOutput:
         """Download the run's thread files into dest/<runid>/ and return that
         directory (dest is the filer's shared staging dir in the pod, so the
         palace writer's container sees the same paths)."""
-        run_dir = Path(dest) / runid
+        validate_run_id(runid)
+        run_dir = resolve_under(dest, runid)
         run_dir.mkdir(parents=True, exist_ok=True)
         for row in rows:
-            rel = row["file"].split("/", 1)[1]  # drop the runid segment
-            target = run_dir / rel
+            target = manifest_target(run_dir, runid, row.get("file"))
+            rel = target.relative_to(run_dir.resolve()).as_posix()
             target.parent.mkdir(parents=True, exist_ok=True)
             try:
                 self._run_blob(runid, rel).download_to_filename(target)
@@ -261,6 +330,7 @@ class GcsOutput:
                 raise FileNotFoundError(
                     f"staged run {runid} is missing files: {exc}"
                 ) from exc
+        verify_manifest_files(run_dir, runid, rows)
         return run_dir
 
     def delete_run(self, runid):
