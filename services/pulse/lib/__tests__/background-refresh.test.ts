@@ -14,7 +14,7 @@ function headerOf(call: FetchCall, name: string): string | null {
 }
 
 let calls: FetchCall[];
-let fakeWindow: { fetch: typeof fetch };
+let fakeWindow: { fetch: typeof fetch; location: { pathname: string } };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -23,7 +23,7 @@ beforeEach(() => {
     calls.push({ input, init });
     return new Response(null, { status: 200 });
   }) as unknown as typeof fetch;
-  fakeWindow = { fetch: fetchImpl };
+  fakeWindow = { fetch: fetchImpl, location: { pathname: '/models' } };
   vi.stubGlobal('window', fakeWindow);
 });
 
@@ -63,6 +63,16 @@ describe('runBackgroundRefresh', () => {
     await vi.advanceTimersByTimeAsync(1);
     void fakeWindow.fetch(new Request('http://pulse.test/models', { headers: { rsc: '1' } }));
     expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBe('1');
+  });
+
+  it('does not mark an interactive RSC navigation during the refresh window', async () => {
+    runBackgroundRefresh(() => {});
+    await vi.advanceTimersByTimeAsync(1);
+    void fakeWindow.fetch('/queue', {
+      headers: { rsc: '1', 'next-router-state-tree': '%5B%5D' },
+    });
+    expect(calls).toHaveLength(1);
+    expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBeNull();
   });
 
   it('does not mark non-router requests or prefetches during the window', async () => {

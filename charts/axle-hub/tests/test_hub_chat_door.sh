@@ -280,13 +280,18 @@ done
   ensure_client hub '{"clientId":"hub-chat","secretName":"keycloak-client-hub-chat","namespace":"hub","customAudiences":["assistant-openwebui"],"includeAmr":true,"backchannelLogoutUrl":"http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout","redirectUris":["https://chat.example.test/oauth/oidc/callback"]}' scope-groups
   cp "$tmp/last-client.json" "$tmp/client-a.json"
 
+  # Pulse client: revoke offline tokens on logout even without a back-channel URL.
+  rm -f "$tmp/state/client"
+  ensure_client hub '{"clientId":"pulse","secretName":"keycloak-client-pulse","redirectUris":[]}' scope-groups
+  cp "$tmp/last-client.json" "$tmp/client-pulse.json"
+
   # Case B: both requireOtp and includeAmr -> exactly one oidc-amr-mapper, and OTP executions get AMR refs
   rm -f "$tmp/state/client"
   ensure_client hub '{"clientId":"hub-chat-otp","secretName":"keycloak-client-hub-chat-otp","namespace":"hub","customAudiences":["assistant-openwebui"],"requireOtp":true,"includeAmr":true,"redirectUris":["https://chat.example.test/oauth/oidc/callback"]}' scope-groups
   cp "$tmp/last-client.json" "$tmp/client-b.json"
 ) || fail "ensure_client / ensure_otp_flow stub run failed"
 
-python3 - "$tmp/client-a.json" "$tmp/client-b.json" "$tmp/otp-configs.jsonl" <<'PY' || fail "client mapper or OTP AMR assertions failed"
+python3 - "$tmp/client-a.json" "$tmp/client-b.json" "$tmp/otp-configs.jsonl" "$tmp/client-pulse.json" <<'PY' || fail "client mapper or OTP AMR assertions failed"
 import json, sys
 
 ca = json.load(open(sys.argv[1]))
@@ -299,6 +304,7 @@ assert "included.client.audience" not in aud_m[0]["config"]
 assert len(amr_m) == 1 and amr_m[0]["config"] == {"id.token.claim": "true", "access.token.claim": "true", "claim.name": "amr"}, amr_m
 assert ca["attributes"]["backchannel.logout.url"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", ca["attributes"]
 assert ca["attributes"]["backchannel.logout.session.required"] == "true", ca["attributes"]
+assert ca["attributes"]["backchannel.logout.revoke.offline.tokens"] == "true", ca["attributes"]
 assert "authenticationFlowBindingOverrides" not in ca
 
 cb = json.load(open(sys.argv[2]))
@@ -310,6 +316,8 @@ cfgs = [json.loads(line) for line in open(sys.argv[3]) if line.strip()]
 by_alias = {c["alias"]: c["config"] for c in cfgs}
 assert by_alias["operator-otp-auth-username-password-form"] == {"default.reference.value": "pwd", "default.reference.maxAge": "86400"}, by_alias
 assert by_alias["operator-otp-auth-otp-form"] == {"default.reference.value": "otp", "default.reference.maxAge": "86400"}, by_alias
+pulse = json.load(open(sys.argv[4]))
+assert pulse["attributes"]["backchannel.logout.revoke.offline.tokens"] == "true", pulse["attributes"]
 print("ensure_client customAudiences + oidc-amr-mapper + operator-otp AMR config ok")
 PY
 

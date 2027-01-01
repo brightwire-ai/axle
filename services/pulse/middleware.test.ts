@@ -85,6 +85,18 @@ describe('Pulse middleware session policy', () => {
     expect(res.cookies.get(`${SECURE}.0`)?.maxAge).toBe(3600);
   });
 
+  it('slides lastActivityAt for an interactive RSC navigation', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
+    };
+    const res = await middleware(req('/queue', { cookie: `${SECURE}=tok`, headers: { rsc: '1' } }));
+    expect(res.status).toBe(200);
+    expect(jwtMock.encode).toHaveBeenCalledTimes(1);
+    expect(res.cookies.get(SECURE)?.value).toBe('reencoded-jwt');
+  });
+
   it('does not slide lastActivityAt for a background refresh request', async () => {
     jwtMock.tokens[SECURE] = {
       sub: 'u1',
