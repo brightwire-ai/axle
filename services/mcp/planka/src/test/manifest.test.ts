@@ -22,6 +22,14 @@ test('tools.yaml lists every tool exactly once with a valid tier', () => {
   assert.deepEqual(entries.map((e) => e.name).sort(), [...TOOL_NAMES].sort());
   for (const e of entries) assert.ok(TIERS.has(e.tier), `${e.name} has tier ${e.tier}`);
   assert.equal(entries.find((e) => e.name === 'planka_delete_card')?.tier, 'destructive');
+  for (const name of [
+    'planka_add_board_member',
+    'planka_remove_board_member',
+    'planka_add_project_manager',
+    'planka_remove_project_manager',
+  ]) {
+    assert.equal(entries.find((e) => e.name === name)?.tier, 'identity', name);
+  }
 });
 
 test("the MCP server registers exactly the manifest's tools", async () => {

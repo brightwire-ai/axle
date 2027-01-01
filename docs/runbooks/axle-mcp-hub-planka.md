@@ -222,10 +222,10 @@ Tiers match `services/mcp/planka/tools.yaml`, except `planka_archive_board`, whi
 | `planka_create_board` | write | when enabled and allowWrites; allowlisted project only; empty board, adds `main`, `engineering`, and `reviewer` as editors | yes, same kill switch |
 | `planka_create_label` | write | when enabled and allowWrites; allowlisted board only; Planka palette color | yes, same kill switch |
 | `planka_update_label` | write | when enabled and allowWrites; allowlisted board only; the label must be on `boardId` | yes, same kill switch |
-| `planka_add_board_member` | write | when enabled and allowWrites; allowlisted board only; role `editor` or `viewer`; a member already present (409) is not an error | yes, same kill switch |
-| `planka_remove_board_member` | write | when enabled and allowWrites; allowlisted board only | yes, same kill switch |
-| `planka_add_project_manager` | write | when enabled and allowWrites; allowlisted project only; the manager role, not a global role change | yes, same kill switch |
-| `planka_remove_project_manager` | write | when enabled and allowWrites; allowlisted project only | yes, same kill switch |
+| `planka_add_board_member` | identity | when enabled and allowWrites; allowlisted board only; role `editor` or `viewer`; a member already present (409) is not an error | yes, same kill switch |
+| `planka_remove_board_member` | identity | when enabled and allowWrites; allowlisted board only | yes, same kill switch |
+| `planka_add_project_manager` | identity | when enabled and allowWrites; allowlisted project only; the manager role, not a global role change | yes, same kill switch |
+| `planka_remove_project_manager` | identity | when enabled and allowWrites; allowlisted project only | yes, same kill switch |
 | `planka_archive_board` | destructive on the gateway; edge-composed write here | when enabled and allowWrites; hub-admin human; checks `reason` against the board, then `planka_rename_board` as that person; `dryRun`; 409 and no write when the rule fails; never deletes | approval required |
 | `planka_delete_card` | destructive | withheld | approval required |
 | `planka_delete_list` | destructive | withheld | approval required |
