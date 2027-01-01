@@ -678,6 +678,13 @@ gateway:
         contextTokens: 252000
         maxTokens: 128000
     timeoutSeconds: 600
+    # Hosted remote model catalog refresh (OpenClaw models.catalogRefresh.enabled).
+    # null (default): render enabled false whenever the gateway is behind the
+    # tenant egress proxy or platform.egressProxy.url, because that fetch
+    # bypasses HTTP(S)_PROXY. true or false renders that value. With no proxy
+    # and null, the key is omitted and OpenClaw keeps its default (on).
+    catalogRefresh:
+      enabled: null
   # Agent memory planes (PRD 10.5, docs/runbooks/agent-memory.md). All base-owned.
   memory:
     # OpenClaw memorySearch (memory.search): semantic index over MEMORY.md, memory/*.md and,

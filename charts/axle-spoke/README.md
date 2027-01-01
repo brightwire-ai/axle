@@ -93,7 +93,10 @@ and strips any frozen empty-roster or legacy directory block that `openclaw doct
 `sessions_send` to each other and see each other's sessions. The allowlist never names another
 gateway (peer sends do not cross gateways) and the receiving persona's `tools.deny` still applies.
 The default model catalog carries `default` and `gemini-2.5-pro` (the second family the standard
-`reviewer` persona runs on).
+`reviewer` persona runs on). When the gateway is behind the tenant egress proxy or
+`platform.egressProxy.url`, the chart renders OpenClaw `models.catalogRefresh.enabled: false`
+so the hosted catalog fetch is not attempted off-proxy. Set
+`gateway.models.catalogRefresh.enabled` to override that default.
 
 `tools.exec` is absent from the base and `tools.deny: [exec, process, openclaw, gateway]`
 is set unless `profiles.<profile>.exec.enabled` and `exec.sandboxed` are both true,
