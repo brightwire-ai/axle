@@ -946,7 +946,7 @@ files:
   - path: defaults/mcp.local.json5
     sha256: 8196b72aa14f38839bf3933ff829f3b561469037f674ed7ee5ebf1a191afea57
   - path: defaults/personas/engineering/AGENTS.md
-    sha256: 296ab91dc438aa35bb3a7b1bcdb2f3f93054827e0b8a3b858d984ed116f687b3
+    sha256: 2bdfe1cf8646258244cd0dd5944ffa9ce97d9a4604a02aa5dfbf10e16cc0b40e
   - path: defaults/personas/engineering/IDENTITY.md
     sha256: afd05dcfd24d308f7b1de781da7d29ad9acc96496ec0d77c5cc7311cb0c43372
   - path: defaults/personas/engineering/MEMORY.md
@@ -964,11 +964,11 @@ files:
   - path: defaults/personas/reviewer/AGENTS.md
     sha256: 675e177ae494427baa8cdb613105c2ddcbd0543787839d09972108782accf45b
   - path: defaults/personas/reviewer/IDENTITY.md
-    sha256: cb648ec6ec3fbfebaf7136e938608487c9fa38be36db64dd096f2586d74510d3
+    sha256: cd9b70ec0e29f2b5a3920f10fb24a1d3e4b4eeab185975dcf1ef4833f8907751
   - path: defaults/personas/reviewer/MEMORY.md
     sha256: c78fec4984ab03ef47ae6703dbc4868f29748cdd5e092d7b87fad33f6f84b430
   - path: defaults/personas/reviewer/SOUL.md
-    sha256: d3f136fd264174847fe299b1b54ebe8a1bf053e9a1e41f97729a6a93a30b1906
+    sha256: 7d47bea043a61dde3a3dede69e13d628da4f2b647e83dfc9b962dcc40053a11d
   - path: groups/google-workspace/skills/google-docs/SKILL.md
     sha256: c9ac04d513e0a8fa2c465ac02ecd4b179ac41adf2361f41b3e1fcffa6bdf9347
   - path: groups/google-workspace/skills/google-drive/SKILL.md
@@ -1012,7 +1012,7 @@ files:
   - path: groups/office/skills/word-docs/scripts/write_docx.py
     sha256: f9dfc6cbfa691313ef7a6a67975c00e7723b1beb6dbb57ff0979b679992d89ce
   - path: plugins/control-api/dist/index.js
-    sha256: 6c0fb79ec78972680c33c8d3d4e5f54b8e2ab136233c9b1940d9d5ca00da5621
+    sha256: 47841dbf2bb599d9ee52a549a1bb7617464328540998372e14b5115a631c3316
   - path: plugins/control-api/dist/render.js
     sha256: 580424295e6b7aee752a2de2ed4e0a21769e14c284766c2d3ca3305b51eceae2
   - path: plugins/control-api/openclaw.plugin.json
@@ -1020,15 +1020,15 @@ files:
   - path: plugins/control-api/package.json
     sha256: cef4d582df2137b051e90f6adac02193a6293d757c7cfd9a4f731290d0191847
   - path: plugins/deployment-profile/dist/index.js
-    sha256: 4fdcc231f8fe83b28d70a6b074c45e778dde382fdf752367d304f24ebf700c0b
+    sha256: d1f6eedea937375fbde2ce8fd751deb569ff3258527db07f3f7549f9bae821a3
   - path: plugins/deployment-profile/openclaw.plugin.json
     sha256: 938e413052eb4430b572d81a746b2799d1582f03457c2b42b0f73bbf09b3fedc
   - path: plugins/deployment-profile/package.json
     sha256: 8019d2990e67fad79c8acb40d33f3d039c70f66057b305c8803c9945c208206d
   - path: plugins/litellm-end-user/dist/index.js
-    sha256: b217d6da4818a660bc91d868db959fb77c8428c16dcf24f6517606e50e033cba
+    sha256: 55d7da9e4d16c099fa2b1ef52af702b7fc521d22a5e253b309924c5553bf5aa8
   - path: plugins/litellm-end-user/dist/passthrough.js
-    sha256: 1475b7e06aa6e62a2f878512a0851513626482224b67496d2b5d9b0368c0bebd
+    sha256: 141fd8f187c75e9358137b7f9bf9ebd9e2b8c9eef4e28ecc6b6879329a0adfdb
   - path: plugins/litellm-end-user/openclaw.plugin.json
     sha256: 1061c2537fda75bf0fd7f98a5cdc17a85e5d4ea9c1659f7a2b436f8b3c9bcf87
   - path: plugins/litellm-end-user/package.json
@@ -1044,7 +1044,7 @@ files:
   - path: plugins/outbound-identity-guard/README.md
     sha256: cdccf249bf40445956f43a01a59fc4e44720485dccd791c4d8e2c0b3ab7636b4
   - path: plugins/outbound-identity-guard/dist/index.js
-    sha256: c1db726ad0510d351d65b9f2f2d7b4533c4800970dbca0ff1b8866a160b31a04
+    sha256: 398b77be0bc2a04c16df91bb287246b5edfba2926e263261f9985d0f1bda0a70
   - path: plugins/outbound-identity-guard/openclaw.plugin.json
     sha256: 92b2ad9a9ba800549e4826c85718f136d6fec216dbd29b544b3e7549e80311f3
   - path: plugins/outbound-identity-guard/package.json
@@ -1052,7 +1052,7 @@ files:
   - path: skills/blocker-playbook/SKILL.md
     sha256: 549b1987f8074e069be78345e4914a4c910a724497e0276c3cb989c7895aaa70
   - path: skills/board-conventions/SKILL.md
-    sha256: 6a225d71e83990d4cd61d55bf1e503572a3b4fdf6ef64636f4d1543e4a465639
+    sha256: a13777b7ed3f92ca29205a8b3b670426616879e4403d41e3be9091e1e3c50bbb
   - path: skills/board-conventions/references/card-state-examples/epic.json
     sha256: d91de694ec47ac2c2d9c923b9ac89873c5d24eb04ef3b960b894481194d7fd79
   - path: skills/board-conventions/references/card-state-examples/forked-card.json
@@ -1072,15 +1072,15 @@ files:
   - path: skills/brand-profile/references/image-assets.md
     sha256: 286687ff4aa418f93d4e353fa89adea82cfef2d389995162584da06da4ede795
   - path: skills/card-execute/SKILL.md
-    sha256: 411dec3d7f4390e578dfdf89db526030c2598d839c767e13513d0d497e7f07a7
+    sha256: 58ea5b05d85e1fe193d9b1da8083737e088a0ae4d10ca361d5c9fa6955c71fc1
   - path: skills/cards-from-plan/SKILL.md
     sha256: cac6dd4f9fc26592ce8161a632eac7fd3c7c5aa0da4a91e6a212b3b0a4ee6003
   - path: skills/client-skill-authoring/SKILL.md
     sha256: 350e9b41218ffc31e90e9b4e463e5419b15d0360a092d0b229cbfe7ea5dfa787
   - path: skills/coder-dispatch/SKILL.md
-    sha256: 8c84ff37d74ee1a1cf3bd8bb85883097246137e1f40712a37e9027d9dc1c636f
+    sha256: 224c21b03db58b6fb1f6b4fcecc7faf759267c367d81c481591e234644dbf327
   - path: skills/critical-review/SKILL.md
-    sha256: 9e71f4cc6ea84b935784260fd1d53283648bb44fc143d1f37530bfee8d53b5fa
+    sha256: 6e3ecc71c678669819f81ea0b381a530b0f8478255b2d2438f9aa3fc3ac740f0
   - path: skills/crm-module/SKILL.md
     sha256: 2787cc0606e4680fa7bf8d639db6da5b5ebe2b75173904092a2a673fc307d450
   - path: skills/cron-job-authoring/SKILL.md
@@ -1102,11 +1102,11 @@ files:
   - path: skills/gmail-drafting/SKILL.md
     sha256: 13434c762277efb10b3060a09ad2d1ba1834a77b018b6ab02e2280b926a09c20
   - path: skills/hub-ticket/SKILL.md
-    sha256: 4275e3f297bfcaa0c6c97c8999c4d9d0009f06d95fe54ca924cc718fab99a697
+    sha256: 25fd905129132bf87beb1dc9beff9819b884d7cbf9d6b203c6f5b6ecf69c54bf
   - path: skills/hub-web/SKILL.md
     sha256: 8b5368c10d9c0e82e1dea6d6fdf0bba8233119bd8b45cc9096200987bc248127
   - path: skills/human-gate/SKILL.md
-    sha256: 85a9d30e8cf7685e78764b04900a58f82aeb55d2f9ab15514b763596a789ef8c
+    sha256: a040b06ad478756a68a4bca101e3d3964fee7665f3fafef9b5a0f589f09ff63f
   - path: skills/implementation-plan/SKILL.md
     sha256: c905a3af89a14bf90d1acfb1f82f18d601686425cb2c8e0def97ec73b0c18722
   - path: skills/lesson-capture/SKILL.md
@@ -1114,7 +1114,7 @@ files:
   - path: skills/mail-crm-ingest/SKILL.md
     sha256: 2c31053ee37f8f9f014b7a6978da904e01c0735cafe205a2b9a9e86157f84179
   - path: skills/mattermost-comms/SKILL.md
-    sha256: 82f95de7766f825bb88b7a70878bcab0cdf139e654e3fc709f8584874cc97209
+    sha256: fef96dc3f0641e086ed4c9e85a43fc45d7f01f388c996eff6e2a9bd3aa7002d4
   - path: skills/memory-topology/SKILL.md
     sha256: 3b75102c3eddc2a88ae4a00424bcda0d89b40d997a61ca6973559175e6cf0f07
   - path: skills/mercury-books-sync/SKILL.md
@@ -1130,11 +1130,11 @@ files:
   - path: skills/pageforge-module/SKILL.md
     sha256: 4e0260b67753b913c4f30dc976d2b49e21eb7f2800c65c61e1a4a131bb817208
   - path: skills/prd-draft/SKILL.md
-    sha256: bebe16b84bd171b05699df52a63174faaba82ea9fddba19036ac46137bdb365e
+    sha256: 0f72107836d44d79e0c32789757df1b84ac9c990d5059353409d4d1fefc18647
   - path: skills/project-close/SKILL.md
     sha256: bfc38d3bed9bc64201154a72876c1747b357c4f6dea03b77c502c46b5ea77496
   - path: skills/project-intake/SKILL.md
-    sha256: 8af7a499779dd8ee9b2b7fc60a4a9099eeac2be07e20770cd60702cc8169f526
+    sha256: 7a3ba036d547a3e42a9a92a594b6bc9ca8b4b384704126e4b51f195926b3a408
   - path: skills/rag-search/SKILL.md
     sha256: d9f5a9017f1d9cbb47f9ee5324c98653b0c9e99287443dfba0661e12724e217d
   - path: skills/recall/SKILL.md

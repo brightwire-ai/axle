@@ -143,6 +143,6 @@ files:
   - path: skills/cloudflare-dns/SKILL.md
     sha256: 8626497315c25be8a69feb64d088681c60dd77f0562960f0b86e880195771262
   - path: skills/ms-teams-client/SKILL.md
-    sha256: 37fa118e70d3a45dde3946ce0e9c3515ad28ec3be294d23aef7bfca02e1de895
+    sha256: 449de62dfa1bf8422dc086036da25f427e186efce4d8296d2f313b11b69eaf33
   - path: skills/sharepoint-client/SKILL.md
     sha256: 9b02c8a5bd55858738e94ba1ae8bdfb25e0e649af7743487d49b730f97ee9ba3

@@ -122,6 +122,7 @@ lint_packs() {
       d=$(dirname "$m")
       python3 packs/tools/validate-pack.py "$d" >/dev/null || rc=1
       bash packs/tools/lint-skill.sh --pack "$d" >/dev/null || rc=1
+      bash packs/tools/build-pack.sh --check "$d" >/dev/null || { echo "pack manifest check failed: $d" >&2; rc=1; }
       EVAL_MODE=static bash packs/tools/eval-skill.sh --pack "$d" >/dev/null || { echo "pack evaluation failed: $d" >&2; rc=1; }
     done
   fi
