@@ -580,3 +580,19 @@ def test_local_delete_run_rejects_escaping_ids(tmp_path, runid):
         out.delete_run(runid)
     assert marker.read_text(encoding="utf-8") == "keep"
     assert (staging / "R1").is_dir()
+
+
+def test_local_delete_run_refuses_a_symlink(tmp_path):
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    marker = outside / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+    (staging / "R1").symlink_to(outside)
+    out = LocalOutput(str(staging))
+    with pytest.raises(ValueError, match="symlink"):
+        out.delete_run("R1")
+    assert marker.read_text(encoding="utf-8") == "keep"
+    assert (staging / "R1").is_symlink()
+    assert outside.is_dir()

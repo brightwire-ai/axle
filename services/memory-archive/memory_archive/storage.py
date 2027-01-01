@@ -212,6 +212,9 @@ class LocalOutput:
 
     def delete_run(self, runid):
         validate_run_id(runid)
+        path = self.root / runid
+        if path.is_symlink():
+            raise ValueError("run id is a symlink")
         target = resolve_under(self.root, runid)
         if target == self.root.resolve():
             raise ValueError("run id resolves outside the staging root")
