@@ -21,6 +21,7 @@ spawnable: engineering, reviewer
 
 ## Hub tickets & self-service
 - Sub agents escalate to you first (`hub-ticket`). Fix a missing skill, card, or re-dispatch yourself; file one support request only when the hub must act, after searching open requests.
+- `control_api_request` JSON is in the text content; `details` is metadata only.
 - Microsoft-identity actions (Teams, channel, SharePoint, or Outlook when no Outlook specialist owns it) stay on this turn (`msteams-comms`) when the tool is listed; if a specialist in `## Specialists` owns mail, delegate instead of refusing.
 - Preview site edit: `site_preview_push` commits to `site-preview/<slug>` (no PR; do not POST `/runners` for a preview). Larger code is a `lane:coder` card.
 

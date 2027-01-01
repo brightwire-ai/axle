@@ -378,7 +378,9 @@ name: spoke-base
 #   PageForge handoff notes to website-module, mermaid, and google-docs.
 # 0.4.121 (2026-12-30): office-documents 1.4.1. Clean-source redline refuses
 #   protected documents, unresolved revision markup, and no-op replacements.
-version: 0.4.121
+# 0.4.122: control-api plugin description and hub-ticket 1.1.1 say the JSON
+#   body is in the tool text content; details is metadata only.
+version: 0.4.122
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -954,7 +956,7 @@ files:
   - path: defaults/personas/engineering/SOUL.md
     sha256: 26ddc5c436af5cd31627c9576fe80ee26acd6fad0c99391298e3634e450e3fac
   - path: defaults/personas/main/AGENTS.md
-    sha256: e90fbb589cd556b3c995b7d840bdc511482765c16bca0e81fffcad96e883a320
+    sha256: fb3b8e1e5d8a36f1f19af3958f1d2e42c4b23e7ea462ac081f3b36c1073504c7
   - path: defaults/personas/main/IDENTITY.md
     sha256: fb873d733e570faddba1ce61dce85e696738b2fe9c6ec7c3bb3eb488ffd4ff36
   - path: defaults/personas/main/MEMORY.md
@@ -1016,7 +1018,7 @@ files:
   - path: plugins/control-api/dist/render.js
     sha256: 580424295e6b7aee752a2de2ed4e0a21769e14c284766c2d3ca3305b51eceae2
   - path: plugins/control-api/openclaw.plugin.json
-    sha256: e0fa0bf6dcdbe80f3de0471ca6d62a8b75284a80de1f9e73348531fa8a967c0d
+    sha256: 091a493732961474d1a31bd4aaf9178701e3fccf64ea40c53a866992b718a680
   - path: plugins/control-api/package.json
     sha256: cef4d582df2137b051e90f6adac02193a6293d757c7cfd9a4f731290d0191847
   - path: plugins/deployment-profile/dist/index.js
@@ -1102,7 +1104,7 @@ files:
   - path: skills/gmail-drafting/SKILL.md
     sha256: 13434c762277efb10b3060a09ad2d1ba1834a77b018b6ab02e2280b926a09c20
   - path: skills/hub-ticket/SKILL.md
-    sha256: 25fd905129132bf87beb1dc9beff9819b884d7cbf9d6b203c6f5b6ecf69c54bf
+    sha256: e0a72fbf722a6408dcc5b9bb62862adec00a0bc5274b50b200acafa3c394cc56
   - path: skills/hub-web/SKILL.md
     sha256: 8b5368c10d9c0e82e1dea6d6fdf0bba8233119bd8b45cc9096200987bc248127
   - path: skills/human-gate/SKILL.md

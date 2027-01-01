@@ -97,7 +97,11 @@ send; the native outbound queue's reconciliation/idempotency rules apply.
 claim/admission ambiguity, lane-wait, relay fallback, original-route preservation,
 session replacement, persistent channel failure, and private-session dead-letter
 paths. A gone webchat requester defers before its deadline and dead-letters once
-afterward. Channel routes keep custody past that deadline.
+afterward. Channel routes keep custody past that deadline. A channel-session
+fixture records that a persisted channel row is keyed by the canonical
+agent-prefixed key. When the admission snapshot omits that key, admission
+re-reads the requester through the native worker reader and still fails closed
+when that read finds no session entry.
 
 With `OPENCLAW_DIST` pointing at the pinned package, `upstream.test.mjs` applies
 the patch twice, validates imports/syntax, executes the actual admission block,
