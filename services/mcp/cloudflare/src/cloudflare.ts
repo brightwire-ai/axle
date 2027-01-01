@@ -8,6 +8,40 @@ import type { TenantCreds } from './tenants.js';
 
 const CF_API = 'https://api.cloudflare.com/client/v4';
 
+/** A path segment the WHATWG URL parser treats as . or .. (also %2e forms). */
+function isDotSegment(seg: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(seg);
+  } catch {
+    decoded = seg;
+  }
+  return decoded === '.' || decoded === '..';
+}
+
+function encodePathId(id: string): string {
+  return encodeURIComponent(id.trim());
+}
+
+function cloudflarePathname(path: string): string {
+  if (path.startsWith('http://') || path.startsWith('https://')) {
+    return new URL(path).pathname;
+  }
+  return path.split(/[?#]/, 1)[0] ?? '';
+}
+
+/** fetch resolves . and .. before sending; refuse those segments even after encoding. */
+export function assertSafeCloudflarePath(path: string): void {
+  const pathname = cloudflarePathname(path);
+  if (pathname.split(/[\\/]/).some((seg) => seg !== '' && isDotSegment(seg))) {
+    throw new CloudflareApiError(
+      'refusing a Cloudflare path with a . or .. segment; no Cloudflare call was made',
+      400,
+      null,
+    );
+  }
+}
+
 export type CfZone = {
   id: string;
   name: string;
@@ -52,6 +86,7 @@ async function cfFetch<T>(
   path: string,
   body?: unknown,
 ): Promise<T> {
+  assertSafeCloudflarePath(path);
   const url = path.startsWith('http') ? path : `${CF_API}${path}`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${creds.apiToken}`,
@@ -139,7 +174,7 @@ export async function cfListDnsRecords(
     const batch = await cfFetch<CfDnsRecord[]>(
       creds,
       'GET',
-      `/zones/${zoneId}/dns_records?${params.toString()}`,
+      `/zones/${encodePathId(zoneId)}/dns_records?${params.toString()}`,
     );
     if (!batch?.length) break;
     records.push(...batch);
@@ -156,7 +191,11 @@ export async function cfGetDnsRecord(
   zoneId: string,
   recordId: string,
 ): Promise<CfDnsRecord> {
-  return cfFetch(creds, 'GET', `/zones/${zoneId}/dns_records/${recordId}`);
+  return cfFetch(
+    creds,
+    'GET',
+    `/zones/${encodePathId(zoneId)}/dns_records/${encodePathId(recordId)}`,
+  );
 }
 
 export async function cfCreateDnsRecord(
@@ -171,7 +210,7 @@ export async function cfCreateDnsRecord(
     comment?: string;
   },
 ): Promise<CfDnsRecord> {
-  return cfFetch(creds, 'POST', `/zones/${zoneId}/dns_records`, body);
+  return cfFetch(creds, 'POST', `/zones/${encodePathId(zoneId)}/dns_records`, body);
 }
 
 export async function cfUpdateDnsRecord(
@@ -187,7 +226,12 @@ export async function cfUpdateDnsRecord(
     comment?: string;
   },
 ): Promise<CfDnsRecord> {
-  return cfFetch(creds, 'PATCH', `/zones/${zoneId}/dns_records/${recordId}`, body);
+  return cfFetch(
+    creds,
+    'PATCH',
+    `/zones/${encodePathId(zoneId)}/dns_records/${encodePathId(recordId)}`,
+    body,
+  );
 }
 
 export async function cfDeleteDnsRecord(
@@ -195,5 +239,9 @@ export async function cfDeleteDnsRecord(
   zoneId: string,
   recordId: string,
 ): Promise<{ id?: string }> {
-  return cfFetch(creds, 'DELETE', `/zones/${zoneId}/dns_records/${recordId}`);
+  return cfFetch(
+    creds,
+    'DELETE',
+    `/zones/${encodePathId(zoneId)}/dns_records/${encodePathId(recordId)}`,
+  );
 }

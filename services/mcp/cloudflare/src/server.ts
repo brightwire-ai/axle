@@ -7,8 +7,8 @@
  * that slug to the tenant's Cloudflare token (credsFor) and nothing else. Ported from
  * the legacy hub mcp-cloudflare 0.1.0: bearer/SPOKE_TOKENS resolution replaced by the
  * gateway header, credentials from int--cloudflare--<slug>--CLOUDFLARE_{API_TOKEN,
- * ACCOUNT_ID,ZONE_ID}; tools, DNS safety rules (never NS/SOA, MX needs force, zone pin)
- * and the Cloudflare client unchanged.
+ * ACCOUNT_ID,ZONE_ID}; tools, DNS safety rules (never NS/SOA, MX needs force, zone pin;
+ * rules apply to the record being changed) and the Cloudflare client unchanged.
  *
  * Tools and tiers: tools.yaml (package contract, PRD 14): reads, cf_upsert_record
  * (write), cf_delete_record (destructive: the gateway requires an approval). Writes are
@@ -196,12 +196,12 @@ export function buildMcpServer(
     'cf_list_records',
     {
       description:
-        'WHAT: List DNS records in a Cloudflare zone for THIS tenant (name, type, content, ttl, proxied, id). zone_id is optional if the tenant has a zone pin; other zone ids are rejected when pinned. Read-only.',
+        'WHAT: List DNS records in a Cloudflare zone for THIS tenant (name, type, content, ttl, proxied, id). zone_id is a 32-character hex id and is optional if the tenant has a zone pin; other zone ids are rejected when pinned. Read-only.',
       inputSchema: {
         zone_id: z
           .string()
           .optional()
-          .describe('Cloudflare zone id. Optional if tenant zone pin is set.'),
+          .describe('Cloudflare zone id (32-character hex). Optional if tenant zone pin is set.'),
         name: z.string().optional().describe('Optional filter by DNS name'),
         type: z.string().optional().describe('Optional filter by record type'),
         max_items: z
@@ -233,12 +233,12 @@ export function buildMcpServer(
     'cf_get_record',
     {
       description:
-        "WHAT: Fetch a single Cloudflare DNS record by record_id OR exact name+type within THIS tenant's zone. zone_id optional when a zone pin is configured. Read-only.",
+        "WHAT: Fetch a single Cloudflare DNS record by record_id OR exact name+type within THIS tenant's zone. record_id and zone_id must be 32-character hex ids. zone_id optional when a zone pin is configured. Read-only.",
       inputSchema: {
-        record_id: z.string().optional().describe('Cloudflare DNS record id'),
+        record_id: z.string().optional().describe('Cloudflare DNS record id (32-character hex)'),
         name: z.string().optional().describe('DNS name (e.g. www.example.com)'),
         type: z.string().optional().describe('Record type (A, AAAA, CNAME, TXT, MX, ...)'),
-        zone_id: z.string().optional().describe('Zone id; optional if pin set'),
+        zone_id: z.string().optional().describe('Zone id (32-character hex); optional if pin set'),
       },
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
@@ -264,7 +264,7 @@ export function buildMcpServer(
     {
       description:
         'WHAT: Create or update a Cloudflare DNS record for THIS tenant. If record_id is set, PATCH; else match name+type (single hit -> update, none -> create). ' +
-        'Never for NS/SOA; MX only with force=true; default types A, AAAA, CNAME, TXT; default proxied=false (DNS-only). Write tier; refuses without calling Cloudflare when writes are disabled or a safety check fails.',
+        'Never for NS/SOA; MX only with force=true; default types A, AAAA, CNAME, TXT; default proxied=false (DNS-only). Safety rules apply to the record being changed, not only the type in the request. zone_id and record_id must be 32-character hex ids. Write tier; refuses without calling Cloudflare when writes are disabled or a safety check fails.',
       inputSchema: {
         name: z.string().describe('DNS name to upsert'),
         type: z.string().describe('Record type (A/AAAA/CNAME/TXT; MX only with force=true)'),
@@ -277,8 +277,11 @@ export function buildMcpServer(
           .optional()
           .describe('TTL seconds (default 300; 1=auto on CF)'),
         proxied: z.boolean().optional().describe('Orange-cloud proxy (default false / DNS-only)'),
-        zone_id: z.string().optional().describe('Zone id; optional if pin set'),
-        record_id: z.string().optional().describe('Existing record id to force update'),
+        zone_id: z.string().optional().describe('Zone id (32-character hex); optional if pin set'),
+        record_id: z
+          .string()
+          .optional()
+          .describe('Existing record id (32-character hex) to force update'),
         force: z.boolean().optional().describe('Required true to mutate protected types like MX'),
         comment: z.string().optional().describe('Optional CF record comment'),
       },
@@ -316,14 +319,17 @@ export function buildMcpServer(
     'cf_delete_record',
     {
       description:
-        'WHAT: Delete a Cloudflare DNS record for THIS tenant by record_id (preferred) or name+type[+content]. Never for NS/SOA; MX only with force=true. ' +
+        'WHAT: Delete a Cloudflare DNS record for THIS tenant by record_id (preferred) or name+type[+content]. Never for NS/SOA; MX only with force=true. Safety rules apply to the record being changed; a caller-supplied type does not override the existing record type. zone_id and record_id must be 32-character hex ids. ' +
         'Destructive tier: the governed gateway requires an approval record before this call is forwarded. Fails closed without a Cloudflare call when writes are disabled.',
       inputSchema: {
-        record_id: z.string().optional().describe('Cloudflare DNS record id (preferred)'),
+        record_id: z
+          .string()
+          .optional()
+          .describe('Cloudflare DNS record id (32-character hex, preferred)'),
         name: z.string().optional().describe('DNS name if resolving without id'),
         type: z.string().optional().describe('Record type if resolving without id'),
         content: z.string().optional().describe('Exact content to disambiguate multiple matches'),
-        zone_id: z.string().optional().describe('Zone id; optional if pin set'),
+        zone_id: z.string().optional().describe('Zone id (32-character hex); optional if pin set'),
         force: z.boolean().optional().describe('Required true to mutate protected types like MX'),
       },
     },

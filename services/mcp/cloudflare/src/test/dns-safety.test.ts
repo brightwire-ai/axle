@@ -16,10 +16,14 @@ import {
 } from '../dns.js';
 import type { TenantCreds } from '../tenants.js';
 
+const PIN = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const OTHER_ZONE = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const RECORD_ID = 'cccccccccccccccccccccccccccccccc';
+
 const pinned: TenantCreds = {
   slug: 'alpha',
   apiToken: 'cf-ae',
-  zoneId: 'zone-ae-pin',
+  zoneId: PIN,
 };
 
 const unpinned: TenantCreds = {
@@ -65,20 +69,20 @@ describe('assertWriteRecordType — NS/SOA refuse', () => {
 
 describe('zone pin', () => {
   it('uses pin when zone_id omitted', () => {
-    assert.equal(resolveZoneId(pinned), 'zone-ae-pin');
+    assert.equal(resolveZoneId(pinned), PIN);
   });
 
   it('accepts matching requested zone id', () => {
-    assert.equal(resolveZoneId(pinned, 'zone-ae-pin'), 'zone-ae-pin');
+    assert.equal(resolveZoneId(pinned, PIN), PIN);
   });
 
   it('rejects wrong zone id when pin set', () => {
     assert.throws(
-      () => resolveZoneId(pinned, 'zone-other'),
+      () => resolveZoneId(pinned, OTHER_ZONE),
       (e: unknown) => {
         assert.ok(e instanceof DnsSafetyError);
         assert.match((e as Error).message, /not allowed for tenant 'alpha'/);
-        assert.match((e as Error).message, /zone-ae-pin/);
+        assert.match((e as Error).message, new RegExp(PIN));
         return true;
       },
     );
@@ -86,7 +90,15 @@ describe('zone pin', () => {
 
   it('requires zone id when no pin', () => {
     assert.throws(() => resolveZoneId(unpinned), /zone_id is required/);
-    assert.equal(resolveZoneId(unpinned, 'zone-x'), 'zone-x');
+    assert.equal(resolveZoneId(unpinned, OTHER_ZONE), OTHER_ZONE);
+  });
+
+  it('rejects a zone id or pin that is not 32 lowercase hex characters', () => {
+    assert.throws(() => resolveZoneId(unpinned, 'zone-x'), /zone_id must be a 32-character/);
+    assert.throws(
+      () => resolveZoneId({ slug: 'alpha', apiToken: 'cf-ae', zoneId: 'zone-ae-pin' }),
+      /zone pin must be a 32-character/,
+    );
   });
 });
 
@@ -108,7 +120,7 @@ describe('upsert/delete safety without calling Cloudflare', () => {
     await assert.rejects(
       () =>
         upsertRecord(pinned, {
-          zoneId: 'zone-wrong',
+          zoneId: OTHER_ZONE,
           name: 'www.alpha.com',
           type: 'A',
           content: '1.2.3.4',
@@ -126,7 +138,7 @@ describe('upsert/delete safety without calling Cloudflare', () => {
       ttl: 60,
       execute: false,
     });
-    assert.equal(result.zoneId, 'zone-ae-pin');
+    assert.equal(result.zoneId, PIN);
     assert.equal(result.action, 'plan');
     assert.equal(result.record.type, 'TXT');
     assert.equal(result.record.name, 'probe.alpha.com');
@@ -156,11 +168,11 @@ describe('upsert/delete safety without calling Cloudflare', () => {
 
   it('delete with record_id + execute:false does not call CF', async () => {
     const result = await deleteRecord(pinned, {
-      recordId: 'rec-123',
+      recordId: RECORD_ID,
       type: 'TXT',
       execute: false,
     });
-    assert.equal(result.recordId, 'rec-123');
-    assert.equal(result.zoneId, 'zone-ae-pin');
+    assert.equal(result.recordId, RECORD_ID);
+    assert.equal(result.zoneId, PIN);
   });
 });
