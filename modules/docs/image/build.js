@@ -1090,6 +1090,22 @@ function hasRootDocument(relPaths) {
   return false;
 }
 
+/** The image ships the scaffold read-only. Node 24.24 keeps that mode on fs.cpSync.
+ * Add owner write, and owner execute on directories, without widening other bits. */
+function makeWritable(dir) {
+  if (fs.lstatSync(dir).isSymbolicLink()) throw new Error(`refusing to chmod symlink ${dir}`);
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isSymbolicLink()) continue;
+    const mode = fs.statSync(p).mode & 0o777;
+    if (e.isDirectory()) {
+      fs.chmodSync(p, mode | 0o700);
+      makeWritable(p);
+    } else fs.chmodSync(p, mode | 0o200);
+  }
+  fs.chmodSync(dir, (fs.statSync(dir).mode & 0o777) | 0o700);
+}
+
 /** Top-level section folders with markdown page counts (stable alpha order). */
 function sectionSummary(relPaths) {
   const counts = new Map();
@@ -1188,12 +1204,14 @@ async function main() {
   }
 
   const site = path.join(workDir, 'site');
+  if (fs.existsSync(site)) makeWritable(site);
   fs.rmSync(site, { recursive: true, force: true });
   fs.mkdirSync(site, { recursive: true });
   for (const e of fs.readdirSync(siteSrc)) {
     if (e === 'node_modules' || e === 'docs' || e === 'build' || e === '.docusaurus') continue;
     fs.cpSync(path.join(siteSrc, e), path.join(site, e), { recursive: true });
   }
+  makeWritable(site);
   fs.symlinkSync(path.join(siteSrc, 'node_modules'), path.join(site, 'node_modules'));
   const docsDir = path.join(site, 'docs');
   fs.mkdirSync(docsDir, { recursive: true });
@@ -1358,4 +1376,5 @@ module.exports = {
   hasRootDocument,
   sectionSummary,
   builderIdentity,
+  makeWritable,
 };

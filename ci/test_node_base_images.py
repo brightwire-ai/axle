@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NODE_24_PIN = "node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f"
+NODE_24_PIN = "node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"
 
 
 def tracked_files(*patterns: str) -> list[Path]:
@@ -47,10 +47,6 @@ class NodeBaseImageContractTest(unittest.TestCase):
         offenders: list[str] = []
         for path in tracked_files("services/**/Dockerfile*", "modules/**/Dockerfile*"):
             rel = str(path.relative_to(ROOT))
-            if rel in {
-                "services/site-builder/Dockerfile",
-            }:
-                continue
             text = path.read_text(encoding="utf-8")
             if "node:24-bookworm-slim" in text and NODE_24_PIN not in text:
                 offenders.append(rel)

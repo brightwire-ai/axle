@@ -1,7 +1,7 @@
 # Static Apache-2.0 draw.io editor (PageForge 2.0 D03, D16).
 # Built strictly from the official digest-verified jgraph/drawio release draw.war.
 # Zero files copied from GPL-3.0 jgraph/docker-drawio.
-ARG ALPINE_IMAGE=alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
+ARG ALPINE_IMAGE=alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 FROM ${ALPINE_IMAGE} AS fetch
 ARG DRAWIO_VERSION=v33.0.2
 ARG DRAWIO_WAR_SHA256=dc0f260e0b5552407a9f41713947e3c0a900b1b4af8c7a657b4e978c062a959c

@@ -1,6 +1,6 @@
 # rag-mcp: the tenant RAG MCP server (stdlib only) as a gateway-pod container, loopback HTTP mode
 # (rag_mcp.py --http 127.0.0.1:8096). Non-root, read-only root compatible, digest-pinned base.
-ARG PYTHON_IMAGE=python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9
+ARG PYTHON_IMAGE=python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 FROM ${PYTHON_IMAGE} AS test
 WORKDIR /app
 COPY rag_mcp.py ./

@@ -7,7 +7,7 @@
 # and axle-objects.sh (plan unit A3), byte-identical to tools/identity and
 # tools/objects (the module packages also carry their own copies next to the
 # hook scripts). Non-root, no package manager cache, read-only root at runtime.
-ARG ALPINE_IMAGE=alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
+ARG ALPINE_IMAGE=alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 FROM ${ALPINE_IMAGE}
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 RUN apk add --no-cache bash curl jq ca-certificates coreutils gzip postgresql16-client mariadb-client mariadb-connector-c \

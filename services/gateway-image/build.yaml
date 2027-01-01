@@ -9,7 +9,7 @@ image: gateway
 context: services/gateway-image
 timeoutMinutes: 45
 buildArgs:
-  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  NODE_IMAGE: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
   OPENCLAW_VERSION: "2026.10.35"
   MEMPALACE_VERSION: "3.12.0"
 extraPaths:
@@ -19,7 +19,7 @@ extraPaths:
   - plugins/specialist-router/**
   - plugins/office-document-accept/**
 test:
-  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  image: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
   dir: .
   # cloudbuild.yaml stages policy-engine, user-cron, artifact-outbox and specialist-router into the context before docker build. This
   # mount is the repo, so the copy lands on the runner and the following docker build sees it. The

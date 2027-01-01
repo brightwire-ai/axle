@@ -1,6 +1,6 @@
 # rag-api: FastAPI + pgvector tenant RAG service. Non-root, read-only root
 # compatible (writes nothing), digest-pinned base. Built by cloudbuild.yaml.
-ARG PYTHON_IMAGE=python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9
+ARG PYTHON_IMAGE=python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 FROM ${PYTHON_IMAGE} AS build
 WORKDIR /app
 COPY requirements.txt requirements-dev.txt ./

@@ -16,8 +16,8 @@ context: .
 dockerfile: services/memory-archive/Dockerfile
 timeoutMinutes: 45
 buildArgs:
-  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
-  PY_IMAGE: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+  NODE_IMAGE: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+  PY_IMAGE: python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
   OPENCLAW_VERSION: "2026.9.5"
   MEMPALACE_VERSION: "3.11.0"
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
@@ -25,7 +25,7 @@ extraPaths:
   - tools/migrate/lib/redact.py
   - tools/migrate/lib/gitleaks-sweep.toml
 test:
-  image: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+  image: python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
   dir: .
   # No DB and no gitleaks binary in the test container: the fixtures carry an
   # in-memory repo and a no-findings scanner stand-in (tests/conftest.py); the

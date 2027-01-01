@@ -2,7 +2,7 @@
 # for the Gotenberg container next to it in the pod. Node 24 LTS, Debian's security-updated chromium driven by
 # puppeteer, fonts baked in (no font is ever fetched at render time), non-root, read-only root filesystem.
 # No tenant material, no credentials: the only configuration is the Control API's public JWT key.
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 ENV NPM_CONFIG_CACHE=/tmp/npm-cache NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false \
