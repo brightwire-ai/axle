@@ -1122,7 +1122,7 @@ test('exhausted, disconnected, unsupported, review, and max stay on LiteLLM and 
         },
       },
     });
-    const card = `https://boards.example.test/cards/18693599679584678${index}`;
+    const card = `https://boards.example.test/cards/91000000000000001${index}`;
     const task = item.tier ? { ...LLM, modelTier: item.tier } : LLM;
     const tenant = { kind: 'tenant', slug: 'canary', persona: 'francisco-finance' };
     const created = await runners.create(
@@ -1199,7 +1199,7 @@ test('an unsupported harness does not claim the subscription alias', async () =>
         },
       },
     });
-    const card = `https://boards.example.test/cards/18693599679584679${index}`;
+    const card = `https://boards.example.test/cards/91000000000000002${index}`;
     const tenant = { kind: 'tenant', slug: 'canary', persona: 'francisco-finance' };
     const created = await runners.create(
       validateTenantRunnerInput(
@@ -1267,7 +1267,7 @@ test('a healthy subscription stays on coder when the coding transport is not con
         },
       },
     });
-    const card = `https://boards.example.test/cards/18693599679584770${n++}`;
+    const card = `https://boards.example.test/cards/91000000000000003${n++}`;
     const created = await runners.create(
       validateTenantRunnerInput(
         { ...BRIEF, card },
@@ -1354,7 +1354,7 @@ test('claim follows the runner model and the coder command, and agrees with Puls
         },
       },
     });
-    const card = `https://boards.example.test/cards/18693599679584780${claimModel.n++}`;
+    const card = `https://boards.example.test/cards/91000000000000004${claimModel.n++}`;
     const created = await runners.create(
       validateTenantRunnerInput(
         { ...BRIEF, card },

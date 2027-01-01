@@ -87,7 +87,7 @@ function summary(boardId, lists, cards, o = {}) {
 // A realistic Planka 2.1 `GET /projects` rendered the way mcp-planka < 0.7.0 answered: pretty JSON cut at 12,000.
 function clippedProjectsText(n = 15) {
   const items = Array.from({ length: n }, (_, i) => ({
-    id: `18293467624190788${String(i).padStart(2, '0')}`,
+    id: `91000000000000005${String(i).padStart(2, '0')}`,
     name: `Department project ${i} with a long legacy name`,
     description: null,
     backgroundType: 'gradient',

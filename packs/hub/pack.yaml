@@ -998,7 +998,7 @@ files:
   - path: skills/k8s-fault-tree/SKILL.md
     sha256: d87322e248527e43e4c5380b01a7318b94b5b9d28b8c3ca788395306605d181a
   - path: skills/lesson-distiller/SKILL.md
-    sha256: 1bdb8d5e803e3f12248175af2592b3c0bcd488ba9c2f4dfe7fede4e1dfe17946
+    sha256: 0110e7aa6f1d7eaf9c514da4d9a050034ac75233a4028f807d101ce1b759a28a
   - path: skills/mcp-tool-description-testing/SKILL.md
     sha256: 47ca2fcf4e82b4af92c6b6c624cb9a306bc7dda61ffaaa86bc947ce1acd368ac
   - path: skills/model-perf-audit/SKILL.md
