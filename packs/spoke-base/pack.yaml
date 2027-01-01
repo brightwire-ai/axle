@@ -379,7 +379,6 @@ name: spoke-base
 # 0.4.121 (2026-12-30): office-documents 1.4.1. Clean-source redline refuses
 #   protected documents, unresolved revision markup, and no-op replacements.
 version: 0.4.122
-
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the

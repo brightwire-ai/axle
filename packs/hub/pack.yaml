@@ -128,7 +128,6 @@ name: hub
 # 0.3.106: spoke-onboarding 1.2.1 cites test-spoke.sh §3c (agent-to-agent core seats) and §3d
 #   (channel DM/group policy); any FAIL blocks Stage 5, including those checks.
 version: 0.3.107
-
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
   fronted seat), and six backplane seats: Sonya (service desk), Mateo (reliability), Diego (deployment),
