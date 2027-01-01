@@ -144,6 +144,22 @@ function requesterOf(principal) {
   return actorOf(principal);
 }
 
+function recordedDecision(row) {
+  if (row.status === 'declined') return 'decline';
+  if (row.status === 'changes-requested') return 'request-changes';
+  if (['approved', 'executing', 'blocked', 'verified'].includes(row.status)) return 'approve';
+  return '';
+}
+
+function publicRetired(tenant, decisions) {
+  return {
+    slug: tenant.slug,
+    status: tenant.status,
+    updatedAt: tenant.updatedAt ?? null,
+    decisionIds: decisions.filter((row) => row.spokeSlug === tenant.slug).map((row) => row.id),
+  };
+}
+
 function publicRow(row) {
   return {
     id: row.id,
@@ -197,9 +213,11 @@ export class MemorySpokeLifecycleStore {
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   }
 
-  async update(id, patch) {
+  async update(id, patch, expected = {}) {
     const row = this.rows.get(id);
     if (!row) return null;
+    if (expected.status && row.status !== expected.status) return null;
+    if (expected.planHash && row.planHash !== expected.planHash) return null;
     Object.assign(row, patch, { updatedAt: patch.updatedAt || new Date().toISOString() });
     return { ...row };
   }
@@ -303,7 +321,7 @@ export class PgSpokeLifecycleStore {
     return rows.map(mapPg);
   }
 
-  async update(id, patch) {
+  async update(id, patch, expected = {}) {
     const current = await this.get(id);
     if (!current) return null;
     const next = { ...current, ...patch };
@@ -313,7 +331,7 @@ export class PgSpokeLifecycleStore {
          affected_resources = $7, checks = $8, evidence = $9, status = $10,
          decision_actor = $11, decision_at = $12, decision_reason = $13, decision_plan_hash = $14,
          decision_idempotency_key = $15, execution_key = $16, updated_at = now()
-       WHERE id = $1
+       WHERE id = $1 AND status = $17 AND plan_hash = $18
        RETURNING *`,
       [
         id,
@@ -332,6 +350,8 @@ export class PgSpokeLifecycleStore {
         next.decisionPlanHash || '',
         next.decisionIdempotencyKey || '',
         next.executionKey || '',
+        expected.status || current.status,
+        expected.planHash || current.planHash,
       ],
     );
     return mapPg(rows[0]);
@@ -420,13 +440,14 @@ export class SpokeLifecycleDecisions {
   async list(principal, { history = false } = {}) {
     this.#requireRead(principal);
     const rows = await this.store.list();
-    const decisions = rows
-      .filter((row) => history || row.status === 'pending' || row.status === 'changes-requested')
-      .map(publicRow);
+    const allDecisions = rows.map(publicRow);
+    const decisions = allDecisions.filter(
+      (row) => history || row.status === 'pending' || row.status === 'changes-requested',
+    );
     const retired = this.tenants
-      ? (await this.tenants.list({ includeRetired: true })).filter(
-          (tenant) => tenant.status === 'decommissioned',
-        )
+      ? (await this.tenants.list({ includeRetired: true }))
+          .filter((tenant) => tenant.status === 'decommissioned')
+          .map((tenant) => publicRetired(tenant, allDecisions))
       : [];
     return { decisions, retired };
   }
@@ -456,22 +477,27 @@ export class SpokeLifecycleDecisions {
     });
     const hash = planHash(plan);
     const invalidated = row.status === 'approved' || row.status === 'blocked';
-    const next = await this.store.update(id, {
-      reason: plan.reason,
-      planRevision: row.planRevision + 1,
-      planHash: hash,
-      plan,
-      expectedCosts: plan.expectedCosts,
-      affectedResources: plan.affectedResources,
-      checks: plan.checks,
-      evidence: plan.evidence,
-      status: 'pending',
-      decisionActor: invalidated ? '' : row.decisionActor,
-      decisionAt: invalidated ? null : row.decisionAt,
-      decisionReason: invalidated ? '' : row.decisionReason,
-      decisionPlanHash: invalidated ? '' : row.decisionPlanHash,
-      executionKey: '',
-    });
+    const next = await this.store.update(
+      id,
+      {
+        reason: plan.reason,
+        planRevision: row.planRevision + 1,
+        planHash: hash,
+        plan,
+        expectedCosts: plan.expectedCosts,
+        affectedResources: plan.affectedResources,
+        checks: plan.checks,
+        evidence: plan.evidence,
+        status: 'pending',
+        decisionActor: invalidated ? '' : row.decisionActor,
+        decisionAt: invalidated ? null : row.decisionAt,
+        decisionReason: invalidated ? '' : row.decisionReason,
+        decisionPlanHash: invalidated ? '' : row.decisionPlanHash,
+        executionKey: '',
+      },
+      { status: row.status, planHash: row.planHash },
+    );
+    if (!next) throw new HttpError(409, 'decision changed');
     await this.#audit('spoke.lifecycle.plan_changed', principal, next, {
       previousPlanHash: row.planHash,
     });
@@ -494,7 +520,10 @@ export class SpokeLifecycleDecisions {
     });
     const row = await this.store.get(id);
     if (!row) throw new HttpError(404, 'unknown decision');
-    if (row.decisionIdempotencyKey === idempotencyKey && row.status !== 'pending') {
+    if (row.decisionIdempotencyKey === idempotencyKey) {
+      if (recordedDecision(row) !== decision || row.decisionPlanHash !== reviewedHash) {
+        throw new HttpError(409, 'idempotency key reused with a different decision');
+      }
       return publicRow(row);
     }
     if (row.status !== 'pending' && row.status !== 'changes-requested') {
@@ -511,14 +540,19 @@ export class SpokeLifecycleDecisions {
         : decision === 'decline'
           ? 'declined'
           : 'changes-requested';
-    const next = await this.store.update(id, {
-      status,
-      decisionActor: actor,
-      decisionAt: this.now().toISOString(),
-      decisionReason: reason,
-      decisionPlanHash: reviewedHash,
-      decisionIdempotencyKey: idempotencyKey,
-    });
+    const next = await this.store.update(
+      id,
+      {
+        status,
+        decisionActor: actor,
+        decisionAt: this.now().toISOString(),
+        decisionReason: reason,
+        decisionPlanHash: reviewedHash,
+        decisionIdempotencyKey: idempotencyKey,
+      },
+      { status: row.status, planHash: row.planHash },
+    );
+    if (!next) throw new HttpError(409, 'decision changed');
     const event =
       decision === 'approve'
         ? 'spoke.lifecycle.approved'
@@ -544,10 +578,15 @@ export class SpokeLifecycleDecisions {
     if (row.decisionPlanHash !== row.planHash) {
       throw new HttpError(409, 'approval is stale');
     }
-    const started = await this.store.update(id, {
-      status: 'executing',
-      executionKey: idempotencyKey,
-    });
+    const started = await this.store.update(
+      id,
+      {
+        status: 'executing',
+        executionKey: idempotencyKey,
+      },
+      { status: row.status, planHash: row.planHash },
+    );
+    if (!started) throw new HttpError(409, 'decision changed');
     await this.#audit('spoke.lifecycle.execution_started', principal, started);
     let result;
     try {
@@ -556,16 +595,26 @@ export class SpokeLifecycleDecisions {
       result = { ok: false, reason: err?.message || 'execution failed' };
     }
     if (!result?.ok) {
-      const blocked = await this.store.update(id, {
-        status: 'blocked',
-        decisionReason: textField(result?.reason || 'execution failed', 'reason'),
-      });
+      const blocked = await this.store.update(
+        id,
+        {
+          status: 'blocked',
+          decisionReason: textField(result?.reason || 'execution failed', 'reason'),
+        },
+        { status: 'executing', planHash: started.planHash },
+      );
+      if (!blocked) throw new HttpError(409, 'decision changed');
       await this.#audit('spoke.lifecycle.execution_blocked', principal, blocked, {
         reason: blocked.decisionReason,
       });
       return publicRow(blocked);
     }
-    const verified = await this.store.update(id, { status: 'verified' });
+    const verified = await this.store.update(
+      id,
+      { status: 'verified' },
+      { status: 'executing', planHash: started.planHash },
+    );
+    if (!verified) throw new HttpError(409, 'decision changed');
     await this.#audit('spoke.lifecycle.execution_verified', principal, verified);
     return publicRow(verified);
   }

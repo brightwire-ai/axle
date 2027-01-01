@@ -251,6 +251,7 @@ async function main() {
   // below still call it `gcp` (its Secret Manager method names are the contract); release events stay on
   // GcpClient until unit A7.
   const tenants = new Tenants(pool);
+  tenants.enforceStatusAllowlist = cfg.spokeLifecycleDecisions.enabled;
   const secretStore = createSecretsProvider({
     cloud: cfg.cloud,
     gcp,

@@ -65,7 +65,14 @@ function setup({ enabled = true, executor } = {}) {
   const tenants = {
     rows: [
       { slug: 'acme', status: 'active', source: 'api' },
-      { slug: 'retired', status: 'decommissioned', source: 'fleet' },
+      {
+        slug: 'retired',
+        status: 'decommissioned',
+        source: 'fleet',
+        updatedAt: '2026-12-31T00:00:00.000Z',
+        budgets: { monthlyUsd: 9 },
+        telemetryOptInUpdatedBy: 'human:ops@example.test',
+      },
     ],
     async list({ includeRetired = false } = {}) {
       return this.rows.filter((row) => includeRetired || row.status !== 'decommissioned');
@@ -98,13 +105,24 @@ test('feature off hides lifecycle routes', async () => {
   );
 });
 
-test('validateTenantInput refuses an unknown status and keeps known statuses', () => {
+test('validateTenantInput keeps an unknown status when the lifecycle flag is off', () => {
   assert.equal(validateTenantInput({ slug: 'acme' }).status, 'active');
+  assert.equal(validateTenantInput({ slug: 'acme', status: 'retired' }).status, 'retired');
+});
+
+test('validateTenantInput refuses an unknown status when the lifecycle flag is on', () => {
   assert.equal(
-    validateTenantInput({ slug: 'acme', status: 'decommissioned' }).status,
+    validateTenantInput(
+      { slug: 'acme', status: 'decommissioned' },
+      { enforceStatusAllowlist: true },
+    ).status,
     'decommissioned',
   );
-  assert.throws(() => validateTenantInput({ slug: 'acme', status: 'retired' }), /invalid status/);
+  assert.throws(
+    () =>
+      validateTenantInput({ slug: 'acme', status: 'retired' }, { enforceStatusAllowlist: true }),
+    /invalid status/,
+  );
 });
 
 test('hub-admin role routes admit lifecycle paths and refuse other humans', () => {
@@ -139,6 +157,15 @@ test('API-only spokes can be filed and retired spokes stay in history', async ()
     listed.retired.map((row) => row.slug),
     ['retired'],
   );
+  assert.deepEqual(Object.keys(listed.retired[0]).sort(), [
+    'decisionIds',
+    'slug',
+    'status',
+    'updatedAt',
+  ]);
+  assert.equal(listed.retired[0].updatedAt, '2026-12-31T00:00:00.000Z');
+  assert.equal('budgets' in listed.retired[0], false);
+  assert.equal('telemetryOptInUpdatedBy' in listed.retired[0], false);
   const active = await svc.tenants.list();
   assert.equal(
     active.some((row) => row.slug === 'retired'),
@@ -258,6 +285,72 @@ test('duplicate create with the same idempotency key writes one request', async 
   const second = await svc.create(HUB, commissionBody());
   assert.equal(first.id, second.id);
   assert.equal(events.filter((e) => e.event === 'spoke.lifecycle.requested').length, 1);
+});
+
+test('a plan revision between read and write returns 409', async () => {
+  const store = new MemorySpokeLifecycleStore();
+  const originalUpdate = store.update.bind(store);
+  store.update = async (id, patch, expected) => {
+    const row = store.rows.get(id);
+    if (row) {
+      row.planHash = 'b'.repeat(64);
+      row.planRevision += 1;
+      row.status = 'pending';
+    }
+    return originalUpdate(id, patch, expected);
+  };
+  const svc = new SpokeLifecycleDecisions({
+    store,
+    audit: { append: async () => {} },
+    enabled: true,
+    hubSlug: 'hub',
+  });
+  const row = await svc.create(HUB, commissionBody({ idempotencyKey: 'create-race-01' }));
+  await assert.rejects(
+    () =>
+      svc.decide(HUB_ADMIN, row.id, {
+        decision: 'approve',
+        planHash: row.planHash,
+        idempotencyKey: 'decide-race-01',
+      }),
+    (err) => err.status === 409,
+  );
+});
+
+test('replaying a decide call succeeds only for an identical decision and plan hash', async () => {
+  const { svc } = setup();
+  const row = await svc.create(HUB, commissionBody({ idempotencyKey: 'create-replay-01' }));
+  const approved = await svc.decide(HUB_ADMIN, row.id, {
+    decision: 'approve',
+    planHash: row.planHash,
+    idempotencyKey: 'decide-replay-01',
+  });
+  assert.equal(approved.status, 'approved');
+  const replay = await svc.decide(HUB_ADMIN, row.id, {
+    decision: 'approve',
+    planHash: row.planHash,
+    idempotencyKey: 'decide-replay-01',
+  });
+  assert.equal(replay.status, 'approved');
+  await assert.rejects(
+    () =>
+      svc.decide(HUB_ADMIN, row.id, {
+        decision: 'decline',
+        planHash: row.planHash,
+        reason: 'changed mind',
+        idempotencyKey: 'decide-replay-01',
+      }),
+    (err) => err.status === 409,
+  );
+  await assert.rejects(
+    () =>
+      svc.decide(HUB_ADMIN, row.id, {
+        decision: 'approve',
+        planHash: 'c'.repeat(64),
+        idempotencyKey: 'decide-replay-01',
+      }),
+    (err) => err.status === 409,
+  );
 });
 
 test('decline and request-changes require a reason and stay separate from execution', async () => {

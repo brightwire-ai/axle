@@ -1558,7 +1558,9 @@ export function buildRouter(svc) {
     const list = Array.isArray(body.tenants) ? body.tenants : [body];
     const out = [];
     for (const item of list) {
-      const t = validateTenantInput(item);
+      const t = validateTenantInput(item, {
+        enforceStatusAllowlist: Boolean(spokeLifecycleDecisions?.enabled),
+      });
       await tenants.upsert(t, 'api');
       out.push(await tenants.get(t.slug));
     }

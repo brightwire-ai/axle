@@ -84,4 +84,4 @@ Hub Pulse adds a pending-decisions page for hub admins. Pending, approved, execu
 
 - Design note lands before the runtime change.
 - Tests cover commission and decommission, unauthorized and stale approvals, duplicate clicks, failed execution after approval, and retry without duplicate work.
-- Flag off: routes and page stay hidden, and existing tenant upsert behaviour is unchanged except status validation.
+- Flag off: routes and page stay hidden, and existing tenant upsert behaviour is unchanged. Status allowlisting applies only when the flag is on.

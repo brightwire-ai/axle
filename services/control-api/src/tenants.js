@@ -201,7 +201,7 @@ export function telemetryOptInAllows(level, required = 'config') {
   return cur >= req;
 }
 
-export function validateTenantInput(body) {
+export function validateTenantInput(body, { enforceStatusAllowlist = false } = {}) {
   if (!SLUG_RE.test(body.slug || '')) throw new HttpError(400, 'invalid slug');
   const profile = body.profile || 'standard';
   if (!['lite', 'standard', 'regulated'].includes(profile))
@@ -227,7 +227,9 @@ export function validateTenantInput(body) {
     packVersion: String(body.packVersion || body.pack?.version || ''),
     status: (() => {
       const status = String(body.status || 'active');
-      if (!TENANT_STATUSES.includes(status)) throw new HttpError(400, 'invalid status');
+      if (enforceStatusAllowlist && !TENANT_STATUSES.includes(status)) {
+        throw new HttpError(400, 'invalid status');
+      }
       return status;
     })(),
     policySet: String(body.policySet || 'default'),
@@ -244,6 +246,7 @@ function rosterStatStamp(st) {
 export class Tenants {
   constructor(pool) {
     this.pool = pool;
+    this.enforceStatusAllowlist = false;
     this.rosterPath = '';
     this._rosterStamp = '';
     this._rosterPersonas = new Map();
@@ -328,7 +331,12 @@ export class Tenants {
       this.#recordRosterPersonas(parsed);
       this._rosterStamp = stamp;
     }
-    for (const t of parsed) await this.upsert(validateTenantInput(t), 'roster');
+    for (const t of parsed) {
+      await this.upsert(
+        validateTenantInput(t, { enforceStatusAllowlist: this.enforceStatusAllowlist }),
+        'roster',
+      );
+    }
     // A tenant removed from the roster (decommissioned in the fleet) is retired, not deleted: its audit, request
     // and spend history stay readable by slug, but list() stops returning it. Only roster-sourced rows, and never
     // on an empty parse (an unreadable roster must not retire the fleet). Re-adding the slug reactivates it.

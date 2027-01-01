@@ -32,7 +32,14 @@ describe('lifecycle decisions view', () => {
           pending,
           { ...pending, id: 'approved-1', status: 'approved', direction: 'decommission' },
         ]}
-        retired={[{ slug: 'retired', status: 'decommissioned', source: 'fleet' }]}
+        retired={[
+          {
+            slug: 'retired',
+            status: 'decommissioned',
+            updatedAt: '2026-12-31T00:00:00.000Z',
+            decisionIds: ['approved-1'],
+          },
+        ]}
         canDecide={true}
       />,
     );

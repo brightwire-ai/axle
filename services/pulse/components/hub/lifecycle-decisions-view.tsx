@@ -154,7 +154,7 @@ export function LifecycleDecisionsView({
         ) : (
           <HubTable
             caption="Retired spokes"
-            columns={['Slug', 'Status', 'Source']}
+            columns={['Slug', 'Status', 'Updated', 'Decisions']}
             count={retired.length}
             empty="None"
           >
@@ -162,7 +162,8 @@ export function LifecycleDecisionsView({
               <tr key={row.slug}>
                 <th scope="row">{row.slug}</th>
                 <td>{row.status}</td>
-                <td>{row.source || ''}</td>
+                <td>{row.updatedAt || ''}</td>
+                <td>{(row.decisionIds || []).join(', ')}</td>
               </tr>
             ))}
           </HubTable>

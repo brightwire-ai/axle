@@ -24,9 +24,9 @@ export interface LifecycleDecision {
 
 export interface RetiredSpoke {
   slug: string;
-  displayName?: string;
   status: string;
-  source?: string;
+  updatedAt?: string | null;
+  decisionIds?: string[];
 }
 
 export interface LifecycleDecisionsModel {
