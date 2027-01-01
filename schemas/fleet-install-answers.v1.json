@@ -45,7 +45,8 @@
       "required": ["group"],
       "properties": {
         "group": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$", "description": "Keycloak hub-admin group; the Entra axle-hub-admins group maps to it on every sign-in." },
-        "emails": { "type": "array", "items": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+$" }, "description": "Hub admins' e-mail addresses (boards human admins, tenant group members)." }
+        "emails": { "type": "array", "items": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+$" }, "description": "Hub admins' e-mail addresses (boards human admins, tenant group members)." },
+        "hubSecondFactor": { "enum": ["none", "otp", "mfa"], "description": "Second factor the hub asks for after the identity provider returns (chart keycloak.realmBootstrap.hubRealm.identityProviders[].postBrokerLogin). mfa: a passkey, an authenticator code or a recovery code after every brokered sign-in; a user with none enrolls an authenticator and saves recovery codes. otp: an authenticator code only. Omitted or none: no hub-side second factor (the identity provider's own MFA still applies)." }
       }
     },
     "acme": {

@@ -45,6 +45,18 @@ keycloak:
           postBrokerLogin: mfa   # was otp, or absent
 ```
 
+On a generated fleet, leave `hub/values.yaml` to the generator. Set the install answer
+`admin.hubSecondFactor` to `mfa` or `otp` and re-render. The generator writes that value as
+`postBrokerLogin` on the hub identity provider only. Omitting the answer, or setting `none`, writes
+nothing, which is the previous default. `admin.mfaRequired` and `controlApi.operator.mfa.required`
+stay as the generator already writes them.
+
+Existing sessions stay signed in until the next sign-in. At that next sign-in, a user with no
+enrolled factor sets up an authenticator and, with `mfa`, saves recovery codes. Confirm a second
+hub admin or another recovery path before enabling: a hub with one admin that loses every factor
+needs the break-glass reset below. Rollback is to remove the answer (or set `none`) and regenerate;
+the next generator run removes `postBrokerLogin` again.
+
 On the next sync of the `hub` Application the realm-bootstrap Job:
 
 1. Enables the required actions Configure OTP, Recovery Authentication Codes and WebAuthn Register.

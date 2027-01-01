@@ -32,6 +32,12 @@ On the pinned runtime the account settings replace the channel policy and
 allow lists. Flat overlay keys cannot tighten once the generated base defaults
 are present.
 
+Install answers may set `admin.hubSecondFactor` to `mfa` or `otp` so a generated fleet asks for that hub
+second factor after the identity provider returns. Omitting the answer, or setting `none`, writes nothing.
+Existing sessions stay signed in until the next sign-in. Confirm a second hub admin or another recovery
+path before enabling. Rollback is to remove the answer and regenerate. See
+[Hub admin second factor](../../docs/runbooks/hub-admin-mfa.md).
+
 For an external website that must remain on its source during TLS validation, install answers may set
 `acme.cloudflare.dnsZones` and `acme.siteCustomDomains`. The generator declares the scoped DNS-01 solver
 and the dedicated token's ESO reference; token values stay in Key Vault. See
