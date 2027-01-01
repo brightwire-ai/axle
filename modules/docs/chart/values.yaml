@@ -117,6 +117,11 @@ builder:
     requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 1Gi }
     limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 3Gi }
   activeDeadlineSeconds: 1500
+  # Source download caps for the builder. Defaults sit well above a normal docs tree; the build fails
+  # with a clear error when a listing or download exceeds a cap.
+  sourceMaxObjects: 5000
+  sourceMaxObjectBytes: 33554432
+  sourceMaxTotalBytes: 536870912
 tools:
   image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
   # Sync containers (init + refresher) run module-tools sync.sh.

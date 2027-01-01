@@ -1,3 +1,20 @@
+{{/* Private nginx security headers. Nested add_header replaces the inherited set, so locations that set a header include this. */}}
+{{- define "docs.nginxPrivateHeaders" -}}
+add_header X-Content-Type-Options nosniff always;
+add_header Referrer-Policy strict-origin-when-cross-origin always;
+add_header X-Frame-Options SAMEORIGIN always;
+{{- end -}}
+
+{{/* Public nginx security headers. Nested add_header replaces the inherited set, so locations that set a header include this. */}}
+{{- define "docs.nginxPublicHeaders" -}}
+add_header X-Content-Type-Options nosniff always;
+add_header Referrer-Policy strict-origin-when-cross-origin always;
+add_header X-Frame-Options DENY always;
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'" always;
+{{- end -}}
+
 {{/*
 Site pod template shared by the private (docs) and public (docs-public) Deployments.
 Usage: include "docs.sitePod" (dict "root" . "variant" "private"|"public" "component" "docs")

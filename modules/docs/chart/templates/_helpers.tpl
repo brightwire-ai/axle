@@ -216,6 +216,12 @@ tolerations:
   value: {{ $r.Values.builder.image | quote }}
 - name: NODE_OPTIONS
   value: {{ $r.Values.builder.nodeOptions | quote }}
+- name: DOCS_SOURCE_MAX_OBJECTS
+  value: {{ $r.Values.builder.sourceMaxObjects | int64 | quote }}
+- name: DOCS_SOURCE_MAX_OBJECT_BYTES
+  value: {{ $r.Values.builder.sourceMaxObjectBytes | int64 | quote }}
+- name: DOCS_SOURCE_MAX_TOTAL_BYTES
+  value: {{ $r.Values.builder.sourceMaxTotalBytes | int64 | quote }}
 {{- end -}}
 
 {{/* Pod ServiceAccount: module-docs, or an existing bound KSA (serviceAccount.name) while the
