@@ -1020,7 +1020,7 @@ files:
   - path: plugins/control-api/package.json
     sha256: cef4d582df2137b051e90f6adac02193a6293d757c7cfd9a4f731290d0191847
   - path: plugins/deployment-profile/dist/index.js
-    sha256: d1f6eedea937375fbde2ce8fd751deb569ff3258527db07f3f7549f9bae821a3
+    sha256: 4fdcc231f8fe83b28d70a6b074c45e778dde382fdf752367d304f24ebf700c0b
   - path: plugins/deployment-profile/openclaw.plugin.json
     sha256: 938e413052eb4430b572d81a746b2799d1582f03457c2b42b0f73bbf09b3fedc
   - path: plugins/deployment-profile/package.json
