@@ -18,6 +18,7 @@ import { readBudgets } from './fleet.js';
 import { HttpError } from './http.js';
 import { getPath, parseYaml } from './miniyaml.js';
 import { MAX_TIER_MODEL } from './model-tiers.js';
+import { assertSafeRemoteMcpUrl } from './remote-mcp.js';
 import {
   cleanPlankaSeat,
   envKey,
@@ -36,6 +37,11 @@ import {
   recheckBinding,
   sameBinding,
 } from './specialist-templates.js';
+import {
+  egressHostsFromAllowlist,
+  registeredTenantMcpServers,
+  validateTenantMcpServer,
+} from './tenant-mcp.js';
 
 export const SPECIALIST_ID_RE = /^[a-z][a-z0-9-]{0,30}$/;
 export const SKILL_RE = /^[a-z][a-z0-9-]{0,40}$/;
@@ -595,9 +601,20 @@ export function readSpokeEntitlement(text, budgets = {}, options = {}) {
       if (doc) connected.add(doc);
     }
   }
+  const tenantManifests = parseTenantMcpServers(src, parsed);
+  const allowedHosts = egressHostsFromAllowlist(parsed ? getPath(parsed, 'egress.allowlist') : []);
+  const tenantOpts = { allowedHosts };
+  const tenantMcpServers = registeredTenantMcpServers(tenantManifests, tenantOpts);
+  const tenantMcpUrlByName = {};
+  for (const entry of tenantManifests) {
+    const checked = validateTenantMcpServer(entry, tenantOpts);
+    if (checked.ok && checked.server.url)
+      tenantMcpUrlByName[checked.server.name] = checked.server.url;
+  }
   const servers = new Set([
     ...(parsed ? mcpServerKeys(parsed) : []),
     ...(Array.isArray(tenant?.servers) ? tenant.servers : []),
+    ...tenantMcpServers,
   ]);
   if (servers.has('akaunting') && booksModuleEnabled(options.modulesText)) connected.add('books');
   if (servers.has('mercury')) connected.add('bank');
@@ -653,7 +670,21 @@ export function readSpokeEntitlement(text, budgets = {}, options = {}) {
     spendEnforcement: SPEND_ENFORCEMENT,
     chatProviders: chat.providers,
     reservedChannels: chat.reserved,
+    mcpServers: [...servers].sort(),
+    tenantMcpServers,
+    tenantMcpUrlByName,
   };
+}
+
+function parseTenantMcpServers(text, parsed) {
+  try {
+    const doc = parseModuleYaml(String(text || ''));
+    if (Array.isArray(doc?.tenantMcpServers)) return doc.tenantMcpServers;
+  } catch {
+    /* Fall through to the subset parser. */
+  }
+  const fromSubset = parsed ? getPath(parsed, 'tenantMcpServers') : null;
+  return Array.isArray(fromSubset) ? fromSubset : [];
 }
 
 /**
@@ -1252,6 +1283,18 @@ export function classifySpecialist(
     if (entitlement.packSeats.includes(spec.id)) hard.push(`${spec.id} is already a pack seat`);
     for (const d of spec.dataAccess) {
       if (!entitlement.dataAccess.includes(d)) hard.push(`${d} is not connected on this spoke`);
+    }
+    if (Array.isArray(entitlement.mcpServers)) {
+      for (const entry of spec.extraTools || []) {
+        const server = String(entry).split('/')[0];
+        const perSeat = entitlement.mcpServers.some((name) => server === `${name}-${spec.id}`);
+        const documentSeat =
+          (server === `sharepoint-${spec.id}` && entitlement.dataAccess.includes('sharepoint')) ||
+          (server === `gdrive-${spec.id}` && entitlement.dataAccess.includes('gdrive'));
+        if (!perSeat && !documentSeat && !entitlement.mcpServers.includes(server)) {
+          hard.push(`extraTools ${entry} names a server this spoke does not have`);
+        }
+      }
     }
     if (spec.gmailDraftDeletes === true && !spec.dataAccess.includes('gmail')) {
       hard.push('gmailDraftDeletes requires gmail in dataAccess');
@@ -1884,7 +1927,24 @@ export class Specialists {
   /** Fleet entitlement plus whether per-seat Planka identity is on for this spoke (off unless configured). */
   async loadEntitlement(slug) {
     const ent = await this.entitlement(slug);
-    return ent ? { ...ent, plankaSeats: Boolean(this.plankaSeats?.enabledFor(slug)) } : ent;
+    if (!ent) return ent;
+    const next = { ...ent, plankaSeats: Boolean(this.plankaSeats?.enabledFor(slug)) };
+    const byName =
+      ent.tenantMcpUrlByName && typeof ent.tenantMcpUrlByName === 'object'
+        ? ent.tenantMcpUrlByName
+        : {};
+    const dropped = new Set();
+    for (const [name, url] of Object.entries(byName)) {
+      try {
+        await assertSafeRemoteMcpUrl(url);
+      } catch {
+        dropped.add(name);
+      }
+    }
+    if (!dropped.size) return next;
+    next.tenantMcpServers = (next.tenantMcpServers || []).filter((name) => !dropped.has(name));
+    next.mcpServers = (next.mcpServers || []).filter((name) => !dropped.has(name));
+    return next;
   }
 
   /**

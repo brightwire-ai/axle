@@ -982,6 +982,65 @@
           "type": "boolean"
         }
       }
+    },
+    "tenantMcpServers": {
+      "type": "array",
+      "description": "Tenant-built MCP servers registered on this spoke. Default empty. See docs/runbooks/tenant-mcp-server-onboarding.md.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "image", "signatureRef", "egress", "tools"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,30}[a-z0-9]$"
+          },
+          "image": {
+            "type": "string",
+            "pattern": "@sha256:[a-fA-F0-9]{64}$"
+          },
+          "signatureRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identityMode": {
+            "type": "string",
+            "enum": ["service", "delegated-user"]
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^$|^https://[^\\s]+$"
+          },
+          "egress": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["hosts"],
+              "properties": {
+                "description": { "type": "string" },
+                "hosts": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              }
+            }
+          },
+          "tools": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "tier"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "tier": { "type": "string", "enum": ["read", "write", "destructive"] }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

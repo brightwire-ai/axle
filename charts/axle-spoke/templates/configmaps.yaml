@@ -494,6 +494,27 @@
 {{- $deEntry := mergeOverwrite (deepCopy $deHave) (dict "enabled" true) }}
 {{- $_ := set $entries "document-extract" $deEntry }}
 {{- $_ := set $plugins "entries" $entries }}
+{{- /* Tenant-built MCP servers (default empty). Each registered name becomes a
+     loopback client of the sidecar JWT proxy. The spoke does not dial a remote
+     URL, add egress, or mount a credential. Invalid manifests fail the render. */}}
+{{- include "axle-spoke.validateTenantMcpServers" . }}
+{{- if .Values.tenantMcpServers }}
+{{- if not (and .Values.sidecar.enabled .Values.sidecar.mcpJwt.enabled) }}
+{{- fail "tenantMcpServers requires sidecar.enabled and sidecar.mcpJwt.enabled (the loopback JWT proxy carries the tenant token)" }}
+{{- end }}
+{{- $mcpCfg := index $config "mcp" | default dict }}
+{{- $mcpLive := index $mcpCfg "servers" | default dict }}
+{{- range $s := .Values.tenantMcpServers }}
+{{- if hasKey $mcpLive $s.name }}
+{{- fail (printf "tenantMcpServers.%s collides with an existing mcp.servers entry" $s.name) }}
+{{- end }}
+{{- $_ := set $mcpLive $s.name (dict
+      "url" (printf "http://127.0.0.1:%d/mcp/%s" (int $.Values.sidecar.mcpJwt.proxyPort) $s.name)
+      "transport" "streamable-http") }}
+{{- end }}
+{{- $_ := set $mcpCfg "servers" $mcpLive }}
+{{- $_ := set $config "mcp" $mcpCfg }}
+{{- end }}
 {{- /* Normalize any stale baseConfigOverrides.channels.msteams.webhook.port into legacyWebhook so
      @openclaw/msteams 2026.10.35 schema validation cannot fail in config-guard (#2247). */}}
 {{- $cfgChannels := index $config "channels" }}

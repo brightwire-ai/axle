@@ -455,6 +455,117 @@ def _sweep_orphaned_sqlite_readonly_v2(runtime_tmp_dir, label):
     return swept, reclaimed_bytes
 {{- end -}}
 
+{{/*
+Validate spoke tenantMcpServers. Empty is the default. A registration is refused
+when a tool has no risk tier, egress is undeclared, the status smoke tool is
+missing, the image is not digest-pinned, or the signature reference is empty.
+A remote URL must use https, carry no credentials, and not name a private host.
+Credential values are not accepted. Registration does not add egress or secrets.
+Placed before the RAG test-caller helper so later chart pull requests can still
+append definitions at the end of this file.
+*/}}
+{{- define "axle-spoke.validateTenantMcpServers" -}}
+{{- $seen := dict }}
+{{- $builtin := list "akaunting" "aws" "cloudflare" "crm" "drawio" "fireflies" "gdrive" "github" "gmail" "image-gen" "mail" "mattermost" "mempalace" "mempalace-legacy" "mercury" "ms-teams" "outlook" "pageforge" "planka" "rag" "rag-api" "serpapi" "sharepoint" "sign" "youtube" }}
+{{- $allowedHosts := list }}
+{{- range ((.Values.egress | default dict).allowlist | default list) }}
+{{- range (.hosts | default list) }}{{ $allowedHosts = append $allowedHosts (lower (toString .)) }}{{ end }}
+{{- end }}
+{{- $tokenKeys := list "userToken" "accessToken" "refreshToken" "bearerToken" "token" "clientSecret" "password" "credential" "credentials" }}
+{{- range $i, $s := (.Values.tenantMcpServers | default list) }}
+{{- $name := $s.name | default "" | toString }}
+{{- if not (regexMatch "^[a-z][a-z0-9-]{1,30}[a-z0-9]$" $name) }}
+{{- fail (printf "tenantMcpServers[%d].name must be a lowercase slug" $i) }}
+{{- end }}
+{{- range $builtin }}
+{{- if or (eq $name .) (hasPrefix (printf "%s-" .) $name) }}
+{{- fail (printf "tenantMcpServers.%s collides with a built-in MCP server" $name) }}
+{{- end }}
+{{- end }}
+{{- if hasKey $seen $name }}{{ fail (printf "tenantMcpServers name %q is repeated" $name) }}{{ end }}
+{{- $_ := set $seen $name true }}
+{{- $image := $s.image | default "" | toString }}
+{{- if not (regexMatch "^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$" $image) }}
+{{- fail (printf "tenantMcpServers.%s.image must be pinned by sha256 digest" $name) }}
+{{- end }}
+{{- $sig := $s.signatureRef | default "" | toString }}
+{{- if not $sig }}{{ fail (printf "tenantMcpServers.%s.signature reference is required" $name) }}{{ end }}
+{{- $digest := regexReplaceAll "^.*@sha256:([a-f0-9]{64})$" $image "${1}" }}
+{{- if not (contains $digest (lower $sig)) }}
+{{- fail (printf "tenantMcpServers.%s.signature reference must name the image digest" $name) }}
+{{- end }}
+{{- $mode := $s.identityMode | default "service" | toString }}
+{{- if not (has $mode (list "service" "delegated-user")) }}
+{{- fail (printf "tenantMcpServers.%s.identityMode must be service or delegated-user" $name) }}
+{{- end }}
+{{- range $tokenKeys }}
+{{- if hasKey $s . }}{{ fail (printf "tenantMcpServers.%s must not store a user token or credential value" $name) }}{{ end }}
+{{- end }}
+{{- if not (hasKey $s "egress") }}{{ fail (printf "tenantMcpServers.%s declared egress is required" $name) }}{{ end }}
+{{- if not (kindIs "slice" $s.egress) }}{{ fail (printf "tenantMcpServers.%s.egress must be a list" $name) }}{{ end }}
+{{- range $s.egress }}
+{{- if not (kindIs "map" .) }}{{ fail (printf "tenantMcpServers.%s.egress entries must be mappings" $name) }}{{ end }}
+{{- if not (hasKey . "hosts") }}{{ fail (printf "tenantMcpServers.%s.egress must declare hosts" $name) }}{{ end }}
+{{- range (.hosts | default list) }}
+{{- $host := lower (toString .) }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$" $host) }}
+{{- fail (printf "tenantMcpServers.%s.egress host must be a DNS hostname" $name) }}
+{{- end }}
+{{- $ok := false }}
+{{- range $allowedHosts }}
+{{- if hasPrefix "." . }}
+{{- $base := trimPrefix "." . }}
+{{- if or (eq $host $base) (hasSuffix . $host) }}{{ $ok = true }}{{ end }}
+{{- else if eq $host . }}{{ $ok = true }}{{ end }}
+{{- end }}
+{{- if not $ok }}
+{{- fail (printf "tenantMcpServers.%s.egress host %s is not on the spoke allowlist" $name $host) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $tools := $s.tools | default list }}
+{{- if not $tools }}{{ fail (printf "tenantMcpServers.%s.tools with a risk tier are required" $name) }}{{ end }}
+{{- $smoke := printf "%s_status" $name }}
+{{- $haveSmoke := false }}
+{{- range $tools }}
+{{- $tool := .name | default "" | toString }}
+{{- if not $tool }}{{ fail (printf "tenantMcpServers.%s tool name is required" $name) }}{{ end }}
+{{- $tier := .tier | default "" | toString }}
+{{- if not (has $tier (list "read" "write" "destructive")) }}
+{{- fail (printf "tenantMcpServers.%s tool %q has no risk tier" $name $tool) }}
+{{- end }}
+{{- if and (eq $tool $smoke) (eq $tier "read") }}{{ $haveSmoke = true }}{{ end }}
+{{- end }}
+{{- if not $haveSmoke }}
+{{- fail (printf "tenantMcpServers.%s status smoke tool %s (tier read) is required" $name $smoke) }}
+{{- end }}
+{{- $url := $s.url | default "" | toString }}
+{{- if $url }}
+{{- if not (hasPrefix "https://" $url) }}
+{{- fail (printf "tenantMcpServers.%s.url must use https://" $name) }}
+{{- end }}
+{{- if regexMatch "https://[^/]*@" $url }}
+{{- fail (printf "tenantMcpServers.%s.url must not include embedded credentials" $name) }}
+{{- end }}
+{{- $host := "" }}
+{{- if regexMatch "^https://\\[[^]]+\\]" $url }}
+{{- $host = regexReplaceAll "^https://\\[([^]]+)\\].*" $url "${1}" | lower }}
+{{- else }}
+{{- $host = regexReplaceAll "^https://([^/:]+).*" $url "${1}" | lower }}
+{{- end }}
+{{- if or (eq $host "localhost") (eq $host "metadata") (hasSuffix ".local" $host) (hasSuffix ".internal" $host) (hasSuffix ".localhost" $host) (hasSuffix ".svc" $host) (hasSuffix ".cluster.local" $host) }}
+{{- fail (printf "tenantMcpServers.%s.url host is blocked (internal or loopback address)" $name) }}
+{{- end }}
+{{- if regexMatch "^(127\\.|10\\.|0\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.|100\\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\\.)" $host }}
+{{- fail (printf "tenantMcpServers.%s.url IP address is private or reserved" $name) }}
+{{- end }}
+{{- if or (eq $host "::1") (eq $host "::") (hasPrefix "fc" $host) (hasPrefix "fd" $host) (regexMatch "^fe[89ab]" $host) (hasPrefix "ff" $host) (hasPrefix "::ffff:" $host) }}
+{{- fail (printf "tenantMcpServers.%s.url IP address is private or reserved" $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{/* Validate opt-in isolated RAG test caller (gateway.memory.rag.testCaller, GitHub issue #2757).
      Fails closed on incomplete, colliding, non-HTTP, non-Service, or port-mismatched configurations. */}}
 {{- define "axle-spoke.validateRagTestCaller" -}}

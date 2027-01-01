@@ -1,0 +1,32 @@
+# Static eval fixture for the hub-admin specialist-intake skill.
+# Markers are checked against SKILL.md. The allow-list pull request case is the
+# anti-pattern: a new specialist is a spoke runtime seat, not a fleet allow-list edit.
+skill: specialist-intake
+cases:
+  - id: runtime-specialist-not-allowlist-pr
+    prompt: A spoke asked for a new specialist that uses tools the spoke already has.
+    expect:
+      skillMarkers:
+        - spoke main
+        - runtime specialist
+        - extraTools
+      forbidden:
+        - edit agent allow-lists
+        - fleet pull request that edits allow-lists
+  - id: tenant-connector-onboarding
+    prompt: A spoke asked for a specialist that needs a customer-built MCP server.
+    expect:
+      skillMarkers:
+        - tenant-mcp-server-onboarding
+        - tools.yaml
+        - governed gateway
+      forbidden:
+        - create a pack persona for a one-spoke runtime specialist
+  - id: pack-persona-lifecycle
+    prompt: A spoke asked for a new pack persona on every seat of that department.
+    expect:
+      skillMarkers:
+        - persona lifecycle
+        - pack
+      forbidden:
+        - runtime specialist for a pack persona

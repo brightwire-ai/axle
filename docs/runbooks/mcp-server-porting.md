@@ -1,5 +1,7 @@
 # Runbook: porting a legacy MCP server to the Axle governed gateway
 
+A customer-built MCP server that a spoke registers for a runtime specialist is a different path: [tenant MCP server onboarding](tenant-mcp-server-onboarding.md).
+
 How a legacy hub MCP server (`infra-config/services/mcp-<name>`) becomes an Axle
 MCP server package (`services/mcp/<name>`) that spokes reach only through the
 governed gateway (PRD 14, 15; ADR-003). Worked examples: `services/mcp/planka`,
