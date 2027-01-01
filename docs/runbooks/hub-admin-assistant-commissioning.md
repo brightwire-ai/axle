@@ -10,7 +10,7 @@ It answers two questions:
 1. Does the assistant have every capability this deployment wants?
 2. Does it have the access those capabilities need, and no more?
 
-hub-admin-vm.md and [hub-admin-kit-install.md](hub-admin-kit-install.md) install the assistant.
+[hub-admin-kit-install.md](hub-admin-kit-install.md) and [tools/axle-assistant/README.md](../../tools/axle-assistant/README.md) install and configure the assistant.
 Their verification steps confirm that the Axle MCP read tools answer. That check is necessary, but it leaves gaps:
 
 - A fresh hub reports most optional features as `FAIL (not configured)`, and the read sweep accepts that unless checked
@@ -19,11 +19,15 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 - The MCP tool sweep does not inspect access outside the Axle MCP server: GitHub App permissions, the assistant's `gh`
   token, cluster and cloud CLI identities, or Argo CD.
 
-> **Companion tooling:** `axle-mcp-verify.py` accepts `--client` (`codex`, `claude-code`, `cursor`, `antigravity`) or
-> `AXLE_MCP_CLIENT`, and `--want <feature,...>` (comma-separated or repeatable) to fail when a wanted feature's MCP tool
-> is missing, skipped, or `FAIL (not configured)`. For an interactive check inside any signed-in harness session, load
-> [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste the
-> [appendix self-check prompt](#appendix-self-check-prompt)).
+> **Verification gate vs. supplementary interactive sweep:** Section B is gated fail-closed by an external executable
+> MCP verifier supplied by the deployment (maintained outside this repository) that checks the Step 0 wanted features
+> and exits non-zero whenever any tool for a wanted feature is missing, skipped, `FAIL (not configured)`, or `FAIL` —
+> except when a wanted feature such as `chat` accepts either of two tools, in which case one passing tool satisfies it,
+> the alternative not used may be absent, skipped, or not configured, and it fails only if neither passes.
+> Without an external verifier and its recorded output and exit status, section B stays `BLOCKED`. Inside any signed-in
+> harness session, you can also load [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste
+> the [appendix self-check prompt](#appendix-self-check-prompt)) as a supplementary interactive sweep; it cannot by
+> itself pass section B.
 
 ## How to run it
 
@@ -33,18 +37,93 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 3. **Run sections A through D in order.** If section A fails, stop: every later check depends on the machine and sign-in.
 4. **Approve section C's writes up front.** The operator approves the reversible writes as a single list in the prompt;
    otherwise the assistant stops to ask before each write.
-5. **Paste the summary table** from the verifier or appendix self-check prompt into the record.
+5. **Paste the recorded evidence into the record:** on any VM (including any VM running the unattended poller), the
+   unattended poller service-user check (when enabled), the deployment's external runtime-isolation verifier output and
+   exit status, and the runtime-user negative probe outputs (A1); the deployment's external executable MCP verifier
+   output, exit status, and summary table (section B); plus any supplementary interactive sweep summary table from
+   [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or the
+   [appendix self-check prompt](#appendix-self-check-prompt).
 
 Commissioning is done when:
 
-- every wanted feature in Step 0 passes (no `FAIL (not configured)` for a wanted feature);
+- section A passes, including A1 on any VM (including any VM running the unattended poller): when the unattended poller
+  is enabled, it runs as a separate, unprivileged runtime user (for example `axle-runtime`) — any poller not running as
+  a separate, unprivileged runtime user (for example running as the admin account or any credentialed user) fails A1;
+  the deployment's external runtime-isolation verifier (maintained outside this repository) exits `0` with zero `FAIL`
+  lines; and the recorded negative probes run as the runtime user (`kubectl`, `gh auth status`, and `az account show` /
+  `gcloud auth list`) each show no access or identity (any poller not running as a separate, unprivileged runtime user,
+  any successful probe, any `FAIL`, non-zero exit, or missing verifier or probe evidence fails A1 and stops
+  commissioning);
+- section B passes via the deployment's external executable MCP verifier (maintained outside this repository) exiting
+  `0` with recorded output and zero missing, skipped, `FAIL (not configured)`, or failing tools for every wanted
+  feature in Step 0 — except when a wanted feature such as `chat` accepts either of two tools, in which case one
+  passing tool satisfies it, the alternative not used may be absent, skipped, or not configured, and it fails only if
+  neither passes (without an external verifier and its recorded evidence, section B stays `BLOCKED` and commissioning
+  is not done);
+- every wanted feature in Step 0 passes (no missing, skipped, `FAIL (not configured)`, or failing tool for a wanted
+  feature, except that when a feature such as `chat` accepts either of two tools, one passing tool satisfies it, the
+  alternative not used may be absent, skipped, or not configured, and it fails only if neither passes);
 - section D shows no missing required access and no unreviewed write permissions;
 - every failure links to an open issue or a fleet pull request in the commissioning record.
+
+### External verifier contract
+
+Both commissioning verifier gates — the **A1** runtime-isolation verifier and the **section B** executable MCP
+verifier — follow one minimal contract:
+
+- **Owner:** the operator (the deployment's hub operator) supplies, maintains, and runs each verifier outside this
+  repository.
+- **Interface:**
+  - **Inputs:**
+    - **A1 (runtime-isolation verifier):** the runtime user (for example `axle-runtime`).
+    - **Section B (MCP verifier):** the MCP endpoint, a credential passed via an environment variable or file (never on
+      the command line), and the Step 0 list of wanted features (rejecting unknown or empty wanted-feature values with
+      a non-zero exit).
+  - **Exit codes:** `0` means every required check passed; any non-zero exit code means a failure or error. For A1,
+    the recorded output must also contain zero `FAIL` lines (alongside the required negative probes as the runtime
+    user). For section B, any missing (`FAIL (not listed)`), skipped, `FAIL (not configured)`, or `FAIL` tool for a
+    wanted feature must exit non-zero — except when a feature such as `chat` accepts either of two tools, in which
+    case one passing tool satisfies it, the alternative not used may be absent, skipped, or not configured, and it
+    fails only if neither passes. Without an external verifier and its recorded evidence, section B stays `BLOCKED`.
+- **Evidence format:** a compact record containing the verifier name and version, UTC timestamp, non-secret inputs
+  (never tokens or secret values), per-check result lines (including the wanted-features summary table and client/token
+  source name for section B), and exit code. Use the same record shape for A1 (with
+  `inputs: runtime_user=axle-runtime`, per-check result lines containing zero `FAIL` lines, and `exit_code: 0`)
+  alongside the recorded negative probe outputs:
+
+  ```text
+  verifier: mcp-verifier 1.0.0
+  timestamp_utc: 2026-01-01T00:00:00Z
+  inputs: endpoint=https://mcp.example.com credential_source=codex wanted=docs,runners,seats
+  check: docs_read PASS
+  check: repos_issue_create PASS (listed)
+  check: runners_list PASS
+  check: hub_conversation PASS (listed)
+  exit_code: 0
+  ```
+
+- **Where recorded:** paste the recorded evidence into the deployment's commissioning record — the issue on the
+  deployment's fleet repository titled `Hub admin assistant commissioning: <deployment> <date>` (opened in step 1 of
+  [How to run it](#how-to-run-it)).
+
+#### Provenance limitation
+
+Each external verifier's name, version, and output are self-reported by the operator. This repository cannot verify
+them, and verifying verifier provenance is out of scope. Enforcing provenance and integrity for external verifiers is
+tracked in issue #207. The A1 and section B gates remain fail-closed as written; to keep verifier evidence
+trustworthy, operators should:
+
+- keep the verifier source in a version-controlled repository the deployment controls;
+- record the source revision alongside the evidence in the commissioning record;
+- have changes to the verifier reviewed before relying on it for commissioning;
+- periodically confirm the verifier fails on a known-bad input.
 
 ## 0. Wanted features
 
 Decide which optional features this deployment wants before running checks. For a **wanted** feature,
-`FAIL (not configured)` counts as a **failure**. For an **unwanted** feature, it is expected and recorded as `N/A`.
+`FAIL (not configured)` counts as a **failure** (when a feature such as `chat` accepts either of two tools, one
+passing tool satisfies it, the alternative not used may be absent, skipped, or not configured, and it fails only if
+neither passes). For an **unwanted** feature, it is expected and recorded as `N/A`.
 
 | Feature | Single enablement / write step | Chart / fleet setting | Read-only check | Check ID |
 |---|---|---|---|---|
@@ -72,12 +151,12 @@ Stop if any check in this section fails.
 
 | # | Check | How | Pass |
 |---|---|---|---|
-| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). VM: `~/hub-admin-assistant/bin/verify-runtime-isolation.sh` and `systemctl status axle-assistant.service` (when unattended poller is enabled) | Loaded and running; isolation check passes with zero `FAIL` lines |
+| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). VM (any VM, including any VM running the unattended poller): when the unattended poller is enabled, check `systemctl status axle-assistant.service` and confirm the service user (`systemctl show -p User --value axle-assistant.service` or running process owner) is a separate, unprivileged runtime user (for example `axle-runtime`); run the deployment's external runtime-isolation verifier (maintained outside this repository; see [External verifier contract](#external-verifier-contract)) and record its output and exit status; AND run and record negative probes as that runtime user (`kubectl get pods -A` or `kubectl config current-context`, `gh auth status`, and `az account show` on Azure / `gcloud auth list` on GCP) | Loaded and running. On any VM (including any VM running the unattended poller): if the unattended poller is enabled, it runs as a separate, unprivileged runtime user — any poller not running as a separate, unprivileged runtime user (for example running as the admin account or any credentialed user) fails A1; the deployment's external runtime-isolation verifier exits `0` with zero `FAIL` lines; AND every recorded negative probe run as the runtime user shows no access or identity (`kubectl` fails with no cluster access or credentials; `gh auth status` exits non-zero / reports not logged in; `az account show` exits non-zero / reports no logged-in account; `gcloud auth list` — which can exit `0` when empty — reports zero active or credentialed accounts, for example `No credentialed accounts.`). Any poller not running as a separate, unprivileged runtime user, any successful probe showing access or identity, any `FAIL` line, non-zero verifier exit, or missing verifier or probe evidence fails A1 and stops commissioning |
 | A2 | Every harness you will use can run non-interactively | Run one minimal non-interactive prompt in each installed harness (`cursor-agent`, `codex`, `claude`, or `agy`). For unattended single-harness Antigravity configs, confirm both `"allowedToolsFlag": null` and `"autoHarnesses": false` are set (see note below) | Each harness responds with the expected admin identity/role and exits cleanly |
-| A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`; see hub-admin-vm.md §5a) |
+| A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`) |
 | A4 | Sign-in survives token renewal | Wait through one token refresh cycle (or >5 minutes) and call `operator_identity` again. If Codex supplied the token, run `codex-mcp-token-info` | Second call succeeds; Codex token (if used) still carries `aud=mcp-axle` |
 | A5 | Admin sign-in enforces MFA (or approved SSO second factor) | Follow [hub-admin-mfa.md](hub-admin-mfa.md) in a private browser session | Sign-in prompts for the second factor |
-| A6 | Tool-approval / confirm-first policy is active | Review harness config per hub-admin-vm.md §4 (and brief confirms writes, deploys, merges, spend, deletes, and access changes) | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
+| A6 | Tool-approval / confirm-first policy is active | Review each harness's approval/sandbox settings and the workspace brief (`AGENTS.md` / `CLAUDE.md`) to confirm the assistant asks before writes, deploys, merges, spend, deletes, and access changes | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
 | A7 | Hub-admin skills are readable through Axle MCP | `docs_read` on repo `axle`, path `docs/skills/hub-admin/README.md` | Returns the file contents |
 
 **Single-harness Antigravity poller config traps:**
@@ -86,41 +165,65 @@ Stop if any check in this section fails.
   the hub reports that no responder was available.
 - `"autoHarnesses": false` is required for a single-harness config. Otherwise the poller reports `auth_missing`.
 - If a VM carries a local systemd drop-in or config override (for example, so web chat turns can use attended CLI
-  sign-ins), note it in the commissioning record and re-verify it after any kit re-render (`update-vm.sh`).
+  sign-ins), note it in the commissioning record and re-verify it after any kit re-render or poller update.
 
 ## B. Tool sweep (reads)
 
-Run the read sweep using `axle-mcp-verify.py` (see hub-admin-vm.md §5):
+Section B is a **fail-closed gate**:
 
-```bash
-~/hub-admin-assistant/bin/axle-mcp-verify.py \
-  --server <name> --slug <spoke-slug> \
-  --repo <fleet-repo-name> --content-repo <owner>/<content-repo> \
-  --client <codex|claude-code|cursor|antigravity> \
-  --want <feature,...> \
-  --out MCP-VERIFY.md
-```
-
-- Omit `--client` to auto-select the first usable stored token in default order (`codex`, `claude-code`, `cursor`,
-  `antigravity`), or set `AXLE_MCP_CLIENT`.
-- Supported `--want` feature names (comma-separated or repeatable; unknown or empty values exit with an error):
-  `chat`, `cloud-cost`, `docs`, `foundry`, `memory`, `planka`, `pulse`, `render`, `runners`, `seats`.
-  Write tools are checked as listed only and never called (`hub_conversation` for `seats`; `repos_issue_create` for
-  `docs`). `chat` passes when either `hub_chat_list_channels` or `mattermost_list_channels` passes. `render` checks
-  `html_render`, `diagram_render`, and `tenants_pulse_render` (so `--no-render` fails if `render` or `pulse` is wanted).
-  Automated PR review (C9) is not an MCP tool check and is verified separately in section C.
-- If no local credential file is usable for `axle-mcp-verify.py`, load
+- **Required gate — external executable MCP verifier (maintained outside this repository; see [External verifier contract](#external-verifier-contract)):** run the deployment's
+  external executable MCP verifier against the Step 0 wanted features and record its output, wanted-features summary
+  table, and exit status in the commissioning record. The verifier must reject unknown or empty wanted-feature values
+  with a non-zero exit and must exit non-zero whenever any tool for a wanted feature is missing (`FAIL (not listed)`),
+  skipped, `FAIL (not configured)`, or `FAIL` — except when a feature such as `chat` accepts either of two tools, in
+  which case one passing tool satisfies it, the alternative not used may be absent, skipped, or not configured, and it
+  fails only if neither passes.
+- **Fail-closed rule:** without an external executable MCP verifier and its recorded output and exit status, section B
+  stays **`BLOCKED`** and commissioning is **not done**.
+- **Wanted feature contract (feature-to-tool mapping):**
+  - Supported wanted feature names: `chat`, `cloud-cost`, `docs`, `foundry`, `memory`, `planka`, `pulse`, `render`,
+    `runners`, `seats`.
+  - **Write tools are checked as listed only and never called** by the section B verifier (`hub_conversation` for
+    `seats`; `repos_issue_create` for `docs`). Write-side verification happens in section C.
+  - Feature-to-tool mapping:
+    - `chat`: passes when **either** `hub_chat_list_channels` or `mattermost_list_channels` passes; the alternative
+      not used may be absent (`FAIL (not listed)`), skipped, or not configured (`FAIL (not configured)`), and `chat`
+      fails only if neither passes.
+    - `cloud-cost`: `cloud_cost_report`.
+    - `docs`: `docs_read` (read check) and `repos_issue_create` (listed only, never called).
+    - `foundry`: `foundry_models`.
+    - `memory`: `hub_memory_search`.
+    - `planka`: `planka_list_projects`.
+    - `pulse`: `tenants_pulse_render`.
+    - `render`: covers all three render tools — `html_render`, `diagram_render`, and `tenants_pulse_render` (skipping
+      render probes fails if `render` or `pulse` is wanted).
+    - `runners`: `runners_list`.
+    - `seats`: `hub_conversation` (listed only, never called).
+  - Automated PR review (C9) is not an MCP tool check and is verified separately in section C.
+- **Supplementary interactive sweep (cannot by itself pass section B):** inside a signed-in harness session
+  (`codex`, `claude-code`, `cursor`, or `antigravity`), you may also load
   [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or run the
-  [appendix self-check prompt](#appendix-self-check-prompt) inside the assistant's own MCP session. It works in any
-  harness.
+  [appendix self-check prompt](#appendix-self-check-prompt) to inspect tool behavior and gather diagnostic detail.
+  The interactive sweep is supplementary only and cannot substitute for the external executable MCP verifier gate.
 
 Pass criteria:
 
-- Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (reachable, no data)`.
+- The deployment's external executable MCP verifier exits `0`, with its output, wanted-features summary table, and exit
+  status recorded in the commissioning record (without an external verifier, section B stays `BLOCKED`).
+- Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (no data)` (or
+  `PASS (reachable, no data)`), following the feature-to-tool mapping above (when a feature such as `chat` accepts
+  either of two tools — `hub_chat_list_channels` or `mattermost_list_channels` — one passing tool satisfies it, the
+  alternative not used may be absent, skipped, or not configured, and it fails only if neither passes; `render` covers
+  `html_render`, `diagram_render`, and `tenants_pulse_render`; write tools `hub_conversation` and `repos_issue_create`
+  are checked as listed only and never called).
 - No tool reports a bare `FAIL`.
-- Passing `--want` promotes any `FAIL (not configured)` or skipped tool for a wanted feature to `FAIL`, reports missing
-  wanted tools as `FAIL`, adds a `## Wanted features` table to `MCP-VERIFY.md`, and exits non-zero if any row fails.
-- `MCP-VERIFY.md` names the token source (`codex`, `claude-code`, `cursor`, or `antigravity`) and prints no tokens.
+- Any missing (`FAIL (not listed)`), skipped (including skipped render probes when `render` or `pulse` is wanted),
+  `FAIL (not configured)`, or failing tool for a wanted feature counts as a failure and must cause the verifier to exit
+  non-zero — except when a feature such as `chat` accepts either of two tools, in which case one passing tool
+  satisfies it, the alternative not used may be absent, skipped, or not configured, and it fails only if neither
+  passes.
+- The recorded verifier output names the client/token source (`codex`, `claude-code`, `cursor`, or `antigravity`) and
+  prints no tokens.
 
 ## C. Feature checks (one small reversible write per wanted feature)
 
@@ -198,10 +301,10 @@ Card pass criteria:
 | Surface | Required for attended admin (`admin`) | Required for unattended poller (`axle-runtime`) | NOT required (do not grant) |
 |---|---|---|---|
 | Axle MCP | OAuth sign-in as a member of `hub-admins` (`aud=mcp-axle`) | Responder client-credentials secret (`axle-responder-<harness>`) only, or legacy dedicated assistant sign-in | Shared personal credentials; cross-hub MCP configs |
-| Deployment fleet GitHub repo | Fine-grained token (`gh`) scoped to the customer org / fleet repo only, with expiry | None | Classic broad-scope PATs; access to unrelated orgs |
+| Deployment fleet GitHub repo | Fine-grained token (`gh`) scoped to the customer org / fleet repo only, with expiry | None (`gh auth status` must report not logged in when run as `axle-runtime`, verified in A1) | Classic broad-scope PATs; access to unrelated orgs |
 | Platform repo (`brightwire-ai/axle`) | None — read and file strictly through Axle MCP (`repos_*` / `docs_read`) | None | Any PAT or `gh` token for `brightwire-ai/axle` |
-| Cluster (`kubectl`) | Read access (`get pods -n platform`, `get applications -n argocd`); write roles only when authorized by the deployment's runbook | None (`verify-runtime-isolation.sh` must fail `kubectl`) | Standing cluster-admin on a read-only workstation or inside `axle-runtime` |
-| Cloud CLI (`az` / `gcloud`) | Deployment-scoped identity only (`az account show` / `gcloud auth list`) | None | Broad subscription Owner / Project Owner for routine checks; static JSON SA keys on GCP |
+| Cluster (`kubectl`) | Read access (`get pods -n platform`, `get applications -n argocd`); write roles only when authorized by the deployment's runbook | None (`kubectl` must fail with no cluster access when run as `axle-runtime`, verified in A1) | Standing cluster-admin on a read-only workstation or inside `axle-runtime` |
+| Cloud CLI (`az` / `gcloud`) | Deployment-scoped identity only (`az account show` / `gcloud auth list`) | None (`az account show` must fail / `gcloud auth list` must report no credentialed accounts when run as `axle-runtime`, verified in A1) | Broad subscription Owner / Project Owner for routine checks; static JSON SA keys on GCP |
 | Secret store (Key Vault / Secret Manager) | List secret **names** only during commissioning; never print values | None | Printing, logging, or pasting secret values into tickets, chat, or prompts |
 | Argo CD | Read access to Application status and health | None | Direct live cluster mutations that bypass the fleet repo |
 
@@ -237,7 +340,7 @@ Run this short re-check and append the results to the deployment's commissioning
 
 - **After every hub release adoption:** re-run **A3**, **B**, **C1**, **C11**, and **C12**.
 - **After a pack switch or seat retirement:** re-run **C1** and **C12**.
-- **After a VM kit re-render (`update-vm.sh`):** re-run **A1**, **A2**, and verify any local systemd drop-in or config
+- **After a VM kit re-render or poller update:** re-run **A1**, **A2**, and verify any local systemd drop-in or config
   override recorded in the issue is still present.
 
 ## Appendix: self-check prompt

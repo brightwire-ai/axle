@@ -158,7 +158,7 @@ This work decomposes into **4 cleanly bounded units** that can be implemented in
   - Add Pulse unit/component tests covering all three sign-in dialog modes, failover save, model picker dropdown save, viewer read-only gating, and zero token exposure.
 
 #### Unit 4: Optional Follow-Up — Keycloak Device Code Flow for `axle` MCP & Runbook Updates
-- **Scope:** `charts/axle-hub` (enable RFC 8628 Device Authorization Grant on `hub` realm public CLI client if desired), `docs/runbooks/hub-admin-vm.md`, `docs/runbooks/hub-chat.md`.
+- **Scope:** `charts/axle-hub` (enable RFC 8628 Device Authorization Grant on `hub` realm public CLI client if desired), `docs/runbooks/hub-admin-vm.md` (not included in this repository), `docs/runbooks/hub-chat.md`.
 - **Deliverables:**
   - Document the unified `/models` workflow as the primary path for connecting Cursor, Claude Code, and Codex subscriptions and configuring failover + primary models.
   - Optional follow-up: expose an **Axle MCP** connection row on `hub-assistant` using Keycloak's built-in OAuth 2.0 Device Authorization Grant so even initial MCP sign-in happens via a single button in Hub Pulse with zero loopback relays.

@@ -179,7 +179,7 @@ The skill is the assistant recipe. The linked page is the operator depth: flags,
 | OpenClaw version monitor | [openclaw-version-monitor](./openclaw-version-monitor/SKILL.md) | Routine: [openclaw-version-monitor](../../routines/hub-admin/openclaw-version-monitor.md) |
 | Hub diagnostics | [hub-diagnostics](./hub-diagnostics/SKILL.md) | Pack skill `hub-diagnostic` (agent-packs `hub/skills/hub-diagnostic`) |
 | Access grants | [access-grants](./access-grants/SKILL.md) | [Commissioning section D](../../runbooks/hub-admin-assistant-commissioning.md) and `kit/hub-admin-assistant/access-template.yaml` |
-| Commissioning check | [commissioning-check](./commissioning-check/SKILL.md) | hub-admin-vm, [hub-admin-kit-install](../../runbooks/hub-admin-kit-install.md), [hub-admin-assistant-commissioning](../../runbooks/hub-admin-assistant-commissioning.md) |
+| Commissioning check | [commissioning-check](./commissioning-check/SKILL.md) | [hub-admin-kit-install](../../runbooks/hub-admin-kit-install.md), [hub-admin-assistant-commissioning](../../runbooks/hub-admin-assistant-commissioning.md) |
 | Spoke diagnostics | [spoke-diagnostics](./spoke-diagnostics/SKILL.md) | Pack skills `hub-diagnostic` with a slug scope and `spoke-diagnostic` (agent-packs `spoke-base/skills/spoke-diagnostic`) |
 | Axle channel announcements | [axle-announcements](./axle-announcements/SKILL.md) | Control API `POST /api/tenants/:slug/announcements` (HA10), the hub-notice directive (HA08) |
 | Request decisions | [request-decisions](./request-decisions/SKILL.md) | [hub Pulse](../../runbooks/hub-pulse.md) |

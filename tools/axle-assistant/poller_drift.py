@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Report drift between an installed axle-assistant poller and a release copy.
 
-The installed poller on a hub admin VM (`/opt/axle-assistant`) is put there by
-the VM kit, not by release adoption, so it can stay on an old version while the
+The installed poller on a hub admin VM (`/opt/axle-assistant`) is installed
+separately from release adoption, so it can stay on an old version while the
 hub moves on. This checker compares an installed copy with the copy shipped in
 the adopted release and prints one machine-readable line:
 
@@ -21,8 +21,8 @@ whether the service restarted since the install, the result is `unknown`.
     poller_drift.py --installed-manifest FILE [--installed-poller FILE]
 
 `--release` defaults to the directory holding this script. The manifest form
-takes `sha256sum` output collected elsewhere (host/check-poller.sh reads it
-from the VM) plus the installed `axle_assistant.py` for the capability flags.
+takes `sha256sum` output collected elsewhere (for example collected from
+a remote VM) plus the installed `axle_assistant.py` for the capability flags.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ class CannotCheck(Exception):
 
 
 def _skipped(rel: str) -> bool:
-    """Files the kit never ships (host/update-vm.sh tar excludes) or the runtime creates."""
+    """Files the kit never ships (test trees) or the runtime creates."""
     parts = rel.split("/")
     return "tests" in parts[:1] or "__pycache__" in parts or rel.endswith(".pyc")
 

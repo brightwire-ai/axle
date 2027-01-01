@@ -48,7 +48,7 @@ Read on `main` at `7697c62c`. The PRD section 2 is the full table. The rows a ph
 | Open WebUI | Tenant module at v0.11.3, realm `client-{slug}`, API keys off. No function in the repo. A tool server is registered by an operator script with a short admin session inside the pod | `modules/open-webui/module.yaml`; `chart/templates/deployment.yaml`; `tools/rag/register-chat.py`; `docs/runbooks/chat-module.md` |
 | Hub install pattern | Hub Planka is one bootstrap Application that renders the module chart in the `hub` namespace with its own values file | `fleet-template/bootstrap/hub-boards.yaml`; `fleet-template/bootstrap/values/hub-boards.yaml` |
 | Objects | Control API's object client has get, put, stream put, delete, list, and head. No signed URL | `services/control-api/src/cloud/objects/objects.js` |
-| Hub VM | An attended admin machine: one OS user, harness approvals off, customer credentials, no poller. The guest is Ubuntu | `docs/runbooks/hub-admin-vm.md` |
+| Hub VM | An attended admin machine: one OS user, harness approvals off, customer credentials, no poller. The guest is Ubuntu | `docs/runbooks/hub-admin-vm.md` (not included in this repository) |
 | Poller routes on the edge (v0.3) | The MCP edge passes `/mentions/wait`, `/mentions/heartbeat`, and `/mentions/release` through to control-api. There is no renew route, and the poller does not renew | `services/mcp-axle/src/server.js`; `tools/axle-assistant/axle_assistant.py` |
 | Responder credentials (v0.3) | Two. The poller's token is a client-credentials grant for a responder client. The harness calls MCP through an interactive sign-in as the hub's dedicated assistant account | `tools/axle-assistant/guides/claude-code.md`, `codex.md`, `cursor.md` |
 | Reaching control-api (v0.3) | One network policy for each caller. The policies beside the deployment have none for a pod in the `hub` namespace | `charts/axle-hub/templates/control-api/networkpolicy.yaml`. Other templates were not searched |
@@ -680,11 +680,13 @@ The runtime user holds two sign-ins that no unit file can make. A person makes e
 Files:
 
 - `tools/axle-assistant/bootstrap.py`, `launchd/`, `systemd/` — install the poller under a named runtime user: its own home, its own keychain or secret-service item, a system unit that runs as that user, and harness commands with shell and file-write tools off or read-only, and file reads kept to the job folder where the harness can be told so. The first check fails if that user can read the operator's home or holds a cloud, cluster, or GitHub login.
-- `tools/hub-admin-vm/**`, `docs/runbooks/hub-admin-vm.md` — the same for a hub VM: a second user, the poller unit, the two sign-ins, and a statement that the attended configuration is not used for unattended turns.
+- `tools/hub-admin-vm/**`, `docs/runbooks/hub-admin-vm.md` (not included in this repository) — the same for a hub VM: a second user, the poller unit, the two sign-ins, and a statement that the attended configuration is not used for unattended turns.
 - `docs/runbooks/hub-admin-kit-install.md` — the workstation variant.
 - `tools/axle-assistant/tests/`.
 
 Depends on: 3b, PRD question 22, and spike S3's check for the chosen harness. Rollback: stop the unit.
+
+Note: `tools/hub-admin-vm/**` and `docs/runbooks/hub-admin-vm.md` listed in the historical card below are not included in this repository.
 
 ````
 ## STATE
@@ -775,8 +777,8 @@ Goal: enable the hub Chat door for the Hub Admin Assistant on this deployment on
 Card: the deployment's own card, opened after the Brightwire pilot passes.
 Scope: adopt the release that carries phases 1 to 6. This deployment's fleet values for the hub Chat
   Application, its realm client, assistantQueue, the Open WebUI door and its responder list, and the hub
-  Chat URL. The poller on this hub's VM under a runtime user, with its two sign-ins (runbook
-  hub-admin-vm). The registration script and its check.
+  Chat URL. The poller on this hub's VM under a runtime user, with its two sign-ins (external
+  hub-admin-vm runbook, not included in this repository). The registration script and its check.
 Not in scope: axle code, another deployment's values, spoke Chat, the Teams wake for main, the attended
   harness configuration on the VM.
 Acceptance: a hub admin sends a message and a file from hub Pulse Chat and gets one reply, claimed by this
@@ -873,7 +875,7 @@ Open questions for a human: the items in the PRD section 10. This plan assumes t
 - `brightwire-ai/axle:fleet-template/bootstrap/hub-boards.yaml` — the hub install pattern.
 - `brightwire-ai/axle:tools/axle-assistant/README.md`, `axle_assistant.py`, `bootstrap.py` — the poller to extend.
 - `brightwire-ai/axle:docs/skills/hub-admin/mention-reply/SKILL.md` — the responder's instructions.
-- `brightwire-ai/axle:docs/runbooks/hub-admin-vm.md` — the attended VM.
+- `brightwire-ai/axle:docs/runbooks/hub-admin-vm.md` (not included in this repository) — the attended VM.
 - `brightwire-ai/axle:services/mcp-axle/src/edge.js` — catalog import.
 - `brightwire-ai/axle:docs/skills/hub-admin/delegating-coding-work/SKILL.md` — card shape.
 - `brightwire-ai/axle:docs/plan/pstack-practices-plan.md` — Playbook values.
