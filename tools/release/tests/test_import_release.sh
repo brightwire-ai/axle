@@ -195,12 +195,29 @@ mkdir -p "$work/curlbin" "$work/curl"
 cat > "$work/curlbin/curl" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-d="$FAKE_CURL_DIR" out="" body="" post=0 headers=()
+d="$FAKE_CURL_DIR" out="" body="" post=0 headers=() argv=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
     -w|--retry) shift 2 ;;
-    -H) headers+=("$2"); shift 2 ;;
+    -H)
+      if [[ "$2" == @* ]]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+          [ -n "$line" ] && headers+=("$line")
+        done < "${2#@}"
+      else
+        headers+=("$2")
+      fi
+      shift 2
+      ;;
+    --config)
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+          header\ =\ \"*\") headers+=("${line#header = \"}"); headers[-1]="${headers[-1]%\"}" ;;
+        esac
+      done < "$2"
+      shift 2
+      ;;
     -X) [ "$2" = POST ] && post=1; shift 2 ;;
     --data-binary) body="${2#@}"; shift 2 ;;
     -*) shift ;;
@@ -208,7 +225,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ "$post" = 0 ]; then printf '%s\n' "$url" > "$d/token-url"; printf '{"value":"oidc.token.sig"}'; exit 0; fi
-printf '%s\n' "$url" > "$d/url"; printf '%s\n' "$url" >> "$d/urls"; printf '%s\n' "${headers[@]}" > "$d/headers"; cp "$body" "$d/body.json"
+printf '%s\n' "$url" > "$d/url"; printf '%s\n' "$url" >> "$d/urls"; printf '%s\n' "${headers[@]}" > "$d/headers"; printf '%s\n' "${argv[@]}" > "$d/argv"; cp "$body" "$d/body.json"
 status="${FAKE_INTAKE_STATUS:-201}"
 if [ -n "${FAKE_FAIL_URL:-}" ] && [ "$url" = "$FAKE_FAIL_URL" ]; then status=503; fi
 if [ "$status" = 403 ]; then echo '{"error":"scope releases:write required"}' > "$out"
@@ -229,6 +246,8 @@ out=$(AXLE_INTAKE_TOKEN=hub-token-for-test intake_import "$V2" "$TARGET")
 grep -q "4 new, 0 already present (provenance imported)" <<< "$out" || fail "intake summary: $out"
 [ "$(cat "$work/curl/url")" = https://hub.example.test/api/releases/intake ] || fail "intake url $(cat "$work/curl/url")"
 grep -qx "Authorization: Bearer hub-token-for-test" "$work/curl/headers" || fail "intake token header"
+if grep -Fq "hub-token-for-test" "$work/curl/argv"; then fail "intake token appeared on the curl command line"; fi
+if grep -Fq "Authorization: Bearer" "$work/curl/argv"; then fail "intake Authorization header appeared on the curl command line"; fi
 b="$work/curl/body.json"
 [ "$(jq -r .registry "$b")" = "$TARGET/axle" ] || fail "body registry"
 [ "$(jq -r '.import | "\(.registry) \(.from) \(.verified)"' "$b")" = "$TARGET/axle $DIST/releases@$mdig true" ] || fail "body import block: $(jq -c .import "$b")"

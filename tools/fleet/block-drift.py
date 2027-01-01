@@ -19,6 +19,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fleetlib import blocks, drift, yamlio  # noqa: E402
+from fleetlib.safeio import PathError, write_text, write_text_nofollow  # noqa: E402
 
 REF = re.compile(
     r"^(?P<repo>[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+)@(?P<digest>sha256:[0-9a-f]{64})$"
@@ -144,8 +145,7 @@ def seed_preserved_values(fleet: str, dest: str) -> None:
             continue
         target = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        write_text_nofollow(target, text)
 
 
 def render_desired(
@@ -235,15 +235,12 @@ def write_fleet_report(fleet: str, text: str, keep: bool) -> None:
         if os.path.isfile(path):
             os.remove(path)
         return
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text if text.endswith("\n") else text + "\n")
+    write_text(fleet, path, text if text.endswith("\n") else text + "\n")
 
 
 def emit(path: str | None, text: str) -> None:
     if path:
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(text if text.endswith("\n") else text + "\n")
+        write_text_nofollow(path, text if text.endswith("\n") else text + "\n")
     sys.stdout.write(text if text.endswith("\n") else text + "\n")
 
 
@@ -310,7 +307,7 @@ def main(argv=None) -> int:
         text = drift.render_report(
             args.release, items, drift.platform_vault(fleet), present
         )
-    except drift.DriftError as exc:
+    except (drift.DriftError, PathError) as exc:
         emit(
             args.report,
             "### Generated-block drift\n\n"
@@ -320,8 +317,12 @@ def main(argv=None) -> int:
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    emit(args.report, text)
-    write_fleet_report(fleet, text, keep=bool(items))
+    try:
+        emit(args.report, text)
+        write_fleet_report(fleet, text, keep=bool(items))
+    except PathError as exc:
+        print(f"block-drift: {exc}", file=sys.stderr)
+        return 2
     applied = sum(1 for item in items if item.action == "apply")
     held = sum(1 for item in items if item.action == "hold")
     for item in kept_packs:

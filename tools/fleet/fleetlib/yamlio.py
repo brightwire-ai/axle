@@ -325,6 +325,8 @@ _PLAIN_OK = re.compile(
 
 def quote(s: str) -> str:
     """A scalar string as YAML text, quoted only when needed."""
+    if "\n" in s or "\r" in s:
+        return json.dumps(s, ensure_ascii=False)
     if (
         s == ""
         or s in _NULL | _TRUE | _FALSE | _YAML11_BOOL

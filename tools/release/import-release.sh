@@ -321,8 +321,17 @@ PY
     )
     | .registry = $ir
     | .import = {registry: $ir, from: $from, verified: true, verifiedAt: $at}' "$manifest" > "$work/intake.json"
+  case "$AXLE_INTAKE_TOKEN" in
+    *$'\n'*|*$'\r'*) die "AXLE_INTAKE_TOKEN must be a single line" ;;
+  esac
+  intake_headers="$work/intake.headers"
+  (
+    umask 077
+    printf 'Authorization: Bearer %s\ncontent-type: application/json\n' "$AXLE_INTAKE_TOKEN" > "$intake_headers"
+  )
+  chmod 600 "$intake_headers"
   status=$(curl -sS --retry 3 -o "$work/intake-out.json" -w '%{http_code}' -X POST \
-    -H "Authorization: Bearer $AXLE_INTAKE_TOKEN" -H 'content-type: application/json' --data-binary "@$work/intake.json" \
+    -H @"$intake_headers" --data-binary "@$work/intake.json" \
     "$intake/api/releases/intake") || die "intake POST to $intake failed"
   case "$status" in
     200|201) jq -r '"recorded release \(.version) in \($u) catalog: \(.recorded) new, \(.present) already present (provenance \(.provenance))"' --arg u "$intake" "$work/intake-out.json" ;;
