@@ -1,7 +1,7 @@
 ---
 name: openclaw-version-monitor
 version: 0.1.0
-description: "Weekly OpenClaw pin vs upstream review for hub admins. Use when asked to schedule or run OpenClaw version monitoring, upgrade-or-wait analysis, or the CUR-PILOT Cursor/Claude harness job. Do NOT use to bump fleet pins or merge production without an explicit Casey ask."
+description: "Weekly OpenClaw pin vs upstream review for hub admins. Use when asked to schedule or run OpenClaw version monitoring, upgrade-or-wait analysis, or the CUR-PILOT Cursor/Claude harness job. Do NOT use to bump fleet pins or merge production without an explicit ask from the installation owner."
 ---
 
 # OpenClaw version monitor
@@ -28,9 +28,11 @@ The hub Planka watchdog tracks the card just as for hub tasks, routing assistant
 - Produce an upgrade-or-wait decision for CUR-PILOT.
 - Wire a local schedule that matches the routine's `schedule` and `timezone`.
 
-Do not use this skill to bump fleet pins, change gateway config, or merge a production version change. Those wait for an explicit Casey ask in the run's wake payload.
+Do not use this skill to bump fleet pins, change gateway config, or merge a production version change. Those wait for an explicit ask from the installation owner in the run's wake payload. Follow the routine definition's Preflight and Trust model sections: the harness must verify the requester against the owner in private configuration, and the run must stop if the reporting card is unresolved.
 
 ## Setup (any harness)
+
+Before installing a schedule, configure policy.routines.openclaw-version-monitor.card in the installation's private configuration. If it is missing or unresolved, do not schedule or run the routine.
 
 1. Read the routine definition (path above).
 2. Install a local schedule that matches `schedule` + `timezone` (America/Chicago). Examples: Mac Studio `launchd`, Claude Code cron, Grok Bot routine, Cursor Cloud Agents API cron wrapper.
@@ -39,7 +41,7 @@ Do not use this skill to bump fleet pins, change gateway config, or merge a prod
 
 ## Run once (pilot)
 
-Execute the instruction block in the routine definition. Report to `#hub-ops` and the CUR-PILOT Planka card (https://boards.axle.example.com/cards/1879225533246474140).
+Execute the instruction block in the routine definition. Report to `#hub-ops` and the CUR-PILOT Planka card resolved from this installation's private configuration.
 
 ## Non-goals
 
