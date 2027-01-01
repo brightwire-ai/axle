@@ -19,13 +19,16 @@ export async function GET(
     const download = req.nextUrl.searchParams.get('download') !== '0';
     const contentType = format === 'png' ? 'image/png' : 'application/xml; charset=utf-8';
     const filename = `${id}-${revId}.${format}`.replace(/[^A-Za-z0-9._-]/g, '_');
+    // Diagram XML is served as an attachment even when download=0, matching SVG downloads.
+    const disposition = format === 'drawio' || download ? 'attachment' : 'inline';
     return new NextResponse(new Uint8Array(data), {
       status: 200,
       headers: {
         'content-type': contentType,
         'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
         'cache-control': 'private, max-age=31536000, immutable',
-        'content-disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
+        'content-disposition': `${disposition}; filename="${filename}"`,
       },
     });
   } catch (err) {

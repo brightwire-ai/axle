@@ -70,6 +70,8 @@ for d in docs:
         env[d["metadata"]["labels"]["axle.dev/hook"]] = {e["name"]: e.get("value") for e in d["spec"]["template"]["spec"]["containers"][0]["env"]}
 assert env["build-dev"]["SITE_TARGET"] == "dev" and env["build-dev"]["NOINDEX"] == "on" and "RELEASE_MARKER" not in env["build-dev"]
 assert env["build-prod"]["SITE_TARGET"] == "prod" and env["build-prod"]["NOINDEX"] == "off" and env["build-prod"]["RELEASE_MARKER"] == "website/release.json"
+assert env["build-dev"]["SITE_SOURCE_MAX_OBJECTS"] == "5000" and env["build-dev"]["SITE_SOURCE_MAX_OBJECT_BYTES"] == "33554432" and env["build-dev"]["SITE_SOURCE_MAX_TOTAL_BYTES"] == "536870912"
+assert env["build-prod"]["SITE_SOURCE_MAX_OBJECTS"] == "5000"
 assert "SITE_WATCH_SECONDS" not in env["build-dev"] and "SITE_WATCH_SECONDS" not in env["build-prod"], "sync hooks stay one-shot"
 watches = {d["metadata"]["name"]: d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"].startswith("site-build-")}
 assert sorted(watches) == ["site-build-dev", "site-build-prod"]
@@ -386,4 +388,53 @@ for bad in '["*"]' '["*.example.com"]' '[".example.com"]' '["https://alpha-pulse
 done
 ! render --set site.bucket= >/dev/null 2>&1 || fail "site.bucket must be required"
 ! render --set sso.enabled=true --set tenant.hostname= >/dev/null 2>&1 || fail "hostname must be required (oauth2-proxy redirect)"
+# Nested add_header replaces inherited headers: every location that sets a header must repeat the full set,
+# including /_astro/ (Cache-Control) and the credentialed manifest location.
+render > "$out"
+python3 - "$out" <<'PY7' || fail "nginx locations must send the full security header set"
+import re, sys, yaml
+cm = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "module-site-nginx"][0]["data"]
+
+def locations(conf):
+    out = []
+    for m in re.finditer(r"location\s+([^{]+)\{", conf):
+        start = m.end()
+        depth = 1
+        i = start
+        while i < len(conf) and depth:
+            if conf[i] == "{":
+                depth += 1
+            elif conf[i] == "}":
+                depth -= 1
+            i += 1
+        out.append((m.group(1).strip(), conf[start:i - 1]))
+    return out
+
+def assert_headers(label, body, required):
+    missing = [h for h in required if h not in body]
+    assert not missing, (label, missing, body)
+
+dev_required = [
+    "add_header X-Content-Type-Options nosniff always;",
+    "add_header Referrer-Policy strict-origin-when-cross-origin always;",
+    "add_header X-Frame-Options SAMEORIGIN always;",
+    'add_header X-Robots-Tag "noindex, nofollow" always;',
+]
+prod_required = [
+    "add_header X-Content-Type-Options nosniff always;",
+    "add_header Referrer-Policy strict-origin-when-cross-origin always;",
+    "add_header X-Frame-Options DENY always;",
+    'add_header Strict-Transport-Security "max-age=31536000" always;',
+    'add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;',
+    'add_header Content-Security-Policy "default-src \'self\';',
+]
+for name, conf, required in (("dev.conf", cm["dev.conf"], dev_required), ("prod.conf", cm["prod.conf"], prod_required)):
+    astro = [body for spec, body in locations(conf) if spec == "/_astro/"]
+    assert astro, (name, "missing /_astro/ location")
+    assert_headers(f"{name} /_astro/", astro[0], required)
+    for spec, body in locations(conf):
+        if "add_header" in body:
+            assert_headers(f"{name} location {spec}", body, required)
+print("nginx location headers ok")
+PY7
 pass

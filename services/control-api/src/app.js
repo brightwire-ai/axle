@@ -4384,6 +4384,23 @@ export function buildRouter(svc) {
       );
     }
   };
+  const isActiveExportType = (contentType) => {
+    const base = String(contentType || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    return (
+      base === 'image/svg+xml' ||
+      base === 'text/html' ||
+      base === 'application/xhtml+xml' ||
+      base === 'application/xml' ||
+      base === 'text/xml' ||
+      base === 'text/javascript' ||
+      base === 'application/javascript' ||
+      base === 'application/ecmascript' ||
+      base === 'text/ecmascript'
+    );
+  };
   const prefersImageAccept = (header) => {
     if (typeof header !== 'string' || !header.trim()) return false;
     let imageQ = -1;
@@ -4492,13 +4509,19 @@ export function buildRouter(svc) {
       });
       if (query.get('raw') === '1' || prefersImageAccept(req.headers.accept)) {
         const buf = Buffer.from(exported.dataBase64, 'base64');
-        res.writeHead(200, {
+        const headers = {
           'content-type': exported.contentType,
           'content-length': buf.length,
           'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
           'x-pageforge-rev-id': exported.revId,
-        });
+        };
+        if (isActiveExportType(exported.contentType)) {
+          const filename = `${exported.id}.${exported.format}`.replace(/[^A-Za-z0-9._-]/g, '_');
+          headers['content-disposition'] = `attachment; filename="${filename}"`;
+          headers['content-security-policy'] = "default-src 'none'; sandbox";
+        }
+        res.writeHead(200, headers);
         res.end(buf);
         return;
       }
