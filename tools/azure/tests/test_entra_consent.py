@@ -953,7 +953,7 @@ class CliTest(unittest.TestCase):
                 unittest.mock.patch.dict(
                     os.environ, {"ENTRA_CONSENT_READ_TOKEN": "read-token-value"}
                 ),
-                unittest.mock.patch.object(urllib.request, "urlopen", opener),
+                unittest.mock.patch.object(mod, "urlopen", opener),
             ):
                 code = mod.main(
                     ["fetch", "--principals", str(principals), "--out", str(out)]
@@ -980,7 +980,7 @@ class CliTest(unittest.TestCase):
                 fp=io.BytesIO(f'{{"error":"{token}"}}'.encode()),
             )
 
-        with unittest.mock.patch.object(urllib.request, "urlopen", opener):
+        with unittest.mock.patch.object(mod, "urlopen", opener):
             for code in (401, 403):
                 with self.assertRaises(mod.ReadOnlyError) as caught:
                     mod.urllib_get(f"https://graph.microsoft.com/v1.0/x{code}", token)
@@ -997,6 +997,72 @@ class CliTest(unittest.TestCase):
                 "read-token-value",
             )
         self.assertIn("refused", str(caught.exception))
+
+    def test_urllib_get_drops_authorization_on_cross_origin_redirect(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        token = "entra-redirect-token-0123456789"
+        seen = []
+
+        class Capture(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                body = b'{"ok":true}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        capture = ThreadingHTTPServer(("127.0.0.1", 0), Capture)
+        threading.Thread(target=capture.serve_forever, daemon=True).start()
+        self.addCleanup(capture.shutdown)
+        self.addCleanup(capture.server_close)
+        target = f"http://127.0.0.1:{capture.server_address[1]}/capture"
+
+        class Redirect(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                if length:
+                    self.rfile.read(length)
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        origin = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+        threading.Thread(target=origin.serve_forever, daemon=True).start()
+        self.addCleanup(origin.shutdown)
+        self.addCleanup(origin.server_close)
+        origin_url = f"http://127.0.0.1:{origin.server_address[1]}/start"
+
+        body = mod.urllib_get(origin_url, token, timeout=5)
+        self.assertEqual(body, {"ok": True})
+        self.assertEqual(seen, [None])
+
+        seen.clear()
+        req = urllib.request.Request(
+            origin_url,
+            data=b"{}",
+            method="POST",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with mod.urlopen(req, timeout=5) as response:
+            response.read()
+        self.assertEqual(seen, [None])
 
 
 if __name__ == "__main__":

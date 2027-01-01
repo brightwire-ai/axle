@@ -911,6 +911,49 @@ def fetch_effective(client, principals):
     return {"identities": identities}
 
 
+def _origin(url):
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if parsed.port is not None:
+        port = parsed.port
+    elif scheme == "https":
+        port = 443
+    elif scheme == "http":
+        port = 80
+    else:
+        port = parsed.port
+    return scheme, host, port
+
+
+def _strip_authorization(req):
+    for attr in ("headers", "unredirected_hdrs"):
+        store = getattr(req, attr, None)
+        if not store:
+            continue
+        for key in list(store):
+            if key.lower() == "authorization":
+                del store[key]
+
+
+class _StripAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        dest = new_req.full_url or urllib.parse.urljoin(req.full_url, newurl)
+        if _origin(req.full_url) != _origin(dest):
+            _strip_authorization(new_req)
+        return new_req
+
+
+_OPENER = urllib.request.build_opener(_StripAuthRedirectHandler)
+
+
+def urlopen(request, timeout=30):
+    return _OPENER.open(request, timeout=timeout)
+
+
 def urllib_get(url, token, timeout=30):
     """One HTTPS GET. The token stays in the Authorization header."""
     if any(char.isspace() for char in token):
@@ -919,7 +962,7 @@ def urllib_get(url, token, timeout=30):
     request.add_header("Authorization", "Bearer " + token)
     request.add_header("Accept", "application/json")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urlopen(request, timeout=timeout) as response:
             raw = response.read(1_000_000)
     except urllib.error.HTTPError as exc:
         detail = exc.read(4000).decode("utf-8", "replace")

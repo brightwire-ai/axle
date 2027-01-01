@@ -70,13 +70,13 @@ else
   kv platform--hub-agents--CONTROL-API-TOKEN && { log "hub agents' Control API token in the vault is unknown to the Control API (a re-created database); minting a new one"; restale=1; }
   kv_to_file "$vault" platform--control-api--HUB-TOKEN "$RUN/ht" || die "platform--control-api--HUB-TOKEN is missing (secrets.sh)"
   port="${CAPI_PORT:-18080}"; forward control-api "$port" 8080
-  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ht"; printf '"\n'; } > "$RUN/ht.curl"; rm -f "$RUN/ht"
+  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ht"; printf '"\n'; } | write_private "$RUN/ht.curl"; rm -f "$RUN/ht"
   code=$(curl -s -m 30 -K "$RUN/ht.curl" -H 'content-type: application/json' \
     --data '{"label":"hub-agents gateway","return":true,"storeInSecretManager":false}' \
     -o "$RUN/tok.json" -w '%{http_code}' "http://127.0.0.1:$port/api/tenants/hub/tokens" || true)
   stop; rm -f "$RUN/ht.curl"
   [ "$code" = 201 ] || die "Control API POST /api/tenants/hub/tokens answered HTTP $code (is tenant hub in controlApi.tenants?)"
-  python3 -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["token"])' "$RUN/tok.json" > "$RUN/t"; rm -f "$RUN/tok.json"
+  python3 -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["token"])' "$RUN/tok.json" | write_private "$RUN/t"; rm -f "$RUN/tok.json"
   put platform--hub-agents--CONTROL-API-TOKEN "$RUN/t" platform--hub-agents--CONTROL_API_TOKEN
   log "hub agents' Control API token minted"
 fi
@@ -97,14 +97,14 @@ for entry in $seats; do
   kv "$name" && { log "hub seat $seat: Control API token in the vault is unknown to the Control API (a re-created database); minting a new one"; restale=1; }
   kv_to_file "$vault" platform--control-api--HUB-TOKEN "$RUN/ht" || die "platform--control-api--HUB-TOKEN is missing (secrets.sh)"
   port="${CAPI_PORT:-18080}"; forward control-api "$port" 8080
-  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ht"; printf '"\n'; } > "$RUN/ht.curl"; rm -f "$RUN/ht"
+  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ht"; printf '"\n'; } | write_private "$RUN/ht.curl"; rm -f "$RUN/ht"
   printf '{"kind":"hub-agent","persona":"%s","role":"%s","label":"hub seat %s","return":true,"storeInSecretManager":false}' \
     "$seat" "$role" "$seat" > "$RUN/seat-req.json"
   code=$(curl -s -m 30 -K "$RUN/ht.curl" -H 'content-type: application/json' --data-binary @"$RUN/seat-req.json" \
     -o "$RUN/tok.json" -w '%{http_code}' "http://127.0.0.1:$port/api/tokens" || true)
   stop; rm -f "$RUN/ht.curl" "$RUN/seat-req.json"
   [ "$code" = 201 ] || { rm -f "$RUN/tok.json"; die "Control API POST /api/tokens for hub seat $seat ($role) answered HTTP $code (is tenant hub in controlApi.tenants?)"; }
-  python3 -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["token"])' "$RUN/tok.json" > "$RUN/t"; rm -f "$RUN/tok.json"
+  python3 -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["token"])' "$RUN/tok.json" | write_private "$RUN/t"; rm -f "$RUN/tok.json"
   put "$name" "$RUN/t" "platform--hub-agents--$key"
   log "hub seat $seat: Control API token minted (role $role)"
   minted=1
@@ -123,13 +123,13 @@ else
   kv "$pulse_name" && { log "hub Pulse Control API token in the vault is unknown to the Control API (a re-created database); minting a new one"; restale=1; }
   kv_to_file "$vault" platform--control-api--HUB-TOKEN "$RUN/ht" || die "platform--control-api--HUB-TOKEN is missing (secrets.sh)"
   port="${CAPI_PORT:-18080}"; forward control-api "$port" 8080
-  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ht"; printf '"\n'; } > "$RUN/ht.curl"; rm -f "$RUN/ht"
+  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ht"; printf '"\n'; } | write_private "$RUN/ht.curl"; rm -f "$RUN/ht"
   printf '%s\n' '{"kind":"hub-agent","persona":"pulse","role":"reliability","scopes":["telemetry:read","tenants:read","requests:read","runners:read","fleet:read","audit:read","releases:read","diagnostics:read","llmproxy:read"],"label":"hub pulse","return":true,"storeInSecretManager":false}' > "$RUN/pulse-req.json"
   code=$(curl -s -m 30 -K "$RUN/ht.curl" -H 'content-type: application/json' --data-binary @"$RUN/pulse-req.json" \
     -o "$RUN/tok.json" -w '%{http_code}' "http://127.0.0.1:$port/api/tokens" || true)
   stop; rm -f "$RUN/ht.curl" "$RUN/pulse-req.json"
   [ "$code" = 201 ] || { rm -f "$RUN/tok.json"; die "Control API POST /api/tokens for hub Pulse answered HTTP $code"; }
-  python3 -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["token"])' "$RUN/tok.json" > "$RUN/t"; rm -f "$RUN/tok.json"
+  python3 -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["token"])' "$RUN/tok.json" | write_private "$RUN/t"; rm -f "$RUN/tok.json"
   put "$pulse_name" "$RUN/t" platform--hub-agents--CONTROL_API_TOKEN_PULSE
   log "hub Pulse Control API token minted (read-only)"
   if "$KUBECTL" -n hub get secret pulse-secrets > /dev/null 2>&1; then
