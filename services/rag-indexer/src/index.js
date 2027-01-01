@@ -10,7 +10,8 @@
 //   RAG_API_TOKEN   bearer for rag-api (required; mounted from Secret module-rag-api-secrets)
 //   GCS_BUCKET / GCS_PREFIX / GCS_COLLECTION      gcs source (see sources/gcs.js)
 //   FILES_ROOT / FILES_ROOTS / FILES_COLLECTION   files source (see sources/files.js)
-//   RAG_CONCURRENCY RAG_REQUEST_TIMEOUT_MS RAG_INCREMENTAL RAG_RECONCILE RAG_FORCE_REINDEX
+//   RAG_CONCURRENCY RAG_REQUEST_TIMEOUT_MS RAG_INCREMENTAL RAG_RECONCILE RAG_RECONCILE_DRY_RUN
+//   RAG_FORCE_REINDEX
 //   STATUS_PATH     where to write status json (default /tmp/rag-sync.json)
 //   RAG_SYNC_REPORT false disables POST /sync/<source> (rag-api < 0.4.0)
 const { selectSources, REGISTRY } = require('./sources');

@@ -127,8 +127,11 @@ message pages. Publish and pin both signed images before enabling the connector.
 pairs in the tenant module values. Record the source approval in the existing project
 workflow first. The worker validates the same allowlist before any provider call;
 there is no wildcard, channel discovery, chat/DM path, provider credential or actor override.
-`teams_get_channel` verifies each selected channel is `standard` before any message
-listing; private, shared, missing or mismatched channel metadata fails closed.
+`teams_get_channel` verifies each selected channel before any message listing.
+With removal off, private, shared, missing or mismatched channel metadata fails
+closed. With `reconcileDeleted` on, a channel verified as private or shared is
+treated as withdrawn; missing, mismatched or unreadable metadata still fails the
+run and deletes nothing.
 
 Each root and all paged replies become one `teams://` document in the opt-in
 `conversations` collection with the root's Teams permalink. Search must name that
@@ -137,9 +140,27 @@ reliably cover reply edits; a content hash avoids re-embedding unchanged threads
 `maxPages` (50), `maxThreads` (2000), and `maxReplies` (2000) bound each crawl.
 A missing/repeated cursor, exhausted page/item cap, denied read, unavailable prior
 index, or failed ingest fails source health and does not advance `last_ok_at`.
-No incomplete thread is ingested. Thread deletion/retention is not reconciled yet:
-this connector must never delete another provider's `conversations` rows. Revoking a
-channel requires a reviewed source-scoped removal before relying on the revoked access.
+No incomplete thread is ingested. Removal of deleted or withdrawn `teams://` threads
+is opt-in and defaults off (`connectors.teams.reconcileDeleted: false`, rendered as
+`TEAMS_RECONCILE_DELETED`). Deletions in the index are permanent. Until a tenant
+turns removal on after a dry check, keep the default and use a reviewed
+source-scoped removal. When the flag is on, reconcile considers only `teams://`
+rows in `conversations`, never another provider's rows. A channel verified as
+private or shared leaves its indexed threads out of the live set so they can be
+removed; unknown or unreadable channel metadata still fails the run and deletes
+nothing. Partial or failed listings skip reconcile. `RAG_RECONCILE=false` still
+disables removal.
+
+Dry-run, then enable, per tenant:
+
+1. Set `connectors.reconcileDryRun: true` and `connectors.teams.reconcileDeleted: true`,
+   then run the Teams connector. Dry-run (`RAG_RECONCILE_DRY_RUN=true`) logs
+   `teams: reconcile dry-run would remove N row(s)` and deletes nothing.
+2. Review that count against the threads and channels you intend to drop.
+3. Set `connectors.reconcileDryRun` back to false and leave `reconcileDeleted` true
+   only after that review. The next complete crawl permanently deletes those index rows.
+4. To stop further automatic removal, set `reconcileDeleted` back to false. Rows already
+   deleted are not restored by turning the flag off.
 
 For actor-protected tenants, mcp-ms-teams 0.4.1 supports an explicit public-source
 policy: keep `mcp.servers.ms-teams.tenantPolicy.<slug>.actorAcl: true` and set
@@ -168,8 +189,20 @@ approved allowlist and channel type on every call. There is no broad channel dis
 fail source health. Root and replies form one cited `mattermost://<channel>/<root>`
 document in `conversations`; ordinary document searches exclude that collection.
 The root's short-lived read ticket stays only in worker memory. Content hashes prevent
-unchanged re-embedding. As with Teams, reviewed source-scoped removal is required on
-revocation; this connector does not reconcile other providers' conversation rows.
+unchanged re-embedding. Removal of deleted or withdrawn `mattermost://` threads is
+opt-in and defaults off (`connectors.mattermost.reconcileDeleted: false`, rendered as
+`MATTERMOST_RECONCILE_DELETED`). Deletions in the index are permanent. Until a tenant
+turns removal on after a dry check, keep the default and use a reviewed
+source-scoped removal. When the flag is on, reconcile considers only `mattermost://`
+rows, never another provider's conversation rows. A refused, private, deleted or
+unreadable channel fails the run and deletes nothing. Partial or failed listings skip
+reconcile. `RAG_RECONCILE=false` still disables removal.
+
+Dry-run, then enable, per tenant: same sequence as Teams, using
+`connectors.mattermost.reconcileDeleted` and `connectors.reconcileDryRun`. Dry-run
+logs `mattermost: reconcile dry-run would remove N row(s)` and deletes nothing.
+Review the count, then turn dry-run off. Turning `reconcileDeleted` off later stops
+further automatic removal and does not restore rows already deleted.
 
 After approval/enrollment, verify a real thread's filtered retrieval and permalink,
 the incremental repeat, source status and governed read-tier audit. No live acceptance

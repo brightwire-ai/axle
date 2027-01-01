@@ -252,6 +252,8 @@ connectors:
   # Optional regex (case-insensitive) on the full listed name (site/drive/path/file); matches are skipped and removed
   # by the next complete crawl's reconcile. E.g. "^Company/Documents/_Archive/".
   excludePathRegex: ""
+  # When true, a complete connector crawl logs how many rows reconcile would remove and deletes none.
+  reconcileDryRun: false
   mattermost:
     enabled: false
     fullAudienceApproved: false
@@ -260,6 +262,8 @@ connectors:
     channels: []
     maxPages: 50
     maxThreads: 2000
+    # Opt-in removal of deleted or withdrawn mattermost:// threads. Default off: deletions are permanent.
+    reconcileDeleted: false
   teams:
     enabled: false
     # Explicit approval that every tenant RAG user may read these channels.
@@ -270,6 +274,8 @@ connectors:
     maxPages: 50
     maxThreads: 2000
     maxReplies: 2000
+    # Opt-in removal of deleted or withdrawn teams:// threads. Default off: deletions are permanent.
+    reconcileDeleted: false
   fireflies:
     enabled: false
     schedule: "40 7 * * *"

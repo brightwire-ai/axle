@@ -43,11 +43,15 @@ async function run({ ragUrl, log = () => {}, env = process.env, mcp, fetchImpl =
     env,
     log,
     fetchImpl,
-    reconcile: false,
+    // Thread removal/retention is opt-in (MATTERMOST_RECONCILE_DELETED=true). When on,
+    // reconcile only mattermost:// rows in the shared conversations collection.
+    reconcile: env.MATTERMOST_RECONCILE_DELETED === 'true',
+    reconcileScope: 'mattermost://',
     requireComplete: true,
     listItems: async () => {
       const items = [],
         seen = new Set();
+      let listedChannels = 0;
       for (const channel of allowed) {
         for (let page = 0; ; page++) {
           if (page >= maxPages) throw new Error('Mattermost page cap reached; listing incomplete');
@@ -96,8 +100,10 @@ async function run({ ragUrl, log = () => {}, env = process.env, mcp, fetchImpl =
           }
           if (data.next_page === null) break;
         }
+        listedChannels++;
       }
-      return { items };
+      // Every allowed channel was listed to its last page (failures throw above).
+      return { items, completeEmpty: listedChannels === allowed.length };
     },
     fetchDocument: async (item) => {
       const data = await client.callStructured('mattermost', 'mattermost_get_thread', {

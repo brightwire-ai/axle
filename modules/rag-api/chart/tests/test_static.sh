@@ -33,7 +33,18 @@ def dig(o, path):
 for img in m["spec"]["images"]:
     if img["name"] == "module-tools": continue
     assert dig(vals, img["valuesKey"]) == img["ref"], f"module.yaml image {img['name']} differs from values {img['valuesKey']}"
-print("manifest, data contract and image pins consistent")
+sch = json.load(open(f"{mod}/chart/values.schema.json"))
+jsonschema.Draft7Validator.check_schema(sch)
+sample = yaml.safe_load(open(f"{mod}/chart/tests/values-sample.yaml"))
+def merge(a, b):
+    for k, v in b.items():
+        a[k] = merge(a.get(k, {}), v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+    return a
+jsonschema.validate(vals, sch); jsonschema.validate(merge(vals, sample), sch)
+assert vals["connectors"]["teams"]["reconcileDeleted"] is False
+assert vals["connectors"]["mattermost"]["reconcileDeleted"] is False
+assert vals["connectors"]["reconcileDryRun"] is False
+print("manifest, data contract, image pins and values schema consistent")
 PY
 else echo "note: python jsonschema not installed; schema validation skipped"; fi
 pass
