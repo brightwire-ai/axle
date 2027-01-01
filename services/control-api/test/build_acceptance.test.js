@@ -738,3 +738,101 @@ test('an approver may accept when the requester is unknown', async () => {
   assert.equal(rec.accepted, true);
   assert.equal(rec.role, 'tenant_approver');
 });
+
+test('an invalid runner requester is treated as unknown, not a 400', async () => {
+  const svc = new BuildAcceptance({
+    store: new MemoryBuildAcceptanceStore(),
+    audit: new FakeAudit(),
+    lookupRequester: async () => 'observer:tok-1 (nightly)',
+  });
+  const pending = await svc.get(TENANT_SLUG, 'build-observer');
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.requester, null);
+
+  await assert.rejects(
+    svc.accept(
+      TENANT_SLUG,
+      'build-observer',
+      {
+        commitSha: SHA_V1,
+        actor: { email: OTHER_USER, roles: ['spoke-user'], verifiedVia: 'pulse_session' },
+      },
+      PULSE_RELAY_PRINCIPAL,
+    ),
+    (e) => e.status === 403 && /requester is unknown/.test(e.message),
+  );
+
+  const rec = await svc.accept(
+    TENANT_SLUG,
+    'build-observer',
+    {
+      commitSha: SHA_V1,
+      actor: { email: APPROVER, roles: ['spoke-admin'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(rec.accepted, true);
+  assert.equal(rec.role, 'tenant_approver');
+});
+
+test('an agent-dispatched build uses a recorded human initiator as requester', async () => {
+  const svc = new BuildAcceptance({
+    store: new MemoryBuildAcceptanceStore(),
+    audit: new FakeAudit(),
+    lookupRequester: async () => ({
+      requester: 'tenant:acme/engineering',
+      humanInitiator: REQUESTER,
+    }),
+  });
+  const pending = await svc.get(TENANT_SLUG, 'build-agent-human');
+  assert.equal(pending.requester, REQUESTER);
+
+  const rec = await svc.accept(
+    TENANT_SLUG,
+    'build-agent-human',
+    {
+      commitSha: SHA_V1,
+      actor: { email: REQUESTER, roles: ['spoke-user'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(rec.accepted, true);
+  assert.equal(rec.role, 'requester');
+  assert.equal(rec.requester, REQUESTER);
+});
+
+test('an agent-dispatched build with no human initiator stays approver-only', async () => {
+  const svc = new BuildAcceptance({
+    store: new MemoryBuildAcceptanceStore(),
+    audit: new FakeAudit(),
+    lookupRequester: async () => 'hub-agent:engineering',
+  });
+  const pending = await svc.get(TENANT_SLUG, 'build-agent-only');
+  assert.equal(pending.requester, null);
+
+  await assert.rejects(
+    svc.accept(
+      TENANT_SLUG,
+      'build-agent-only',
+      {
+        commitSha: SHA_V1,
+        requester: REQUESTER,
+        actor: { email: REQUESTER, roles: ['spoke-user'], verifiedVia: 'pulse_session' },
+      },
+      PULSE_RELAY_PRINCIPAL,
+    ),
+    (e) => e.status === 403 && /requester is unknown/.test(e.message),
+  );
+
+  const rec = await svc.accept(
+    TENANT_SLUG,
+    'build-agent-only',
+    {
+      commitSha: SHA_V1,
+      actor: { email: APPROVER, roles: ['spoke-admin'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(rec.accepted, true);
+  assert.equal(rec.role, 'tenant_approver');
+});

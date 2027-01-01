@@ -113,6 +113,11 @@ export async function middleware(req: NextRequest) {
     token = null;
 
   if (!token) {
+    // Server-to-server consent exchange has no session. The route checks the
+    // hub service token or a signed-in pulse-admin browser session.
+    if (pathname === '/api/hub/observer-consent/exchange') {
+      return NextResponse.next();
+    }
     if (isApiPath(pathname)) {
       return NextResponse.json(
         {

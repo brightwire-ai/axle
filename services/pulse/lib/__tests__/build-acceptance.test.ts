@@ -413,4 +413,56 @@ describe('Pulse API proxy /api/builds/[buildId]/acceptance', () => {
     expect(await upstream403.json()).toEqual({ error: 'Request could not be completed' });
     expect(routeState.acceptCalls[0].input.accessToken).toBe('eyJ.fake.access');
   });
+
+  it('POST keeps a safe Control API acceptance reason and hides unexpected errors', async () => {
+    routeState.user = { id: 'kc-admin', email: 'admin@example.com', roles: ['spoke-admin'] };
+    routeState.acceptResult = new ControlApiError(
+      403,
+      'only the build requester or an authorized tenant approver may accept this build',
+      '/accept',
+    );
+    const refused = await POST(
+      new NextRequest('http://pulse.local/api/builds/build-42/acceptance', {
+        method: 'POST',
+        body: JSON.stringify({ commitSha: SHA_V1 }),
+      }),
+      routeCtx('build-42'),
+    );
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({
+      error: 'only the build requester or an authorized tenant approver may accept this build',
+    });
+
+    routeState.acceptResult = new ControlApiError(
+      409,
+      'build acceptance already recorded for this commit',
+      '/accept',
+    );
+    const conflict = await POST(
+      new NextRequest('http://pulse.local/api/builds/build-42/acceptance', {
+        method: 'POST',
+        body: JSON.stringify({ commitSha: SHA_V1 }),
+      }),
+      routeCtx('build-42'),
+    );
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({
+      error: 'build acceptance already recorded for this commit',
+    });
+
+    routeState.acceptResult = new ControlApiError(
+      500,
+      'internal path /var/secret leaked',
+      '/accept',
+    );
+    const failed = await POST(
+      new NextRequest('http://pulse.local/api/builds/build-42/acceptance', {
+        method: 'POST',
+        body: JSON.stringify({ commitSha: SHA_V1 }),
+      }),
+      routeCtx('build-42'),
+    );
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: 'Control API request failed' });
+  });
 });

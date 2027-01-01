@@ -1,5 +1,7 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/app/api/admin/_guard';
+import { auth } from '@/lib/auth';
 import { getConfig } from '@/lib/config';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
@@ -10,25 +12,54 @@ export const dynamic = 'force-dynamic';
 const NO_STORE = { 'Cache-Control': 'no-store' };
 const CODE_RE = /^axc_[a-f0-9]{64}$/;
 
+function bearerToken(header: string | null): string {
+  if (!header) return '';
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
+  return match ? match[1] : '';
+}
+
+function serviceTokenMatches(presented: string, expected: string): boolean {
+  if (!presented || !expected) return false;
+  const left = createHash('sha256').update(presented, 'utf8').digest();
+  const right = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(left, right);
+}
+
 /**
  * One-time consent code exchange on Target Hub Pulse (U7).
  *
- * Intended caller: a signed-in hub admin (`pulse-admin`) on this Hub Pulse.
- * The documented server-to-server exchange remains Control API
- * `POST /api/observer-tokens/consent-exchange`, which requires the hub service
- * token. This Pulse route is the Hub Pulse BFF for that exchange: hub mode
- * only, pulse-admin role required, then the one-time code is forwarded with
- * the cluster-internal Control API service token. The minted `axo_...` token
- * is returned with Cache-Control: no-store.
+ * Two callers are supported:
+ * 1. Browser: a signed-in hub admin (`pulse-admin`) on this Hub Pulse, with a
+ *    same-origin JSON POST.
+ * 2. Server-to-server: a caller with no session and no Origin, authenticated by
+ *    the existing hub Pulse service token (`Authorization: Bearer` matching
+ *    `CONTROL_API_TOKEN`). No new secret is introduced.
+ *
+ * Both paths forward the one-time code to Control API
+ * `POST /api/observer-tokens/consent-exchange` with the cluster-internal Control
+ * API service token. The minted `axo_...` token is returned with
+ * Cache-Control: no-store. A signed-in non-admin is refused.
  */
 export async function POST(req: Request) {
   if (pulseMode() !== 'hub') return new NextResponse(null, { status: 404 });
-  const csrf = sameOriginJson(req, getConfig().tenant.publicUrl ?? process.env.AUTH_URL);
-  if (csrf) {
-    return NextResponse.json({ error: `Forbidden: ${csrf}` }, { status: 403, headers: NO_STORE });
+
+  const hubToken = process.env.CONTROL_API_TOKEN || '';
+  const presented = bearerToken(req.headers.get('authorization'));
+  const serviceCaller = serviceTokenMatches(presented, hubToken);
+
+  if (!serviceCaller) {
+    const csrf = sameOriginJson(req, getConfig().tenant.publicUrl ?? process.env.AUTH_URL);
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
+    }
+    if (csrf) {
+      return NextResponse.json({ error: `Forbidden: ${csrf}` }, { status: 403, headers: NO_STORE });
+    }
+    const gate = await requireRole('admin');
+    if ('response' in gate) return gate.response;
   }
-  const gate = await requireRole('admin');
-  if ('response' in gate) return gate.response;
+
   let body: { code?: unknown } | null = null;
   try {
     body = (await readJsonLimited(req, BODY_LIMITS.hubMutation)) as { code?: unknown } | null;
@@ -49,7 +80,6 @@ export async function POST(req: Request) {
     );
   }
   const baseUrl = getConfig().controlApi.url?.replace(/\/+$/, '');
-  const hubToken = process.env.CONTROL_API_TOKEN || '';
   if (!baseUrl || !hubToken) {
     return NextResponse.json(
       { error: 'Hub Control API service auth is not configured.' },

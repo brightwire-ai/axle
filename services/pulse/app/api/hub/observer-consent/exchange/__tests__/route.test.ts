@@ -20,9 +20,14 @@ import { POST } from '../route';
 
 const calls: { path: string; bearer: string; body: unknown }[] = [];
 
-function postReq(body: unknown, origin: string | null = ORIGIN): Request {
+function postReq(
+  body: unknown,
+  origin: string | null = ORIGIN,
+  authorization: string | null = null,
+): Request {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (origin !== null) headers.origin = origin;
+  if (authorization) headers.authorization = authorization;
   return new Request(`${ORIGIN}/api/hub/observer-consent/exchange`, {
     method: 'POST',
     headers,
@@ -55,7 +60,7 @@ afterEach(() => {
 });
 
 describe('POST /api/hub/observer-consent/exchange', () => {
-  it('requires a signed-in pulse-admin before exchanging the code', async () => {
+  it('requires a signed-in pulse-admin on the browser path', async () => {
     state.user = null;
     expect((await POST(postReq({ code: CODE }))).status).toBe(401);
     expect(calls).toHaveLength(0);
@@ -66,6 +71,26 @@ describe('POST /api/hub/observer-consent/exchange', () => {
 
     state.user = { id: 'u1', email: 'admin@example.com', roles: ['pulse-admin'] };
     expect((await POST(postReq({ code: CODE }, 'https://evil.example'))).status).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('exchanges a code for a server-to-server caller with the hub service token', async () => {
+    state.user = null;
+    const ok = await POST(postReq({ code: CODE }, null, `Bearer ${SERVICE}`));
+    expect(ok.status).toBe(200);
+    expect(calls).toEqual([
+      {
+        path: '/api/observer-tokens/consent-exchange',
+        bearer: SERVICE,
+        body: { code: CODE },
+      },
+    ]);
+  });
+
+  it('refuses a server-to-server caller with a missing or invalid service token', async () => {
+    state.user = null;
+    expect((await POST(postReq({ code: CODE }, null))).status).toBe(401);
+    expect((await POST(postReq({ code: CODE }, null, 'Bearer wrong-token'))).status).toBe(401);
     expect(calls).toHaveLength(0);
   });
 

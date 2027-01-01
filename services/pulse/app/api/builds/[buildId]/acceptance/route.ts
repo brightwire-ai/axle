@@ -16,6 +16,23 @@ export const dynamic = 'force-dynamic';
 
 type RouteContext = { params: Promise<{ buildId: string }> };
 
+const SAFE_ACCEPTANCE_REASONS = new Set([
+  'only the build requester or an authorized tenant approver may accept this build',
+  'build requester is unknown',
+  'a service account cannot accept a build',
+  'read-only operator sessions cannot accept a build',
+  'verified user identity is required to accept a build',
+  'build acceptance already recorded for this commit',
+]);
+
+function safeAcceptanceReason(message: string): string | null {
+  const reason = message.trim();
+  if (!reason || reason.length > 200) return null;
+  if (SAFE_ACCEPTANCE_REASONS.has(reason)) return reason;
+  if (/already accepted/i.test(reason) && !/[\\/]/.test(reason)) return reason;
+  return null;
+}
+
 function acceptanceFailure(e: unknown): NextResponse {
   if (e instanceof ControlApiError) {
     if (e.status === 0) {
@@ -26,7 +43,11 @@ function acceptanceFailure(e: unknown): NextResponse {
     }
     console.error(`build acceptance Control API failure status=${e.status}: ${e.message}`);
     if (e.status === 400 || e.status === 403 || e.status === 404 || e.status === 409) {
-      return NextResponse.json({ error: 'Request could not be completed' }, { status: e.status });
+      const safe = safeAcceptanceReason(e.message);
+      return NextResponse.json(
+        { error: safe ?? 'Request could not be completed' },
+        { status: e.status },
+      );
     }
     const status = e.status === 401 ? 502 : e.status >= 500 ? 502 : e.status;
     return NextResponse.json({ error: 'Control API request failed' }, { status });
