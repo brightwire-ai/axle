@@ -421,7 +421,7 @@ test('C62 lifecycle through Runners: claim mints the key (only in the response, 
   );
   // timeout path revokes too (distinct card since rec1 already succeeded on the first card)
   const rec2Input = validateTenantRunnerInput(
-    { ...BRIEF, card: 'https://boards.example.test/cards/1869359967958467779' },
+    { ...BRIEF, card: 'https://boards.example.test/cards/0000000000000002181' },
     {
       slug: 'canary',
       tenantPolicies: POLICIES,
@@ -467,7 +467,7 @@ test('C62 lifecycle through Runners: claim mints the key (only in the response, 
   const editIn = validateTenantRunnerInput(
     {
       ...BRIEF,
-      card: 'https://boards.example.test/cards/1869359967958467780',
+      card: 'https://boards.example.test/cards/0000000000000002182',
       budget_usd: undefined,
       task: {
         kind: 'edit',
