@@ -164,6 +164,12 @@ parent is refused and no attachment is downloaded. A reply id without
 `root_message_id` is still sent as a root id and fails: there is no parent
 discovery and no search across roots or channels. Access checks, file type and
 size caps and SharePoint resolution are the same for a root and a reply.
+`teams_read_attachment` reads only files stored in that channel's files folder
+(the same drive, under the folder Graph returns for
+`/teams/{team}/channels/{channel}/filesFolder`). The attachment URL host must
+match that team site. A file stored elsewhere is refused and is not downloaded.
+When actor ACL is on, an admin (`adminObjectIds` or `adminTeamIds`) keeps the
+previous reach. With actor ACL off, the channel-folder binding still applies.
 
 ## Who may read a team
 

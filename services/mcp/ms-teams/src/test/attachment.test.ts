@@ -1,20 +1,24 @@
 /**
  * teams_read_attachment (card 1901176023404250255, plan DR04): a Word file
- * attached to a Teams thread is read as text. Three turns against the tool
- * handler, the way no-chats.test.ts drives every tool:
- *  1. a .docx attachment is resolved through Graph (site → drive → item) and
- *     its text extracted in-process by the mcp-sharepoint extractor, with the
- *     download made on graph.microsoft.com and never on the SharePoint host;
+ * attached to a Teams thread is read as text. Turns against the tool handler,
+ * the way no-chats.test.ts drives every tool:
+ *  1. a .docx attachment stored in the channel files folder is resolved through
+ *     Graph (site → drive → item) and its text extracted in-process by the
+ *     mcp-sharepoint extractor, with the download made on graph.microsoft.com
+ *     and never on the SharePoint host;
  *  2. a name no attachment carries is refused before any download;
  *  3. actor ACL on and no Microsoft user on the turn: refused with NO_ACTOR
- *     before Graph is called at all.
+ *     before Graph is called at all;
+ *  4. an attachment stored outside the channel files folder is refused and not
+ *     downloaded, unless actor ACL is on and the actor is an ACL admin.
  */
 
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 import { crc32 } from '../../../sharepoint/src/archive.js';
-import { NO_ACTOR } from '../actor-access.js';
+import { clearActorAccessCache, NO_ACTOR } from '../actor-access.js';
+import { sharePointUrlParts } from '../attachment.js';
 import { clearTokenCache, setGraphFetchImpl } from '../graph.js';
 import { DailyQuotaTracker, loadTeamsPolicy } from '../policy.js';
 import { buildMcpServer, type TurnActor } from '../server.js';
@@ -88,10 +92,19 @@ function docx(paragraphs: string[]): Buffer {
 
 const TEAM = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const CHANNEL = '19:sweep@thread.tacv2';
+const MEMBER = '00000000-0000-0000-0000-0000000000a1';
+const ADMIN = '00000000-0000-0000-0000-0000000000ad';
 const OOXML_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const MEMO_URL = 'https://contoso.sharepoint.com/sites/Corp/Shared%20Documents/General/memo.docx';
+const RESTRICTED_URL =
+  'https://contoso.sharepoint.com/sites/Restricted/Shared%20Documents/secret.docx';
+const FOREIGN_HOST_URL = 'https://files.example.com/secret.docx';
 const MEMO_DOCX = docx(['Unique sentence alpha-1347-docx']);
+const RESTRICTED_DOCX = docx(['Restricted sentence omega-scope-secret']);
 const SENTENCE = 'Unique sentence alpha-1347-docx';
+const RESTRICTED_SENTENCE = 'Restricted sentence omega-scope-secret';
+const OUTSIDE_CHANNEL =
+  "the attachment is stored outside this channel's files, so it can't be read for you";
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -108,6 +121,7 @@ describe('teams_read_attachment', () => {
   beforeEach(() => {
     calls.length = 0;
     clearTokenCache();
+    clearActorAccessCache();
     message = {
       id: 'm1',
       attachments: [
@@ -118,25 +132,52 @@ describe('teams_read_attachment', () => {
     setGraphFetchImpl(async (input: any) => {
       const url = typeof input === 'string' ? input : String(input?.url ?? input);
       calls.push(url);
+      const path = url.split('?')[0] ?? url;
       if (url.includes('login.microsoftonline.com')) {
         return json({
           access_token: 'fake-access-token-not-a-real-jwt-padding-xxxx',
           expires_in: 3600,
         });
       }
-      if ((url.split('?')[0] ?? url).endsWith('/content')) {
-        return new Response(new Uint8Array(MEMO_DOCX), {
+      if (path.endsWith('/content')) {
+        const restricted = path.includes('item-restricted');
+        return new Response(new Uint8Array(restricted ? RESTRICTED_DOCX : MEMO_DOCX), {
           status: 200,
           headers: { 'content-type': OOXML_DOCX },
+        });
+      }
+      if (url.includes('/joinedTeams')) {
+        return json({ value: [{ id: TEAM, displayName: 'Corp' }] });
+      }
+      if (url.includes('/channels/') && url.includes('membershipType')) {
+        return json({ id: CHANNEL, displayName: 'General', membershipType: 'standard' });
+      }
+      if (url.includes('/filesFolder')) {
+        return json({
+          id: 'folder-channel',
+          webUrl: 'https://contoso.sharepoint.com/sites/Corp/Shared Documents/General',
+          parentReference: { driveId: 'drive-docx', id: 'root-docx' },
         });
       }
       if (url.includes('/messages/m1') && !url.includes('/replies')) {
         return json(message);
       }
       if (/\/sites\/[^/]+:\//.test(url)) {
-        return json({ id: 'site-docx' });
+        return json({
+          id: url.toLowerCase().includes('restricted') ? 'site-restricted' : 'site-docx',
+        });
       }
       if (url.includes('/sites/') && url.includes('/drives')) {
+        if (url.includes('site-restricted')) {
+          return json({
+            value: [
+              {
+                id: 'drive-restricted',
+                webUrl: 'https://contoso.sharepoint.com/sites/Restricted/Shared Documents',
+              },
+            ],
+          });
+        }
         return json({
           value: [
             {
@@ -147,7 +188,48 @@ describe('teams_read_attachment', () => {
         });
       }
       if (url.includes('/drives/') && url.includes('/root:/')) {
-        return json({ id: 'item-docx', name: 'memo.docx', size: MEMO_DOCX.length, file: {} });
+        if (url.includes('drive-restricted')) {
+          return json({
+            id: 'item-restricted',
+            name: 'secret.docx',
+            size: RESTRICTED_DOCX.length,
+            file: {},
+            parentReference: { driveId: 'drive-restricted', id: 'folder-restricted' },
+          });
+        }
+        return json({
+          id: 'item-docx',
+          name: 'memo.docx',
+          size: MEMO_DOCX.length,
+          file: {},
+          parentReference: { driveId: 'drive-docx', id: 'folder-channel' },
+        });
+      }
+      if (url.includes('/items/item-docx')) {
+        return json({
+          id: 'item-docx',
+          parentReference: {
+            driveId: 'drive-docx',
+            id: 'folder-channel',
+            path: '/drives/drive-docx/root:/General',
+          },
+        });
+      }
+      if (url.includes('/items/item-restricted')) {
+        return json({
+          id: 'item-restricted',
+          parentReference: {
+            driveId: 'drive-restricted',
+            id: 'folder-restricted',
+            path: '/drives/drive-restricted/root:',
+          },
+        });
+      }
+      if (url.includes('/items/folder-channel')) {
+        return json({
+          id: 'folder-channel',
+          parentReference: { driveId: 'drive-docx', id: 'root-docx' },
+        });
       }
       return json({});
     });
@@ -260,5 +342,127 @@ describe('teams_read_attachment', () => {
     assert.equal(res.isError, true);
     assert.ok(text.includes(NO_ACTOR), text);
     assert.equal(calls.length, 0, 'Graph was never called');
+  });
+
+  function restrictedMessage() {
+    message = {
+      id: 'm1',
+      attachments: [
+        {
+          id: 'att-secret',
+          name: 'secret.docx',
+          contentType: OOXML_DOCX,
+          contentUrl: RESTRICTED_URL,
+        },
+      ],
+    };
+  }
+
+  const downloads = () => calls.filter((u) => (u.split('?')[0] ?? u).endsWith('/content'));
+
+  it('refuses a different-site attachment for a member when actor ACL is on, with no download', async () => {
+    restrictedMessage();
+    const handler = readAttachmentHandler({
+      actor: MEMBER,
+      acl: { enabled: true, adminObjectIds: [], adminTeamIds: [] },
+    });
+    const res = await handler({
+      team_id: TEAM,
+      channel_id: CHANNEL,
+      message_id: 'm1',
+      name: 'secret.docx',
+    });
+    const text = res.content?.[0]?.text ?? '';
+    assert.equal(res.isError, true, text);
+    assert.match(text, new RegExp(OUTSIDE_CHANNEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.equal(text.includes(RESTRICTED_SENTENCE), false, 'restricted text was not returned');
+    assert.equal(downloads().length, 0, 'no /content request was made');
+  });
+
+  it('refuses a different-site attachment when actor ACL is off, with no download', async () => {
+    restrictedMessage();
+    const handler = readAttachmentHandler({
+      actor: 'user-att',
+      acl: { enabled: false, adminObjectIds: [], adminTeamIds: [] },
+    });
+    const res = await handler({
+      team_id: TEAM,
+      channel_id: CHANNEL,
+      message_id: 'm1',
+      name: 'secret.docx',
+    });
+    const text = res.content?.[0]?.text ?? '';
+    assert.equal(res.isError, true, text);
+    assert.match(text, new RegExp(OUTSIDE_CHANNEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.equal(text.includes(RESTRICTED_SENTENCE), false, 'restricted text was not returned');
+    assert.equal(downloads().length, 0, 'no /content request was made');
+  });
+
+  it('lets an ACL admin read a foreign-site attachment', async () => {
+    restrictedMessage();
+    const handler = readAttachmentHandler({
+      actor: ADMIN,
+      acl: { enabled: true, adminObjectIds: [ADMIN], adminTeamIds: [] },
+    });
+    const res = await handler({
+      team_id: TEAM,
+      channel_id: CHANNEL,
+      message_id: 'm1',
+      name: 'secret.docx',
+    });
+    const text = res.content?.[0]?.text ?? '';
+    assert.notEqual(res.isError, true, text);
+    assert.ok(text.includes(RESTRICTED_SENTENCE), 'the documented admin exception still reads');
+    assert.ok(downloads().length >= 1, 'the admin download was made');
+  });
+
+  it('refuses a foreign host before any Graph call', () => {
+    assert.throws(
+      () => sharePointUrlParts(FOREIGN_HOST_URL),
+      /not a file stored in this tenant's SharePoint/,
+    );
+  });
+
+  it('refuses a SharePoint host that is not the team site host', () => {
+    assert.throws(
+      () =>
+        sharePointUrlParts(
+          'https://other.sharepoint.com/sites/Corp/Shared%20Documents/General/memo.docx',
+          'contoso.sharepoint.com',
+        ),
+      new RegExp(OUTSIDE_CHANNEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    );
+  });
+
+  it('refuses a foreign-host attachment on the tool with no download', async () => {
+    message = {
+      id: 'm1',
+      attachments: [
+        {
+          id: 'att-foreign',
+          name: 'secret.docx',
+          contentType: OOXML_DOCX,
+          contentUrl: FOREIGN_HOST_URL,
+        },
+      ],
+    };
+    const handler = readAttachmentHandler({
+      actor: 'user-att',
+      acl: { enabled: false, adminObjectIds: [], adminTeamIds: [] },
+    });
+    const res = await handler({
+      team_id: TEAM,
+      channel_id: CHANNEL,
+      message_id: 'm1',
+      name: 'secret.docx',
+    });
+    const text = res.content?.[0]?.text ?? '';
+    assert.equal(res.isError, true, text);
+    assert.equal(downloads().length, 0, 'no /content request was made');
+    assert.equal(
+      calls.some((u) => u.includes('/sites/') || u.includes('/drives/')),
+      false,
+      'no site or drive resolution ran',
+    );
   });
 });
