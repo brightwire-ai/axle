@@ -8295,6 +8295,25 @@ export function buildRouter(svc) {
   return r;
 }
 
+function confirmationPageHeaders(auth = {}) {
+  const connect = ["'self'"];
+  const issuer = String(auth?.issuer || '').trim();
+  if (issuer) {
+    try {
+      connect.push(new URL(issuer).origin);
+    } catch {
+      // An unreadable issuer still leaves the page on this origin.
+    }
+  }
+  return {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+    'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; connect-src ${connect.join(' ')}; frame-ancestors 'none'; base-uri 'none'`,
+  };
+}
+
 function confirmationPage(row, auth = {}) {
   const esc = (value) =>
     String(value).replace(
@@ -8403,11 +8422,7 @@ export function createHandler({
         const html = row
           ? confirmationPage(row, confirmationAuth || {})
           : '<!doctype html><title>Confirmation</title><p>Unknown or expired confirmation.</p>';
-        res.writeHead(row ? 200 : 404, {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-        });
+        res.writeHead(row ? 200 : 404, confirmationPageHeaders(confirmationAuth || {}));
         res.end(html);
         return;
       }

@@ -1087,18 +1087,32 @@ test('GH-02 mcp-github internal service auth: confinement, tenant binding, hub r
     assert.equal(hubGetComment.status, 200);
     assert.equal((await hubGetComment.json()).body, 'initial hub comment');
 
-    const hubPatchComment = await fetch(`${base}/api/repos/${encodedRepo}/comments/7001`, {
-      method: 'PATCH',
+    const hubCreateComment = await fetch(`${base}/api/repos/${encodedRepo}/issues/42/comments`, {
+      method: 'POST',
       headers: mcpHdr('hub', 'ops'),
-      body: JSON.stringify({ body: 'updated hub comment' }),
+      body: JSON.stringify({ body: 'hub comment to edit' }),
     });
-    assert.equal(hubPatchComment.status, 200);
-    assert.equal((await hubPatchComment.json()).id, 7001);
+    assert.equal(hubCreateComment.status, 201);
+    const hubCommentId = (await hubCreateComment.json()).id;
 
-    const hubDeleteComment = await fetch(`${base}/api/repos/${encodedRepo}/comments/7001`, {
-      method: 'DELETE',
-      headers: mcpHdr('hub', 'ops'),
-    });
+    const hubPatchComment = await fetch(
+      `${base}/api/repos/${encodedRepo}/comments/${hubCommentId}`,
+      {
+        method: 'PATCH',
+        headers: mcpHdr('hub', 'ops'),
+        body: JSON.stringify({ body: 'updated hub comment' }),
+      },
+    );
+    assert.equal(hubPatchComment.status, 200);
+    assert.equal((await hubPatchComment.json()).id, hubCommentId);
+
+    const hubDeleteComment = await fetch(
+      `${base}/api/repos/${encodedRepo}/comments/${hubCommentId}`,
+      {
+        method: 'DELETE',
+        headers: mcpHdr('hub', 'ops'),
+      },
+    );
     assert.equal(hubDeleteComment.status, 200);
     assert.equal((await hubDeleteComment.json()).deleted, true);
 

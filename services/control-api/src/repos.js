@@ -3315,6 +3315,22 @@ export class Repos {
     return hit;
   }
 
+  async assertHubOwnsComment(actor, commentId) {
+    if (typeof this.audit?.findRepoWriteByActor !== 'function') {
+      throw new HttpError(503, 'comment ownership cannot be checked');
+    }
+    const hit = await this.audit.findRepoWriteByActor({
+      slug: this.cfg.hubSlug,
+      actor,
+      commentId: String(commentId),
+      ops: ['comment'],
+    });
+    if (!hit) {
+      throw new HttpError(403, 'only a comment this caller created can be edited or deleted');
+    }
+    return hit;
+  }
+
   /**
    * Post a comment on an issue or pull request in the spoke allowlist. The issues API
    * covers both. The fleet GitHub App posts it. A customer edge forwards to the platform hub.
@@ -3991,6 +4007,7 @@ export class Repos {
     if (typeof this.github.getIssueComment === 'function') {
       await this.gh(this.github.getIssueComment(r, commentId));
     }
+    await this.assertHubOwnsComment(actor, commentId);
     const out = await this.gh(this.github.updateIssueComment(r, commentId, text));
     await this.finishWrite(actor, r, {
       op: 'comment-edit',
@@ -4009,6 +4026,7 @@ export class Repos {
     if (typeof this.github.getIssueComment === 'function') {
       await this.gh(this.github.getIssueComment(r, commentId));
     }
+    await this.assertHubOwnsComment(actor, commentId);
     await this.gh(this.github.deleteIssueComment(r, commentId));
     await this.finishWrite(actor, r, {
       op: 'comment-delete',
