@@ -15,6 +15,8 @@
 #   bootstrap/axle-platform.yaml               targetRevision (axle-platform)
 #   bootstrap/axle-argocd-bootstrap.yaml       targetRevision (axle-argocd-bootstrap)
 #   bootstrap/hub-agents.yaml                  targetRevision (axle-spoke, hub agents Application)
+#   bootstrap/hub-boards.yaml                  targetRevision (module-planka)
+#   spokes/<slug>/values.yaml                  chartVersion (axle-spoke)
 #   versions.yaml modules.<name> and bootstrap/values/axle-argocd-bootstrap.yaml
 #   moduleApplicationSet.versions.<name>       for module charts (module-<name>, modules/<name>/chart)
 # Charts a fleet does not consume are pushed but leave no pin.
@@ -107,10 +109,12 @@ done
 [ -n "$FLEET_DIR" ] || { echo "no FLEET_DIR: charts pushed as $VERSION, no fleet pin changed"; exit 0; }
 
 pin_file() { # file, sed expression; only when the file exists
-  local f="$FLEET_DIR/$1"; shift
+  local rel=$1
+  local f="$FLEET_DIR/$rel"
+  shift
   [ -f "$f" ] || return 0
   local rendered
-  rendered="$work/pin-$(basename "$f")" || true
+  rendered="$work/pin-$(printf '%s' "$rel" | tr '/' '_')" || true
   sed -E "$@" "$f" > "$rendered"
   cat "$rendered" > "$f"
 }
@@ -121,6 +125,7 @@ FLEET_PIN_FILES=(
   versions.yaml
   bootstrap/values/axle-argocd-bootstrap.yaml
   bootstrap/hub-agents.yaml
+  bootstrap/hub-boards.yaml
   bootstrap/axle-platform.yaml
   bootstrap/axle-argocd-bootstrap.yaml
 )
@@ -152,6 +157,19 @@ pin_target_revision() { # file, chart name
   fi
 }
 
+pin_spoke_chart_versions() {
+  local f rel
+  for f in "$FLEET_DIR"/spokes/*/values.yaml; do
+    [ -f "$f" ] || continue
+    rel=${f#"$FLEET_DIR"/}
+    if [ "$ALLOW_RELEASED_PIN" = 1 ]; then
+      pin_file "$rel" 's|^([[:space:]]*chartVersion:[[:space:]]*).*|\1"'"$VERSION"'"|'
+    else
+      pin_file "$rel" 's|^([[:space:]]*chartVersion:[[:space:]]*)"?0\.0\.0-dev[^"[:space:]]*"?|\1"'"$VERSION"'"|'
+    fi
+  done
+}
+
 pin_module_bootstrap_version() { # module name
   local m=$1
   if [ "$ALLOW_RELEASED_PIN" = 1 ]; then
@@ -176,6 +194,7 @@ if [ "$DRY_RUN" != 1 ]; then
   has axle-spoke && pin_bootstrap_version bootstrap/values/axle-argocd-bootstrap.yaml '/^[[:space:]]*spoke:/,/version:/'
   # The hub agents Application (Phase 6) sources axle-spoke directly.
   has axle-spoke && [ -f "$FLEET_DIR/bootstrap/hub-agents.yaml" ] && pin_target_revision bootstrap/hub-agents.yaml axle-spoke
+  has axle-spoke && pin_spoke_chart_versions
   has axle-platform && pin_target_revision bootstrap/axle-platform.yaml axle-platform
   has axle-argocd-bootstrap && pin_target_revision bootstrap/axle-argocd-bootstrap.yaml axle-argocd-bootstrap
   # Module charts: versions.yaml modules.<name> and the bootstrap moduleApplicationSet.versions.<name>.
@@ -187,6 +206,9 @@ if [ "$DRY_RUN" != 1 ]; then
       pin_file versions.yaml '/^modules:/,/^[a-z]/ s|^([[:space:]]*'"$m"':[[:space:]]*)"?0\.0\.0-dev[^"[:space:]]*"?|\1"'"$VERSION"'"|'
     fi
     pin_module_bootstrap_version "$m"
+    if [ "$c" = module-planka ] && [ -f "$FLEET_DIR/bootstrap/hub-boards.yaml" ]; then
+      pin_target_revision bootstrap/hub-boards.yaml module-planka
+    fi
   done
   (
     cd "$FLEET_DIR"
@@ -205,7 +227,11 @@ $(for c in "${CHARTS[@]}"; do echo "| $c | $VERSION | $(get_digest "$c") |"; don
 
 Argo follows exact versions only; merging moves the pinned Applications to this build. Runbook: axle docs/runbooks/chart-publishing.md."
     staged=()
-    for f in "${FLEET_PIN_FILES[@]}"; do
+    pin_files=("${FLEET_PIN_FILES[@]}")
+    for f in spokes/*/values.yaml; do
+      [ -f "$f" ] && pin_files+=("$f")
+    done
+    for f in "${pin_files[@]}"; do
       if [ -f "$f" ] && ! git diff --quiet -- "$f"; then
         staged+=("$f")
       fi

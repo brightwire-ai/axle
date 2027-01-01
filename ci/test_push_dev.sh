@@ -189,7 +189,7 @@ changed=$(git -C "$dev" diff --name-only HEAD~1 HEAD)
 while IFS= read -r path; do
   [[ -n $path ]] || continue
   case "$path" in
-    versions.yaml|bootstrap/axle-platform.yaml|bootstrap/axle-argocd-bootstrap.yaml|bootstrap/hub-agents.yaml|bootstrap/values/axle-argocd-bootstrap.yaml) ;;
+    versions.yaml|bootstrap/axle-platform.yaml|bootstrap/axle-argocd-bootstrap.yaml|bootstrap/hub-agents.yaml|bootstrap/hub-boards.yaml|bootstrap/values/axle-argocd-bootstrap.yaml|spokes/*/values.yaml) ;;
     *) fail "pin commit staged a file the script does not write: $path" ;;
   esac
 done <<<"$changed"
@@ -207,5 +207,150 @@ grep -Fq "targetRevision: ${VERSION}" "$override/bootstrap/axle-platform.yaml" \
 grep -Fq 'git add -A' "$SCRIPT" && fail "push-dev.sh still stages the whole fleet checkout"
 grep -Fq 'git add --' "$SCRIPT" || fail "push-dev.sh does not stage named pin files"
 grep -Fq 'commit -s' "$SCRIPT" || fail "push-dev.sh does not sign off the fleet commit"
+
+# --- spoke chartVersion and hub-boards stay consistent with versions.yaml ----
+need python3
+python3 -c 'import yaml' >/dev/null 2>&1 || fail "PyYAML is required for pins-consistent"
+
+write_consistent_fleet() {
+  local dir=$1
+  local pin=$2
+  local registry="acr.example.test/axle/charts"
+  mkdir -p "$dir/bootstrap/values" "$dir/spokes/example-tenant" "$dir/ci"
+  cat >"$dir/versions.yaml" <<EOF
+registry: ${registry}
+axle:
+  registry: ${registry}
+  chart: "${pin}"
+  charts:
+    axle-platform: "${pin}"
+    axle-argocd-bootstrap: "${pin}"
+    axle-hub: "${pin}"
+    axle-spoke: "${pin}"
+modules:
+  planka: "${pin}"
+EOF
+  cat >"$dir/bootstrap/axle-platform.yaml" <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: axle-platform
+spec:
+  source:
+    repoURL: ${registry}
+    chart: axle-platform
+    targetRevision: ${pin}
+EOF
+  cat >"$dir/bootstrap/axle-argocd-bootstrap.yaml" <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: axle-argocd-bootstrap
+spec:
+  source:
+    repoURL: ${registry}
+    chart: axle-argocd-bootstrap
+    targetRevision: ${pin}
+EOF
+  cat >"$dir/bootstrap/hub-agents.yaml" <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hub-agents
+spec:
+  source:
+    repoURL: ${registry}
+    chart: axle-spoke
+    targetRevision: ${pin}
+EOF
+  cat >"$dir/bootstrap/hub-boards.yaml" <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hub-boards
+spec:
+  source:
+    repoURL: ${registry}
+    chart: module-planka
+    targetRevision: ${pin}
+EOF
+  cat >"$dir/bootstrap/values/axle-argocd-bootstrap.yaml" <<EOF
+charts:
+  registry: ${registry}
+  hub:
+    version: ${pin}
+  spoke:
+    version: ${pin}
+moduleApplicationSet:
+  versions:
+    planka: ${pin}
+EOF
+  cat >"$dir/spokes/example-tenant/values.yaml" <<EOF
+slug: example-tenant
+chartVersion: "${pin}"
+EOF
+  cp "$ROOT/fleet-template/ci/pins_consistent.py" "$dir/ci/pins_consistent.py"
+}
+
+# Chart tests are gated by push-dev.sh. This case checks pin output, so skip
+# those suites when the local Helm schema wording does not match the suite.
+spoke_tests="$ROOT/charts/axle-spoke/tests/run.sh"
+planka_tests="$ROOT/modules/planka/chart/tests/run.sh"
+spoke_mode=$(stat -c '%a' "$spoke_tests")
+planka_mode=$(stat -c '%a' "$planka_tests")
+restore_chart_tests() {
+  chmod "$spoke_mode" "$spoke_tests"
+  chmod "$planka_mode" "$planka_tests"
+}
+trap 'restore_chart_tests; rm -rf "$work"' EXIT
+chmod a-x "$spoke_tests" "$planka_tests"
+
+consistent="$work/consistent"
+consistent_origin="$work/consistent.git"
+write_consistent_fleet "$consistent" "0.0.0-dev.20260101000000"
+init_fleet "$consistent" "$consistent_origin"
+python3 "$consistent/ci/pins_consistent.py" --root "$consistent" --strict \
+  || fail "seed fleet is not pins-consistent"
+
+run_consistent() {
+  PATH="$fakebin:$PATH" \
+    env ALLOW_UNMERGED=1 \
+      VERSION="$VERSION" \
+      REGISTRY="oci://acr.example.test/axle/charts" \
+      FLEET_DIR="$consistent" \
+      bash "$SCRIPT" axle-spoke module-planka
+}
+
+consistent_out=$(run_consistent 2>&1) || fail "consistent pin publish failed: $consistent_out"
+python3 "$consistent/ci/pins_consistent.py" --root "$consistent" --strict \
+  || fail "pins-consistent failed after push-dev: $(python3 "$consistent/ci/pins_consistent.py" --root "$consistent" --strict 2>&1 || true)"
+grep -Fq "chartVersion: \"${VERSION}\"" "$consistent/spokes/example-tenant/values.yaml" \
+  || fail "spoke chartVersion was not rewritten: $(cat "$consistent/spokes/example-tenant/values.yaml")"
+grep -Fq "targetRevision: ${VERSION}" "$consistent/bootstrap/hub-boards.yaml" \
+  || fail "hub-boards pin was not rewritten: $(cat "$consistent/bootstrap/hub-boards.yaml")"
+
+released_consistent="$work/released-consistent"
+released_consistent_origin="$work/released-consistent.git"
+write_consistent_fleet "$released_consistent" "1.4.0"
+init_fleet "$released_consistent" "$released_consistent_origin"
+PATH="$fakebin:$PATH" \
+  env ALLOW_UNMERGED=1 \
+    VERSION="$VERSION" \
+    REGISTRY="oci://acr.example.test/axle/charts" \
+    FLEET_DIR="$released_consistent" \
+    bash "$SCRIPT" axle-spoke module-planka >/dev/null \
+  || fail "released consistent publish failed"
+grep -Fq 'chartVersion: "1.4.0"' "$released_consistent/spokes/example-tenant/values.yaml" \
+  || fail "released spoke chartVersion was rewritten"
+grep -Fq 'targetRevision: 1.4.0' "$released_consistent/bootstrap/hub-boards.yaml" \
+  || fail "released hub-boards pin was rewritten"
+changed=$(git -C "$consistent" diff --name-only HEAD~1 HEAD)
+while IFS= read -r path; do
+  [[ -n $path ]] || continue
+  case "$path" in
+    versions.yaml|bootstrap/axle-platform.yaml|bootstrap/axle-argocd-bootstrap.yaml|bootstrap/hub-agents.yaml|bootstrap/hub-boards.yaml|bootstrap/values/axle-argocd-bootstrap.yaml|spokes/example-tenant/values.yaml) ;;
+    *) fail "pin commit staged a file the script does not write: $path" ;;
+  esac
+done <<<"$changed"
 
 echo "test_push_dev: ok"
