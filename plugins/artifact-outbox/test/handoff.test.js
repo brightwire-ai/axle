@@ -98,6 +98,7 @@ test('a symlink that leaves the work area is refused', async () => {
 
 test('a browser screenshot in the media store can be published, an artifact path cannot', async () => {
   const env = tree();
+  await store.recordMediaWriter({ stateDir: env.state, sourcePath: env.shot, agentId: 'main' });
   const shot = await publish(env, 'main', env.shot);
   assert.equal(shot.width, 1200);
   const resolved = await store.resolveHandle(env.state, shot.handle, 1_700_000_000_000, 'main');
@@ -904,17 +905,20 @@ test("another seat's media file is refused, and the caller can still publish its
   fs.writeFileSync(`${outboundCopy}.seat`, 'marketing\n');
   try {
     await assert.rejects(
-      () => publish(env, 'main', marketingShot),
+      () => publish(env, 'engineering', marketingShot),
       /not available|another persona|media/,
     );
     await assert.rejects(
-      () => publish(env, 'main', outboundCopy),
+      () => publish(env, 'engineering', outboundCopy),
       /not available|another persona|media/,
     );
     const ownMedia = await publish(env, 'marketing', marketingShot);
     assert.match(ownMedia.handle, /^axle-artifact:/);
     const ownOutbound = await publish(env, 'marketing', outboundCopy);
     assert.match(ownOutbound.handle, /^axle-artifact:/);
+    const parentMedia = await publish(env, 'main', marketingShot);
+    assert.match(parentMedia.handle, /^axle-artifact:/);
+    await store.recordMediaWriter({ stateDir: env.state, sourcePath: env.shot, agentId: 'main' });
     const recorded = await publish(env, 'main', env.shot);
     assert.match(recorded.handle, /^axle-artifact:/);
     await assert.rejects(
@@ -976,6 +980,33 @@ test('a handle from another seat is refused, and the parent conversation can sti
         ),
       /unknown or expired/,
     );
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("seat A cannot publish seat B's unowned media-store file", async () => {
+  const env = tree();
+  const bShot = path.join(env.state, 'media', 'browser', 'from-b.png');
+  fs.writeFileSync(bShot, env.png);
+  try {
+    await assert.rejects(
+      () => publish(env, 'engineering', bShot),
+      /not available|another persona|media/,
+    );
+    await store.recordMediaWriter({
+      stateDir: env.state,
+      sourcePath: bShot,
+      agentId: 'marketing',
+    });
+    await assert.rejects(
+      () => publish(env, 'engineering', bShot),
+      /not available|another persona|media/,
+    );
+    const own = await publish(env, 'marketing', bShot);
+    assert.match(own.handle, /^axle-artifact:/);
+    const parent = await publish(env, 'main', bShot);
+    assert.match(parent.handle, /^axle-artifact:/);
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });
   }

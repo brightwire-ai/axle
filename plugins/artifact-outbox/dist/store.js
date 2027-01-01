@@ -251,12 +251,11 @@ async function readMediaSeat(realFile) {
   }
 }
 
-function derivedMediaSeat(realFile, roots, opts) {
-  const roster = new Set(rosterIdsOf(opts));
+function derivedMediaSeat(realFile, roots) {
   for (const root of roots) {
     if (!root || !isInside(root, realFile)) continue;
     const first = path.relative(root, realFile).split(path.sep)[0];
-    if (SEAT_ID_RE.test(first) && roster.has(first)) return first;
+    if (SEAT_ID_RE.test(first) && first !== "axle-artifacts") return first;
   }
   return null;
 }
@@ -281,15 +280,62 @@ async function recordMediaSeat(realFile, agentId) {
   }
 }
 
+function mediaCallerAllowed(owner, callerId) {
+  if (typeof callerId !== "string" || !SEAT_ID_RE.test(callerId)) return false;
+  if (typeof owner !== "string" || !SEAT_ID_RE.test(owner)) return false;
+  if (owner === callerId) return true;
+  // The parent conversation may publish a media file the producing seat wrote.
+  return callerId === "main";
+}
+
+async function mediaRoots(stateDir) {
+  return {
+    browser: await realOrNull(path.join(stateDir, "media", "browser")),
+    outbound: await realOrNull(path.join(stateDir, "media", "outbound")),
+    artifacts: await realOrNull(outboxDir(stateDir)),
+  };
+}
+
+async function resolveMediaFile(stateDir, sourcePath) {
+  const source = typeof sourcePath === "string" ? sourcePath.trim() : "";
+  if (!source || source.length > 4096 || source.includes("\0")) {
+    throw new HandoffError("That file is not available.");
+  }
+  let realFile;
+  try {
+    realFile = await fsp.realpath(source);
+  } catch {
+    throw new HandoffError("That file is not available.");
+  }
+  const roots = await mediaRoots(stateDir);
+  if (roots.artifacts && isInside(roots.artifacts, realFile)) {
+    throw new HandoffError("That file is not available.");
+  }
+  if (!((roots.browser && isInside(roots.browser, realFile)) || (roots.outbound && isInside(roots.outbound, realFile)))) {
+    throw new HandoffError("That file is not available.");
+  }
+  return { realFile, roots };
+}
+
+async function recordMediaWriter(opts) {
+  if (!opts || typeof opts.agentId !== "string" || !SEAT_ID_RE.test(opts.agentId)) {
+    throw new HandoffError("This call is not tied to a persona.");
+  }
+  const { realFile, roots } = await resolveMediaFile(opts.stateDir, opts.sourcePath);
+  const derived = derivedMediaSeat(realFile, [roots.browser, roots.outbound]);
+  if (derived && derived !== opts.agentId) throw new HandoffError("That file is not available.");
+  const recorded = await recordMediaSeat(realFile, opts.agentId);
+  if (recorded !== opts.agentId) throw new HandoffError("That file is not available.");
+  return recorded;
+}
+
 async function assertMediaSeat(realFile, opts) {
-  const browser = await realOrNull(path.join(opts.stateDir, "media", "browser"));
-  const outbound = await realOrNull(path.join(opts.stateDir, "media", "outbound"));
-  const derived = derivedMediaSeat(realFile, [browser, outbound], opts);
+  const roots = await mediaRoots(opts.stateDir);
+  const derived = derivedMediaSeat(realFile, [roots.browser, roots.outbound]);
   const recorded = await readMediaSeat(realFile);
   if (derived && recorded && derived !== recorded) throw new HandoffError("That file is not available.");
-  let owner = recorded || derived;
-  if (!owner) owner = await recordMediaSeat(realFile, opts.agentId);
-  if (!owner || owner !== opts.agentId) throw new HandoffError("That file is not available.");
+  const owner = recorded || derived;
+  if (!mediaCallerAllowed(owner, opts.agentId)) throw new HandoffError("That file is not available.");
 }
 
 function handleCallerAllowed(record, callerId) {
@@ -617,6 +663,7 @@ module.exports = {
   isInside,
   publishFile,
   publishBytes,
+  recordMediaWriter,
   resolveHandle,
   rewriteToolParams,
   officeFromHandle,
