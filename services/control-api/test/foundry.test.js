@@ -23,12 +23,15 @@ import { FakeAudit } from './fakes.js';
 const SUB = '99999999-9999-9999-9999-999999999999';
 const CONFIG = {
   enabled: true,
+  prepareEnabled: true,
   subscriptionId: SUB,
   resourceGroup: 'rg-example-platform',
   account: 'ai-example',
   location: 'eastus2',
   project: 'axle',
   cacheSeconds: 0,
+  prepareTtlSeconds: 3600,
+  prepareMax: 500,
 };
 const HOST = 'https://management.azure.com';
 
@@ -473,9 +476,14 @@ test('config enables foundry only when azure and the account are complete', () =
   );
   const cfg = loadConfig(azureEnv);
   assert.equal(cfg.foundry.enabled, true);
+  assert.equal(cfg.foundry.prepareEnabled, false);
   assert.equal(cfg.foundry.location, 'eastus2');
   assert.equal(cfg.foundry.subscriptionId, SUB);
   assert.equal(Object.hasOwn(cfg.foundry, 'apiKey'), false);
+  assert.equal(
+    loadConfig({ ...azureEnv, FOUNDRY_PREPARE_ENABLED: 'true' }).foundry.prepareEnabled,
+    true,
+  );
   assert.equal(foundryReadsEnabled(baseEnv), false);
   assert.equal(foundryReadsEnabled(azureEnv), cfg.foundry.enabled);
   assert.equal(foundryReadsEnabled({ ...azureEnv, FOUNDRY_LOCATION: '' }), false);
@@ -587,6 +595,8 @@ test('routes: 503 unconfigured, 403 without foundry:read, 405 on POST, reads for
     }
     assert.equal((await call(tokens.admin, '/api/foundry/models', 'POST')).status, 405);
     assert.equal((await call(tokens.admin, '/api/foundry/availability')).status, 400);
+    assert.equal((await call(tokens.admin, '/api/foundry/quota', 'POST')).status, 405);
+    assert.equal((await call(tokens.admin, '/api/foundry/deployments', 'POST')).status, 405);
     const off = createServer(
       createHandler({
         router: buildRouter({
@@ -621,4 +631,321 @@ test('routes: 503 unconfigured, 403 without foundry:read, 405 on POST, reads for
   } finally {
     server.close();
   }
+});
+
+const PREPARE = {
+  catalogueId: 'OpenAI/gpt-6-sol/2026-09-22',
+  region: 'eastus2',
+  deploymentType: 'DataZoneStandard',
+  capacity: 10,
+  idempotencyKey: 'prep-1',
+};
+
+const modelops = {
+  kind: 'hub-agent',
+  persona: 'miguel',
+  role: 'modelops',
+  scopes: scopesForRole('modelops'),
+};
+
+test('prepare stores an inspectable record and the Azure client only GETs', async () => {
+  const { foundry, audit, calls } = client();
+  const body = await foundry.prepare(PREPARE, main);
+  assert.equal(body.schema, 'foundry-request.v1');
+  assert.equal(body.state, 'prepared');
+  assert.equal(body.submitted, false);
+  assert.equal(body.catalogueId, PREPARE.catalogueId);
+  assert.equal(body.region, 'eastus2');
+  assert.equal(body.deploymentType, 'DataZoneStandard');
+  assert.equal(body.capacity, 10);
+  assert.equal(body.idempotencyKey, 'prep-1');
+  assert.ok(body.id);
+  assert.equal(body.catalogue.state, 'available');
+  assert.equal(JSON.stringify(body).includes('test-token'), false);
+  assert.equal(JSON.stringify(body).includes('should-not-leak'), false);
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every((call) => call.method === 'GET'));
+  const prepared = audit.events.find((event) => event.event === 'foundry.prepare');
+  assert.ok(prepared);
+  assert.equal(prepared.actor, 'hub-agent:main');
+  assert.equal(JSON.stringify(audit.events).includes('test-token'), false);
+});
+
+test('the same idempotency key returns the same prepare record', async () => {
+  const { foundry, calls } = client();
+  const first = await foundry.prepare(PREPARE, main);
+  const second = await foundry.prepare({ ...PREPARE }, main);
+  assert.equal(second.id, first.id);
+  assert.deepEqual(second, first);
+  const writes = calls.filter((call) => call.method !== 'GET');
+  assert.deepEqual(writes, []);
+});
+
+test('prepare refuses an unknown catalogue id', async () => {
+  const { foundry, calls } = client();
+  await assert.rejects(
+    () => foundry.prepare({ ...PREPARE, catalogueId: 'OpenAI/not-a-model/1' }, main),
+    (err) => err instanceof HttpError && err.status === 400 && /catalogue/.test(err.message),
+  );
+  assert.ok(calls.every((call) => call.method === 'GET'));
+});
+
+test('prepare refuses a deployment type that is not on the catalogue entry', async () => {
+  const { foundry } = client();
+  await assert.rejects(
+    () => foundry.prepare({ ...PREPARE, deploymentType: 'GlobalStandard' }, main),
+    (err) => err instanceof HttpError && err.status === 400,
+  );
+});
+
+test('modelops may prepare; a hub token may prepare', async () => {
+  const { foundry } = client();
+  const byModelops = await foundry.prepare(
+    { ...PREPARE, idempotencyKey: 'prep-modelops' },
+    modelops,
+  );
+  assert.equal(byModelops.state, 'prepared');
+  const byHub = await foundry.prepare({ ...PREPARE, idempotencyKey: 'prep-hub' }, { kind: 'hub' });
+  assert.equal(byHub.state, 'prepared');
+});
+
+test('an unauthorized prepare is 403 and audited as foundry.write.denied', async () => {
+  const { foundry, audit, calls } = client();
+  const support = {
+    kind: 'hub-agent',
+    persona: 'sonya',
+    role: 'support',
+    scopes: scopesForRole('support'),
+  };
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, support),
+    (err) => err instanceof HttpError && err.status === 403,
+  );
+  assert.equal(calls.length, 0);
+  const denied = audit.events.find((event) => event.event === 'foundry.write.denied');
+  assert.ok(denied);
+  assert.equal(denied.actor, 'hub-agent:sonya');
+  assert.equal(denied.data?.operation, 'prepare');
+});
+
+test('prepare routes: hub ops and modelops succeed; others 403; unconfigured 503', async () => {
+  const { foundry, audit, calls } = client();
+  const tokens = {
+    hub: 'H'.repeat(48),
+    modelops: 'modelops-token',
+    admin: 'admin-token',
+    support: 'support-token',
+    tenant: 'tenant-token',
+    human: 'human-token',
+    spoke: 'spoke-token',
+  };
+  const principals = {
+    [tokens.hub]: { kind: 'hub' },
+    [tokens.modelops]: {
+      kind: 'hub-agent',
+      persona: 'miguel',
+      role: 'modelops',
+      scopes: scopesForRole('modelops'),
+    },
+    [tokens.admin]: {
+      kind: 'hub-agent',
+      persona: 'main',
+      role: 'admin',
+      scopes: scopesForRole('admin'),
+    },
+    [tokens.support]: {
+      kind: 'hub-agent',
+      persona: 'sonya',
+      role: 'support',
+      scopes: scopesForRole('support'),
+    },
+    [tokens.tenant]: { kind: 'tenant', slug: 'canary' },
+    [tokens.human]: {
+      kind: 'human',
+      role: 'hub-admin',
+      binding: 'hub',
+      email: 'hub-ops-admin@example.test',
+      client: 'cursor',
+      scopes: scopesForHumanRole('hub-admin'),
+    },
+    [tokens.spoke]: {
+      kind: 'human',
+      role: 'spoke-admin',
+      binding: 'tenant:canary',
+      slug: 'canary',
+      email: 'it@example.test',
+      scopes: ['secrets:write-value'],
+    },
+  };
+  const server = createServer(
+    createHandler({
+      router: buildRouter({
+        tenants: {},
+        directives: {},
+        telemetry: {},
+        requests: {},
+        tokens: {},
+        audit,
+        breakglass: {},
+        foundry,
+      }),
+      authenticator: {
+        authenticate(req) {
+          const header = req.headers.authorization || '';
+          const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+          const principal = principals[token];
+          if (!principal) throw new HttpError(401, 'authentication required');
+          return principal;
+        },
+      },
+      readiness: async () => true,
+    }),
+  );
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (token, payload) =>
+    fetch(`${base}/api/foundry/requests/prepare`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+  try {
+    const adminRes = await post(tokens.admin, PREPARE);
+    assert.equal(adminRes.status, 200);
+    const adminBody = await adminRes.json();
+    assert.equal(adminBody.state, 'prepared');
+    assert.equal(adminBody.submitted, false);
+    const replay = await post(tokens.admin, PREPARE);
+    assert.equal(replay.status, 200);
+    const replayBody = await replay.json();
+    assert.equal(replayBody.id, adminBody.id);
+
+    const modelopsRes = await post(tokens.modelops, {
+      ...PREPARE,
+      idempotencyKey: 'prep-route-mo',
+    });
+    assert.equal(modelopsRes.status, 200);
+    const hubRes = await post(tokens.hub, { ...PREPARE, idempotencyKey: 'prep-route-hub' });
+    assert.equal(hubRes.status, 200);
+
+    for (const token of [tokens.support, tokens.tenant, tokens.human, tokens.spoke]) {
+      const denied = await post(token, { ...PREPARE, idempotencyKey: `deny-${token}` });
+      assert.equal(denied.status, 403, token);
+    }
+    const deniedEvents = audit.events.filter((event) => event.event === 'foundry.write.denied');
+    assert.ok(deniedEvents.length >= 4);
+    assert.ok(calls.every((call) => call.method === 'GET'));
+
+    const unknown = await post(tokens.admin, {
+      ...PREPARE,
+      catalogueId: 'OpenAI/missing/1',
+      idempotencyKey: 'prep-missing',
+    });
+    assert.equal(unknown.status, 400);
+
+    const offFoundry = new Foundry({ config: { enabled: false }, audit: new FakeAudit() });
+    const off = createServer(
+      createHandler({
+        router: buildRouter({
+          tenants: {},
+          directives: {},
+          telemetry: {},
+          requests: {},
+          tokens: {},
+          audit: {},
+          breakglass: {},
+          foundry: offFoundry,
+        }),
+        authenticator: {
+          authenticate(req) {
+            if (!req.headers.authorization) throw new HttpError(401, 'authentication required');
+            return { kind: 'hub' };
+          },
+        },
+        readiness: async () => true,
+      }),
+    );
+    await new Promise((resolve) => off.listen(0, '127.0.0.1', resolve));
+    const offBase = `http://127.0.0.1:${off.address().port}`;
+    try {
+      const unconfigured = await fetch(`${offBase}/api/foundry/requests/prepare`, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ignored',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(PREPARE),
+      });
+      assert.equal(unconfigured.status, 503);
+    } finally {
+      off.close();
+    }
+  } finally {
+    server.close();
+  }
+});
+
+test('the same idempotency key is scoped to the authenticated caller', async () => {
+  const { foundry } = client();
+  const first = await foundry.prepare(PREPARE, main);
+  const other = await foundry.prepare(PREPARE, modelops);
+  assert.notEqual(other.id, first.id);
+  assert.equal(other.actor, 'hub-agent:miguel');
+  const replay = await foundry.prepare(PREPARE, main);
+  assert.equal(replay.id, first.id);
+});
+
+test('prepare store evicts expired records and does not stay full', async () => {
+  let now = Date.parse('2026-12-02T00:00:00Z');
+  const { foundry } = client({
+    config: { ...CONFIG, prepareTtlSeconds: 60, prepareMax: 2 },
+    now: () => now,
+  });
+  const first = await foundry.prepare({ ...PREPARE, idempotencyKey: 'ttl-1' }, main);
+  await foundry.prepare({ ...PREPARE, idempotencyKey: 'ttl-2' }, main);
+  const third = await foundry.prepare({ ...PREPARE, idempotencyKey: 'ttl-3' }, main);
+  assert.equal(third.state, 'prepared');
+  now += 60_001;
+  const again = await foundry.prepare({ ...PREPARE, idempotencyKey: 'ttl-1' }, main);
+  assert.notEqual(again.id, first.id);
+});
+
+test('repeated foundry.write.denied rows from the same principal are coalesced', async () => {
+  let now = Date.parse('2026-12-02T00:00:00Z');
+  const { foundry, audit } = client({ now: () => now });
+  const support = {
+    kind: 'hub-agent',
+    persona: 'sonya',
+    role: 'support',
+    scopes: scopesForRole('support'),
+  };
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, support),
+    (err) => err instanceof HttpError && err.status === 403,
+  );
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, support),
+    (err) => err instanceof HttpError && err.status === 403,
+  );
+  assert.equal(audit.events.filter((event) => event.event === 'foundry.write.denied').length, 1);
+  now += 60_001;
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, support),
+    (err) => err instanceof HttpError && err.status === 403,
+  );
+  assert.equal(audit.events.filter((event) => event.event === 'foundry.write.denied').length, 2);
+});
+
+test('prepare stays off until FOUNDRY_PREPARE_ENABLED is true', async () => {
+  const { foundry } = client({ config: { ...CONFIG, prepareEnabled: false } });
+  const catalogue = await foundry.models(new URLSearchParams(), main);
+  assert.equal(catalogue.state, 'ok');
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, main),
+    (err) =>
+      err instanceof HttpError && err.status === 503 && /FOUNDRY_PREPARE_ENABLED/.test(err.message),
+  );
 });

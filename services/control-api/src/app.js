@@ -8036,7 +8036,8 @@ export function buildRouter(svc) {
     return { status: 201, body: await requests.create(params.slug, input, principal) };
   });
 
-  // ---- Microsoft Foundry reads (docs/design/foundry-control.md). GET only. foundry:read. No credential. ----
+  // ---- Microsoft Foundry reads and dry-run prepare (docs/design/foundry-control.md).
+  // Reads are GET and foundry:read. Prepare is POST, Hub Ops and modelops only, and never writes Azure.
   const foundryReady = () => {
     if (!foundry) throw new HttpError(503, FOUNDRY_NOT_CONFIGURED);
     return foundry;
@@ -8056,6 +8057,13 @@ export function buildRouter(svc) {
   r.add('GET', '/api/foundry/quota', async ({ principal, query }) => {
     requireScope(principal, 'foundry:read');
     return foundryReady().quota(query, principal);
+  });
+  r.add('POST', '/api/foundry/requests/prepare', async ({ principal, body, req }) => {
+    const payload = body && typeof body === 'object' && !Array.isArray(body) ? { ...body } : {};
+    if (!payload.idempotencyKey && typeof req?.headers?.['idempotency-key'] === 'string')
+      payload.idempotencyKey = req.headers['idempotency-key'];
+    if (!foundry) throw new HttpError(503, FOUNDRY_NOT_CONFIGURED);
+    return foundry.prepare(payload, principal);
   });
 
   // ---- LiteLLM management (docs/plan/llm-proxy-management-plan.md; PRD 12.1 policies; llmproxy.js) ----
@@ -8304,6 +8312,7 @@ export function buildRouter(svc) {
   });
 
   r.confirmations = confirmations;
+  r.foundry = foundry;
   return r;
 }
 
@@ -8681,6 +8690,19 @@ export function createHandler({
         Object.assign(payload, err.details);
       if (status === 401 || status === 403) {
         const body = stampRefusalBody(status, payload, err);
+        if (
+          status === 403 &&
+          req.method === 'POST' &&
+          url.pathname === '/api/foundry/requests/prepare' &&
+          principal &&
+          !err.foundryDenied
+        ) {
+          try {
+            await router.foundry?.auditWriteDenied(principal, { operation: 'prepare' });
+          } catch {
+            // The 403 still stands if the audit append fails.
+          }
+        }
         log.info('request', {
           method: req.method,
           path: url.pathname,

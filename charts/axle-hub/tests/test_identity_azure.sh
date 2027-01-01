@@ -74,6 +74,7 @@ assert "AZURE_PUBLISH_RUNNER" not in ca_env, ca_env
 assert "CLOUD_POWER_WORKFLOW_ID" not in ca_env, ca_env
 assert "FOUNDRY_RESOURCE_GROUP" not in ca_env, ca_env
 assert "FOUNDRY_ACCOUNT" not in ca_env, ca_env
+assert "FOUNDRY_PREPARE_ENABLED" not in ca_env, ca_env
 job = json.loads(next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "control-api-runner-job")["data"]["job.json"])
 assert "azure.workload.identity/use" not in job["metadata"]["labels"], "the Job's own labels stay the runner contract"
 print("azure identity render ok")
@@ -128,6 +129,7 @@ assert ca_env.get("FOUNDRY_RESOURCE_GROUP") == "rg-example-platform", ca_env
 assert ca_env.get("FOUNDRY_ACCOUNT") == "ai-example", ca_env
 assert ca_env.get("FOUNDRY_LOCATION") == "eastus2", ca_env
 assert ca_env.get("FOUNDRY_PROJECT") == "axle", ca_env
+assert ca_env.get("FOUNDRY_PREPARE_ENABLED") == "false", ca_env
 print("foundry env render ok")
 PY
 # Optional VNet-attached publish runner label (Option A1).

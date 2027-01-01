@@ -69,6 +69,7 @@ cloud:
       account: ""
       location: ""
       project: ""
+      prepareEnabled: false
 
 # ---------------------------------------------------------------------------
 # Hub pack contract (plan 5.2: hub/values.yaml). Consumed here and by later
