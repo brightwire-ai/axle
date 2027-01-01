@@ -12,8 +12,8 @@
  * Tools and tiers: tools.yaml (package contract, PRD 14). Coarse kill switches on top
  * of the gateway policy: MCP_AKAUNTING_ALLOW_WRITES (documents, contacts, accounts,
  * categories), MCP_AKAUNTING_ALLOW_LEDGER_WRITES (transactions, payments, account
- * opening balances, status or line-item changes on a paid document, marking a
- * paid invoice sent, and deleting a document that still has linked payments),
+ * opening balances, status, line-item, or currency changes on a paid document,
+ * marking a paid invoice sent, and deleting a document that still has linked payments),
  * MCP_AKAUNTING_ALLOW_SETTINGS (company/invoice settings). All default off.
  *
  * Endpoints:
@@ -195,7 +195,7 @@ function documentHasLinkedPayments(doc: any): boolean {
   return collectionRows(doc?.transactions).length > 0 || collectionRows(doc?.payments).length > 0;
 }
 
-/** Paid/partial or payment-linked documents keep money status and line items behind the ledger gate. */
+/** Paid/partial or payment-linked documents keep money fields behind the ledger gate. */
 // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
 function refusePaidDocumentMoneyChange(doc: any, changes: Record<string, unknown>): string | null {
   if (!documentHasLinkedPayments(doc)) return null;
@@ -203,6 +203,13 @@ function refusePaidDocumentMoneyChange(doc: any, changes: Record<string, unknown
     return LEDGER_WRITES_DISABLED;
   }
   if (changes.items != null) return LEDGER_WRITES_DISABLED;
+  if (
+    changes.currency_code != null &&
+    String(changes.currency_code) !== String(doc.currency_code ?? '')
+  ) {
+    return LEDGER_WRITES_DISABLED;
+  }
+  if (changes.currency_rate != null) return LEDGER_WRITES_DISABLED;
   return null;
 }
 
@@ -1102,7 +1109,7 @@ export function buildMcpServer(
     'akaunting_update_invoice',
     {
       description:
-        "Update an existing sales invoice (full document PUT) in THIS spoke's Akaunting books. Reconstructs the full document (see mark_sent) and sends amount 0 so Akaunting stores the line sum. Pass items[].description to preserve line text. Optional color/template for PDF branding. The fixed payload does not double a new or re-saved invoice. Correcting an existing doubled row is a re-save through this path and is a separate human-approved data step, not a database patch. This tool does not rewrite rows unless it is called. status, when set, must be draft, sent, or cancelled; omitted status keeps the stored one. Paid and partial are not accepted here. Changing status or items on a paid or partial invoice, or one that still has linked payments, needs MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Other non-money fields stay on the writes gate and keep the stored status. Disabled unless writes enabled. Write action.",
+        "Update an existing sales invoice (full document PUT) in THIS spoke's Akaunting books. Reconstructs the full document (see mark_sent) and sends amount 0 so Akaunting stores the line sum. Pass items[].description to preserve line text. Optional color/template for PDF branding. The fixed payload does not double a new or re-saved invoice. Correcting an existing doubled row is a re-save through this path and is a separate human-approved data step, not a database patch. This tool does not rewrite rows unless it is called. status, when set, must be draft, sent, or cancelled; omitted status keeps the stored one. Paid and partial are not accepted here. Changing status, items, or currency on a paid or partial invoice, or one that still has linked payments, needs MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Notes, dates, contact and branding stay on the writes gate and keep the stored status. Disabled unless writes enabled. Write action.",
       inputSchema: {
         id: z.number().int().min(1).describe('Invoice id'),
         document_number: z.string().optional(),
@@ -1191,7 +1198,7 @@ export function buildMcpServer(
     'akaunting_update_bill',
     {
       description:
-        "Update an existing purchase bill (full document PUT) in THIS spoke's Akaunting books. Reconstructs full document. status, when set, must be draft, received, or cancelled; omitted status keeps the stored one. Paid and partial are not accepted here. Changing status or items on a paid or partial bill, or one that still has linked payments, needs MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Other non-money fields stay on the writes gate and keep the stored status. Disabled unless writes enabled. Write action.",
+        "Update an existing purchase bill (full document PUT) in THIS spoke's Akaunting books. Reconstructs full document. status, when set, must be draft, received, or cancelled; omitted status keeps the stored one. Paid and partial are not accepted here. Changing status, items, or currency on a paid or partial bill, or one that still has linked payments, needs MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Notes, dates, contact and branding stay on the writes gate and keep the stored status. Disabled unless writes enabled. Write action.",
       inputSchema: {
         id: z.number().int().min(1).describe('Bill id'),
         document_number: z.string().optional(),

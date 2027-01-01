@@ -467,6 +467,69 @@ test('paid invoice items change is refused when ledger writes are off and makes 
   );
 });
 
+test('paid invoice currency_code change is refused when ledger writes are off and allowed when they are on', async (t) => {
+  const off = await fixture(t, { docs: { 'invoice:11': paidInvoice } });
+  const refused = await callTool(off.port, 'akaunting_update_invoice', {
+    id: 11,
+    currency_code: 'EUR',
+  });
+  assert.equal(refused.isError, true);
+  assert.match(resultText(refused), /MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set/);
+  assert.equal(
+    off.seen.some((s) => s.method === 'PUT'),
+    false,
+  );
+  assert.ok(off.seen.some((s) => s.method === 'GET' && s.path === '/api/documents/11'));
+
+  const on = await fixture(t, { ledgerWrites: true, docs: { 'invoice:11': paidInvoice } });
+  const allowed = await callTool(on.port, 'akaunting_update_invoice', {
+    id: 11,
+    currency_code: 'EUR',
+  });
+  assert.ok(!allowed.isError, resultText(allowed));
+  const put = on.seen.find((s) => s.method === 'PUT' && s.path === '/api/documents/11');
+  assert.ok(put);
+  assert.match(put.body, /"currency_code":"EUR"/);
+});
+
+test('partial invoice and paid bill currency_code changes are refused when ledger writes are off', async (t) => {
+  const invoice = await fixture(t, { docs: { 'invoice:11': partialInvoice } });
+  const invoiceResult = await callTool(invoice.port, 'akaunting_update_invoice', {
+    id: 11,
+    currency_code: 'EUR',
+  });
+  assert.equal(invoiceResult.isError, true);
+  assert.match(resultText(invoiceResult), /MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set/);
+  assert.equal(
+    invoice.seen.some((s) => s.method === 'PUT'),
+    false,
+  );
+
+  const bill = await fixture(t, { docs: { 'bill:21': paidBill } });
+  const billResult = await callTool(bill.port, 'akaunting_update_bill', {
+    id: 21,
+    currency_code: 'EUR',
+  });
+  assert.equal(billResult.isError, true);
+  assert.match(resultText(billResult), /MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set/);
+  assert.equal(
+    bill.seen.some((s) => s.method === 'PUT'),
+    false,
+  );
+});
+
+test('draft invoice currency_code change stays allowed when ledger writes are off', async (t) => {
+  const { port, seen } = await fixture(t);
+  const result = await callTool(port, 'akaunting_update_invoice', {
+    id: 11,
+    currency_code: 'EUR',
+  });
+  assert.ok(!result.isError, resultText(result));
+  const put = seen.find((s) => s.method === 'PUT' && s.path === '/api/documents/11');
+  assert.ok(put);
+  assert.match(put.body, /"currency_code":"EUR"/);
+});
+
 test('paid invoice notes change stays allowed when ledger writes are off and keeps the stored status', async (t) => {
   const { port, seen } = await fixture(t, { docs: { 'invoice:11': paidInvoice } });
   const result = await callTool(port, 'akaunting_update_invoice', { id: 11, notes: 'Keep paid' });

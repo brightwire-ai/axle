@@ -28,10 +28,10 @@ Money-affecting fields:
 | `akaunting_update_account` | `opening_balance` supplied (including `0`) | Writes and ledger writes |
 | `akaunting_update_account` | name, number, currency, bank name | Writes |
 | `akaunting_update_invoice` | `status` `draft`, `sent`, or `cancelled` on a document that is not paid/partial and has no linked payments; omit to keep the stored status | Writes |
-| `akaunting_update_invoice` | `status` or `items` on a paid/partial invoice, or one with linked payments | Writes and ledger writes |
+| `akaunting_update_invoice` | `status`, `items`, or `currency_code` on a paid/partial invoice, or one with linked payments | Writes and ledger writes |
 | `akaunting_update_invoice` | notes, dates, contact, branding on a paid/partial invoice | Writes; stored status is kept |
 | `akaunting_update_bill` | `status` `draft`, `received`, or `cancelled` on a document that is not paid/partial and has no linked payments; omit to keep the stored status | Writes |
-| `akaunting_update_bill` | `status` or `items` on a paid/partial bill, or one with linked payments | Writes and ledger writes |
+| `akaunting_update_bill` | `status`, `items`, or `currency_code` on a paid/partial bill, or one with linked payments | Writes and ledger writes |
 | `akaunting_update_bill` | notes, dates, contact on a paid/partial bill | Writes; stored status is kept |
 | `akaunting_mark_invoice_sent` | draft or sent invoice with no linked payments | Writes |
 | `akaunting_mark_invoice_sent` | paid/partial invoice, or one with linked payments | Writes and ledger writes |
@@ -41,7 +41,7 @@ Money-affecting fields:
 
 Invoice and bill updates refuse `paid`, `partial`, and any other status outside
 the allowlist. On a paid or partial document, or one that still has linked
-payments, a status or line-item change also needs ledger writes. Marking such
+payments, a status, line-item, or currency change also needs ledger writes. Marking such
 an invoice sent needs the same gate. Deleting a document that still has linked
 payments also removes those payments, so that delete stays behind the ledger
 gate.
