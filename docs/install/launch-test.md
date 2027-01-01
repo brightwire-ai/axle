@@ -20,10 +20,13 @@ The deployment name in the evidence is **pilot deployment**.
   ignores ambient registry credentials.
 - `SOURCE_USERNAME`, `SOURCE_PASSWORD`, `AXLE_DIST_USERNAME`, and `AXLE_DIST_TOKEN` stay unset. Those four are for a
   private mirror only. Setting any of them fails this test.
-- `example-vendor/...` placeholders where the runbook's install answers name pack repositories. `packs/hub` and
-  `packs/spoke-base` are allowlisted on `public-releases` (`tools/release/public-allowlist.txt`), while `packsRepo`
-  remains on `example-vendor/...` until generic packs are published from this repository. A missing generic pack is a
-  failed test. Do not fetch it from a private repository.
+- `example-vendor/...` placeholders where the runbook's install answers name pack repositories. Generic pack **source**
+  is public in this repository under [`packs/`](../../packs/README.md), while signed generic pack OCI publication from
+  the release workflow is still pending (#433). `packs/hub` and `packs/spoke-base` are allowlisted on `public-releases`
+  (`tools/release/public-allowlist.txt`), while `packsRepo` remains on `example-vendor/...` until signed generic packs
+  are published from this repository. A missing generic pack is a failed test. Do not fetch it from a private
+  repository. Private tenant packs stay outside `public-releases`
+  ([Azure hub install](../runbooks/azure-hub-install.md#64-tenant-packs)).
 
 ## Steps
 

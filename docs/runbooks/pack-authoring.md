@@ -2,8 +2,14 @@
 
 PRD 14 (agent pack), ADR-002, ADR-004; plan Section 6. Owner: the Hub Admin persona
 (`pack-authoring` skill) with a human reviewer; Governance reviews layering. Packs
-live in this repository under `packs/`. Triage of the legacy skills and what shipped where:
+live in this repository under [`packs/`](../../packs/README.md). Triage of the legacy skills and what shipped where:
 `docs/plan/skill-triage-2026-09-20.md` ("Implementation status").
+
+> **Public source vs signed packages:** Generic pack source (`spoke-base`, `hub`, `hub-customer`, and `departments`) is
+> public under `packs/`. Signed generic pack OCI publication from the release workflow is still pending (#433;
+> `tools/release/public-allowlist.txt` allowlists `packs/hub` and `packs/spoke-base`). For layering a private tenant
+> pack on a chosen Axle revision and adopting it by digest, see
+> [Azure hub install](azure-hub-install.md#64-tenant-packs).
 
 ## 1. What a pack is
 
@@ -164,9 +170,18 @@ hostnames, realm names, project ids and secret paths stay forbidden. Release wit
 skills, fixtures or persona files into that tenant pack (GT18: three runner passes did, and eval-skill failed).
 `composes` brings every department persona's files; only the seats listed in the tenant's
 `defaults/agents.local.json5` run, so a subset activation lists just those seats (a per-persona filter for composed
-packs is not built). Tenant packs extend spoke-base unpinned: the next tenant build picks up the current spoke-base.
+packs is not built). Tenant packs keep `extends: spoke-base` unpinned in `pack.yaml`; checking out a specific Axle
+revision (release tag or commit SHA) pins the `spoke-base` version that `packs/tools/compose-pack.sh
+<private-packs>/tenants/<slug> <out-dir>` bakes in and records in the `# extends spoke-base <version> (spoke-base)`
+provenance header of `<out-dir>/pack.yaml`. For the full install, rebuild, and adopt-by-digest sequence, see
+[Azure hub install](azure-hub-install.md#64-tenant-packs).
 
 ## 6. Release
+
+The `gcloud builds submit` command below is the Brightwire/GCP Cloud Build pipeline for signed pack releases. The
+public GitHub release workflow does not yet build and publish signed generic pack OCI packages (#433); for building
+and adopting a private tenant pack with `packs/tools/Dockerfile.pack` and digest pins, see
+[Azure hub install](azure-hub-install.md#64-tenant-packs).
 
 ```
 gcloud builds submit --project <project> --config cloudbuild.yaml \

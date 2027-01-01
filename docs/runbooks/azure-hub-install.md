@@ -845,9 +845,16 @@ hubPack:                      # the hub pack's {KEY} placeholders; optional
   docsRepo: example-vendor/axle-docs
 ```
 
-`axleRepo`, `packsRepo` and `docsRepo` above are `example-vendor/...` placeholders. Generic packs are not yet public.
-Leave the placeholders in place until a public pack source exists. Tenant packs and industry packs stay outside the
-public pull.
+`axleRepo`, `packsRepo` and `docsRepo` above are `example-vendor/...` placeholders. `hubPack.packsRepo` only fills the
+`PACKS_REPO` text placeholder in hub seat files (`hub/agents-values.yaml` `pack.placeholders`); it does not configure
+where pack OCI images are pulled or imported from. Generic pack source is public under
+[`packs/`](../../packs/README.md) (`packs/spoke-base`, `packs/hub`, `packs/hub-customer`, `packs/departments`), while
+signed generic pack OCI publication from the release workflow is still pending (#433; `packs/hub` and
+`packs/spoke-base` are allowlisted in `tools/release/public-allowlist.txt`). On the public install path, keep the
+`example-vendor/...` placeholders until signed public pack publication is wired (#433); do not fetch generic packs from
+a private repository (a missing generic pack fails the [launch test](../install/launch-test.md)). Private tenant packs
+stay outside this repository and outside `public-releases`; see [Tenant packs](#64-tenant-packs) (following that
+section does not require changing `hubPack.packsRepo`).
 
 `admin.group` is the Keycloak group Entra `axle-hub-admins` maps into (default `hub-admins`). The generator writes
 `controlApi.operator` from it: hub realm, audiences `mcp-axle` and `control-api`, that group as `hub-admin`, MFA claim
@@ -1502,6 +1509,224 @@ pin is `versions.yaml` under `packs` and the hub agents image. After that pull r
 gateway boot refreshes the skill when `pack.refreshPersonaPolicy` is true. Do not copy the skill into the
 fleet repository, and do not guess a digest. Until the signed image is in a release, the adoption step is
 pack release needed. Which release carries the digest is a release decision; this runbook does not name one.
+
+### 6.4 Tenant packs
+
+Generic pack source is public under [`packs/`](../../packs/README.md) (`packs/spoke-base`, `packs/hub`,
+`packs/hub-customer`, and `packs/departments`). Signed generic pack OCI publication from the release workflow is still
+pending (#433); `tools/release/public-allowlist.txt` allowlists `packs/hub` and `packs/spoke-base`. Private tenant packs
+stay outside this public repository (`ci/pack_public_guard.py` rejects `packs/tenants/*` in Axle) and outside
+`public-releases`.
+
+To layer a private tenant pack on a chosen version of `spoke-base`, using `example-tenant` as the example slug:
+
+1. **Keep the private tenant pack as `tenants/<slug>/`.** Store it in the installation's own private pack repository
+   (for example `tenants/example-tenant/pack.yaml`), declaring `extends: spoke-base` (and optional `composes:`
+   department packs) conforming to `packs/schemas/pack.schema.json` and the pinned `OPENCLAW_VERSION` in
+   `services/gateway-image/build.yaml`. Minimal example:
+
+   ```yaml
+   apiVersion: axle.dev/v1
+   kind: AgentPack
+   name: tenant-example-tenant
+   version: 0.1.0
+   description: Example private tenant pack extending spoke-base.
+   extends: spoke-base
+   compatibility:
+     openclaw: ">=2026.9.5 <2026.11.0"
+     axleSpokeChart: ">=0.0.0-dev"
+     profiles: [lite, standard, regulated]
+   channels:
+     supported: [mattermost, msteams]
+     required: []
+   requiredMcpServers: []
+   modelMatrix:
+     default: litellm/default
+     lanes:
+       budget: litellm/default
+       plan: litellm/default
+       review: litellm/gemini-2.5-pro
+   plugins: []
+   skills: []
+   personas: []
+   files: []
+   ```
+
+   See [Pack authoring](pack-authoring.md#5-composition-extends) for `inherit`, `composes`, persona merging, and
+   inherited-skill fragments.
+
+2. **Pick a specific Axle revision.** From the **Axle checkout root**, choose an immutable release tag (`vX.Y.Z`) or
+   the `commit` SHA from the release manifest in section 4.1 rather than floating `main`, and check it out detached:
+
+   ```bash
+   git checkout --detach <axle-revision>
+   git rev-parse HEAD
+   ```
+
+   The `spoke-base` version baked into your tenant pack comes from this checkout (`packs/spoke-base/pack.yaml`).
+
+3. **Compose with `packs/tools/compose-pack.sh`.** Run the script from the **Axle checkout root**, passing the private
+   tenant pack directory and a dedicated output directory outside the Axle checkout:
+
+   ```bash
+   packs/tools/compose-pack.sh ../private-packs/tenants/example-tenant /tmp/composed-example-tenant
+   ```
+
+   > **Warning:** `packs/tools/compose-pack.sh` deletes `<out-dir>` (`rm -rf`) before recreating it. Always pass a
+   > dedicated empty or scratch output directory, never a directory containing files you need to keep.
+
+   `compose-pack.sh` runs `packs/tools/validate-pack.py` on the source pack, flattens `extends` (and any `composes`
+   packs), splices `packs/spoke-base/templates/human-reply.md` into every persona `SOUL.md`, writes fresh `files[]`
+   sha256 hashes with `packs/tools/build-pack.sh`, and validates the output with `validate-pack.py --composed`. When
+   the tenant pack adds skills or skill fragments, also run from the **Axle checkout root**:
+
+   ```bash
+   packs/tools/lint-skill.sh --pack ../private-packs/tenants/example-tenant
+   packs/tools/eval-skill.sh --pack ../private-packs/tenants/example-tenant
+   ```
+
+   With `skills: []`, both commands exit 0 with `0 skill(s)`.
+
+   **Keep the provenance path neutral.** Line 1 of the composed `pack.yaml` records
+   `# Composed by tools/compose-pack.sh from <relpath>`, where `<relpath>` is computed relative to
+   `<axle-checkout>/packs` (`os.path.relpath(os.path.abspath(<pack-dir>), <axle-checkout>/packs)`). Because `pack.sig`
+   signs `pack.yaml`, any local directory or private repository names in that relative path become part of the signed
+   manifest shipped in the OCI image. To keep it neutral, store the private pack checkout — or stage a temporary clean
+   copy — in a neutrally named sibling directory next to the Axle checkout (such as
+   `../private-packs/tenants/example-tenant`), which records only
+   `# Composed by tools/compose-pack.sh from ../../private-packs/tenants/example-tenant` with no usernames, workspace
+   paths, or private repository names. Never place `tenants/<slug>/` inside `<axle-checkout>/packs/`
+   (`ci/pack_public_guard.py` rejects `packs/tenants/*`).
+
+4. **Check the provenance header and base version.** From the **Axle checkout root**, inspect the provenance header of
+   the composed `pack.yaml`:
+
+   ```bash
+   head -n 5 /tmp/composed-example-tenant/pack.yaml
+   ```
+
+   Verify that line 1 (`# Composed by tools/compose-pack.sh from ...`) exposes no unwanted local path, that the
+   `# extends spoke-base <base-version> (spoke-base)` comment matches `packs/spoke-base/pack.yaml` (along with any
+   `# composes ...` lines when department packs are included), that `extends:` is absent from the composed manifest
+   body, and that the composed tree passes both checks (run from the **Axle checkout root**):
+
+   ```bash
+   packs/tools/build-pack.sh --check /tmp/composed-example-tenant
+   python3 packs/tools/validate-pack.py --composed /tmp/composed-example-tenant
+   ```
+
+5. **Sign, build, and understand the current adoption limitation.** Never pin a pack by tag (`:<version>`).
+
+   - When spoke `pack.verify.signature.enabled` is true, sign the composed manifest before building the image (run from
+     the **Axle checkout root**):
+
+     ```bash
+     packs/tools/sign-pack.sh /tmp/composed-example-tenant <key-ref> <public-key.pem>
+     ```
+
+     Usage is `packs/tools/sign-pack.sh <pack-dir> <key-ref> [public-key.pem]`. `cosign` must be on `PATH` (or set
+     `COSIGN=/path/to/cosign`). The third argument `[public-key.pem]` defaults to `packs/keys/cosign.pub` (Brightwire's
+     pack public key); omitting it for a customer-signed pack causes `sign-pack.sh` to stop at `cosign verify-blob`
+     (it never reaches `verify-sig.js`) while leaving an unverified `pack.sig` behind in the composed directory, so
+     always pass the customer's `<public-key.pem>` file and remove any unverified `pack.sig` before retrying or
+     building. `<key-ref>` is passed to `cosign sign-blob --key` (accepting a local key file or a KMS URI such as
+     `azurekms://...`, `gcpkms://...`, or `awskms://...`), while `<public-key.pem>` must be a local SPKI PEM file.
+     Both `packs/tools/verify-sig.js` (run automatically by `sign-pack.sh` when `node` is on `PATH`) and the spoke
+     chart's `verify-pack` init container when using inline spoke `pack.verify.signature.publicKey` verify an
+     **ECDSA key signing with SHA-256** (base64-encoded DER signature over SHA-256, such as `cosign generate-key-pair`
+     default ECDSA P-256 or KMS `EC_SIGN_P256_SHA256`). Both check only that the key type is EC (not the specific
+     curve), so RSA and Ed25519 keys are rejected (`verify-sig.js` prints
+     `unexpected key type ...; expected ec (P-256)`, and the spoke chart's `verify-pack` init container prints
+     `pack verification failed: signing key is not EC`). Confirm standalone from the **Axle checkout root** with:
+
+     ```bash
+     node packs/tools/verify-sig.js <public-key.pem> /tmp/composed-example-tenant/pack.sig /tmp/composed-example-tenant/pack.yaml
+     ```
+
+     `packs/keys/cosign.pub` verifies Brightwire-signed packs; a customer-signed tenant pack must configure the
+     customer's matching SPKI PEM in spoke `pack.verify.signature.publicKey`. Even with signature verification off,
+     `verify-pack` always verifies every `files[]` sha256 digest.
+   - Build and push the OCI image from the composed directory with `packs/tools/Dockerfile.pack` (run from the **Axle
+     checkout root**):
+
+     ```bash
+     docker build -f packs/tools/Dockerfile.pack \
+       --build-arg PACK=tenants/example-tenant \
+       -t <acr>/axle/packs/tenants/example-tenant:<version> \
+       /tmp/composed-example-tenant
+     docker push <acr>/axle/packs/tenants/example-tenant:<version>
+     ```
+
+     Record the immutable `<acr>/axle/packs/tenants/example-tenant@sha256:<digest>` printed by the push (never pin the
+     tag).
+   - **Adopting the digest (and current fleet workflow limitation):** Adding the entry below under `packs:` in a local
+     copy of the release pins file and rendering from the **Axle checkout root** with
+     `python3 tools/fleet/new-fleet.py <fleet-checkout> ... --pins <local-pins-file>` writes `versions.yaml`
+     (`packs.tenants/<slug>`) and sets `spokes/<slug>/values.yaml` `pack.name: tenant-<slug>`, `pack.version`, and
+     `pack.image`:
+
+     ```yaml
+     packs:
+       tenants/example-tenant:
+         version: "0.1.0"
+         image: <acr>/axle/packs/tenants/example-tenant@sha256:<digest>
+     ```
+
+     Running the pin check **from the fleet repository root** (and fleet PR CI's `python3 ci/pins_consistent.py`,
+     neither of which passes `--pins`) passes when `versions.yaml` and `spokes/<slug>/values.yaml` agree:
+
+     ```bash
+     python3 ci/pins_consistent.py --strict
+     ```
+
+     (Without `--strict`, `ci/pins_consistent.py` allows candidate pins on the roster canary.)
+
+     **Limitation:** No complete automated fleet-workflow-compatible route exists yet for a self-built tenant pack.
+     Both fleet workflows re-run `tools/release/import-release.sh` and compare the fleet against the freshly written
+     `$RUN/release.pins.yaml` from the signed release manifest, which does not contain a self-built tenant pack pushed
+     directly to the installation's ACR:
+
+     - **Install workflow (`fleet-template/.github/workflows/install.yml` -> `tools/install/import.sh`):** runs
+       `tools/release/import-release.sh <release> <acr> --pins "$RUN/release.pins.yaml" --tenants <tenants>` and then
+       `python3 ci/pins_consistent.py --root <fleet> --strict --pins "$RUN/release.pins.yaml"`. Because
+       `tenants/example-tenant` is in `versions.yaml` (`packs`) and absent from `$RUN/release.pins.yaml`,
+       `pins_consistent.py` reports `versions.yaml packs differs from ...: tenants/example-tenant` and `import.sh` stops
+       (`versions.yaml is not release <release> as imported; run the adopt-release workflow first`).
+     - **Adopt-release workflow (`fleet-template/.github/workflows/adopt-release.yml` -> `tools/install/adopt.sh`,
+       section 7):** runs
+       `tools/release/import-release.sh <version> <acr> --pins "$RUN/release.pins.yaml" --tenants <tenants>` and then
+       `tools/fleet/apply-pins.py <fleet> --pins "$RUN/release.pins.yaml" --release <version>`. Because
+       `<acr>/axle/packs/tenants/example-tenant` is under `<acr>/axle/` and absent from the imported release pins,
+       `apply-pins.py` exits 1 (`spokes/<slug>/values.yaml#install: <acr>/axle/packs/tenants/example-tenant is not in the
+       new release`, or `spokes/<slug>/values.yaml: ...` if the block was adopted outside markers) and `adopt.sh` stops.
+     - **Per-deployment manifests (`tools/release/import-release.sh [--public] --deployment <id> --tenants`):**
+       With `--public`, `import-release.sh` merges packs from the private per-deployment manifest
+       (`<from>/deployments/<id>/releases:<version>`) onto the public release; without `--public`, that per-deployment
+       manifest is the release itself. In either mode it verifies the manifest(s) and every pack artifact with `--key`
+       (default `keys/brightwire-release.pub`). That applies only to release-key-signed manifests in the distribution
+       registry, not customer-signed local builds, and neither `tools/install/import.sh` nor `tools/install/adopt.sh`
+       currently passes `--deployment` or `--key`.
+
+   - **Upgrade later:** Advance the Axle checkout to the new revision, bump `version` in `tenants/<slug>/pack.yaml`,
+     re-run steps 3-5 from the **Axle checkout root**, and confirm the new
+     `# extends spoke-base <base-version> (spoke-base)` comment and new `@sha256:<digest>`. When updating a local fleet
+     checkout directly with `tools/fleet/apply-pins.py` (run from the **Axle checkout root**, or using the fleet's
+     vendored `tools/axle/tools/fleet/apply-pins.py`), pass a **local pins file** — a copy of the release's
+     `release.pins.yaml` updated with the new `packs.tenants/example-tenant` entry:
+
+     ```bash
+     python3 tools/fleet/apply-pins.py <fleet-checkout> --pins <local-pins-file> --release <release>
+     ```
+
+     `apply-pins.py` updates `versions.yaml` (`packs.tenants/<slug>`) and rewrites `pack.image` in
+     `spokes/<slug>/values.yaml` to the new digest, but it looks up `pack.version` by `pack.name` (`tenant-<slug>`)
+     rather than `tenants/<slug>` (and `ci/pins_consistent.py` matches on the same lookup), so update `pack.version` in
+     `spokes/<slug>/values.yaml` in the same PR or re-render with
+     `python3 tools/fleet/new-fleet.py <fleet-checkout> ... --pins <local-pins-file>`, then run
+     `python3 ci/pins_consistent.py --strict` from the **fleet repository root**. The `install.yml` and
+     `adopt-release.yml` workflow limitation above still applies to a self-built tenant pack.
+
+See also [Pack authoring](pack-authoring.md) and [`packs/README.md`](../../packs/README.md).
 
 ## 7. Adopting a release
 

@@ -147,7 +147,7 @@ Axle is a Kubernetes platform deployed via Terraform, Helm, and Argo CD; there i
 
 The supported customer installation target is **Azure**, and the documented public path is the [launch test](docs/install/launch-test.md) using the public distribution registry `ghcr.io/brightwire-ai/axle` with anonymous pull (no vendor credentials).
 
-**Current status:** The public install path cannot yet be completed end to end until generic agent packs are published from this repository (`packsRepo` remains on `example-vendor/...` placeholders, and a missing generic pack fails the launch test). See [Installing Axle](docs/install/README.md) and the [launch test](docs/install/launch-test.md) for prerequisites and pass criteria.
+**Current status:** The public install path cannot yet be completed end to end until signed generic agent packs are published from this repository (#433). Generic pack source is public under [`packs/`](packs/README.md), while signed OCI publication from the release workflow is still pending (`packsRepo` remains on `example-vendor/...` placeholders, and a missing generic pack fails the launch test). See [Installing Axle](docs/install/README.md) and the [launch test](docs/install/launch-test.md) for prerequisites and pass criteria.
 
 The commands below are the first steps of a multi-step installation runbook, not a one-command install. Before running them, install the workstation tools listed in step 2 of the [launch test](docs/install/launch-test.md) (`git`, `az`, `terraform`, `kubectl`, `kubelogin`, `helm`, `python3`, `gh`, `oras`, `cosign`, `jq`, `openssl`) and complete the prerequisite admin steps in the [Azure hub install runbook](docs/runbooks/azure-hub-install.md).
 
