@@ -410,3 +410,91 @@ test('invalid invoice and bill statuses are refused before any upstream call eve
   assert.equal(bill.isError, true);
   assert.deepEqual(seen, []);
 });
+
+test('paid invoice status changes are refused when ledger writes are off and allowed when they are on', async (t) => {
+  for (const status of ['draft', 'cancelled'] as const) {
+    const off = await fixture(t, { docs: { 'invoice:11': paidInvoice } });
+    const refused = await callTool(off.port, 'akaunting_update_invoice', { id: 11, status });
+    assert.equal(refused.isError, true, status);
+    assert.match(resultText(refused), /MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set/);
+    assert.equal(
+      off.seen.some((s) => s.method === 'PUT'),
+      false,
+      status,
+    );
+    assert.ok(off.seen.some((s) => s.method === 'GET' && s.path === '/api/documents/11'));
+
+    const on = await fixture(t, { ledgerWrites: true, docs: { 'invoice:11': paidInvoice } });
+    const allowed = await callTool(on.port, 'akaunting_update_invoice', { id: 11, status });
+    assert.ok(!allowed.isError, `${status}: ${resultText(allowed)}`);
+    assert.ok(on.seen.some((s) => s.method === 'PUT' && s.path === '/api/documents/11'));
+  }
+});
+
+test('partial invoice status sent is refused when ledger writes are off', async (t) => {
+  const { port, seen } = await fixture(t, { docs: { 'invoice:11': partialInvoice } });
+  const result = await callTool(port, 'akaunting_update_invoice', { id: 11, status: 'sent' });
+  assert.equal(result.isError, true);
+  assert.match(resultText(result), /MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set/);
+  assert.equal(
+    seen.some((s) => s.method === 'PUT'),
+    false,
+  );
+});
+
+test('paid bill status draft is refused when ledger writes are off', async (t) => {
+  const { port, seen } = await fixture(t, { docs: { 'bill:21': paidBill } });
+  const result = await callTool(port, 'akaunting_update_bill', { id: 21, status: 'draft' });
+  assert.equal(result.isError, true);
+  assert.match(resultText(result), /MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set/);
+  assert.equal(
+    seen.some((s) => s.method === 'PUT'),
+    false,
+  );
+});
+
+test('paid invoice items change is refused when ledger writes are off and makes no PUT', async (t) => {
+  const { port, seen } = await fixture(t, { docs: { 'invoice:11': paidInvoice } });
+  const result = await callTool(port, 'akaunting_update_invoice', {
+    id: 11,
+    items: [{ name: 'Supplies', description: 'Paper', quantity: 3, price: 20 }],
+  });
+  assert.equal(result.isError, true);
+  assert.match(resultText(result), /MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set/);
+  assert.equal(
+    seen.some((s) => s.method === 'PUT'),
+    false,
+  );
+});
+
+test('paid invoice notes change stays allowed when ledger writes are off and keeps the stored status', async (t) => {
+  const { port, seen } = await fixture(t, { docs: { 'invoice:11': paidInvoice } });
+  const result = await callTool(port, 'akaunting_update_invoice', { id: 11, notes: 'Keep paid' });
+  assert.ok(!result.isError, resultText(result));
+  const put = seen.find((s) => s.method === 'PUT' && s.path === '/api/documents/11');
+  assert.ok(put);
+  assert.match(put.body, /"status":"paid"/);
+  assert.match(put.body, /"notes":"Keep paid"/);
+});
+
+test('mark_invoice_sent refuses paid and partial invoices when ledger writes are off', async (t) => {
+  for (const doc of [paidInvoice, partialInvoice]) {
+    const { port, seen } = await fixture(t, { docs: { 'invoice:11': doc } });
+    const result = await callTool(port, 'akaunting_mark_invoice_sent', { id: 11 });
+    assert.equal(result.isError, true, String(doc.status));
+    assert.match(resultText(result), /MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set/);
+    assert.equal(
+      seen.some((s) => s.method === 'PUT'),
+      false,
+      String(doc.status),
+    );
+  }
+});
+
+test('mark_invoice_sent still marks a draft invoice sent when ledger writes are off', async (t) => {
+  const { port, seen } = await fixture(t);
+  const result = await callTool(port, 'akaunting_mark_invoice_sent', { id: 11 });
+  assert.ok(!result.isError, resultText(result));
+  assert.match(resultText(result), /marked sent/);
+  assert.ok(seen.some((s) => s.method === 'PUT' && s.path === '/api/documents/11'));
+});
