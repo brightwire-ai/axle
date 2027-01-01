@@ -19,7 +19,7 @@ Upstream image `documenso/documenso:v2.22.0`, unmodified, pinned by digest.
 
 ## Prerequisites per tenant
 
-1. **Terraform** (needs-apply, `terraform/gcp/envs/example-cloud`): `documenso` in
+1. **Terraform** (needs-apply, in the operator-supplied GCP environment root): `documenso` in
    `tenant_module_names` (Workload Identity for the hook KSA), `tenant_documenso = { "<slug>" =
    { cors_origins = ["https://<module hostname>"] } }` (bucket, `documenso-<slug>@`, its bucket
    grant), and any pre-Axle hostname in `edge_external_hostnames`.
