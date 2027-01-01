@@ -135,10 +135,7 @@ export async function middleware(req: NextRequest) {
       })
     : null;
 
-  const pendingTimestampStamp = Boolean(
-    token && check && !check.valid && check.reason === 'missing-timestamps',
-  );
-  if (!token || !check || (!check.valid && !pendingTimestampStamp)) {
+  if (!token || !check || !check.valid) {
     const shouldClear = Boolean(token) || hasSessionCookieHeader(cookieHeader);
     if (isApiPath(pathname)) {
       const res = NextResponse.json(
@@ -159,11 +156,6 @@ export async function middleware(req: NextRequest) {
     const res = NextResponse.redirect(signInUrl);
     if (shouldClear) clearPulseSessionCookies(res, { cookieHeader });
     return res;
-  }
-
-  if (!check.valid) {
-    // Let the jwt callback stamp missing idle/max fields once.
-    return NextResponse.next();
   }
 
   const operator = check.operator;

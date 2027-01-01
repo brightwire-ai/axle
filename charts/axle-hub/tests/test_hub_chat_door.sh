@@ -124,6 +124,7 @@ assert "control-api" not in (hc.get("audiences") or []) and "control-api" not in
 assert hc["includeAmr"] is True, hc
 assert hc["redirectUris"] == ["https://chat.example.test/oauth/oidc/callback"], hc
 assert hc["namespace"] == "hub", hc
+assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", hc
 print("hub-chat NetworkPolicy and realms.json ok")
 PY
 
@@ -140,8 +141,47 @@ hc = next(c for c in realms["hubRealm"]["clients"] if c["clientId"] == "hub-chat
 assert hc["customAudiences"] == ["assistant-openwebui"]
 assert hc["includeAmr"] is True
 assert hc["namespace"] == "hub"
+assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", hc
 print("implicit hub-chat realm injection ok")
 PY
+
+# 3b. Explicit backchannelLogoutUrl passes JSON Schema validation, is preserved, and rejects whitespace.
+cat > "$tmp/explicit-backchannel.yaml" <<'YAML'
+assistantQueue:
+  enabled: true
+  doors:
+    openwebui:
+      enabled: true
+      clientId: hub-chat
+      audience: assistant-openwebui
+      responders:
+        - name: poller
+          priority: 1
+          route: queue
+          kinds: [turn]
+keycloak:
+  realmBootstrap:
+    hubRealm:
+      clients:
+        - clientId: hub-chat
+          secretName: keycloak-client-hub-chat
+          namespace: hub
+          redirectUris: [https://chat.example.test/oauth/oidc/callback]
+          backchannelLogoutUrl: http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout
+YAML
+render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" > "$tmp/explicit-bc.yaml" || fail "valid backchannelLogoutUrl must pass schema"
+python3 - "$tmp/explicit-bc.yaml" <<'PY' || fail "explicit backchannelLogoutUrl mismatch"
+import json, sys, yaml
+cm = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+hc = next(c for c in json.loads(cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", hc
+print("explicit backchannelLogoutUrl schema + render ok")
+PY
+if render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" \
+  --set 'keycloak.realmBootstrap.hubRealm.clients[0].backchannelLogoutUrl=http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel logout' \
+  >/dev/null 2>"$tmp/bad-bc.err"; then
+  fail "backchannelLogoutUrl with whitespace must fail schema"
+fi
 
 # 4. PRD N13 fail-closed guards: control-api as door audience or client audience must fail render.
 if render "${BASE[@]}" --set assistantQueue.enabled=true \

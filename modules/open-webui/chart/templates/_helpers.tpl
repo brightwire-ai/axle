@@ -234,7 +234,7 @@ end_session_endpoint returning to the Hub Chat origin.
 {{- define "module.hubSignOutRedirectUrl" -}}
 {{- $override := toString (.Values.hub.signOutRedirectUrl | default "") -}}
 {{- if $override -}}
-{{- if not (regexMatch "^https://[^/@[:space:]\"']+(?:/[^[:space:]\"']*)?$" $override) -}}
+{{- if not (regexMatch "^https://[^/@[:space:]\"']+(/[^[:space:]\"']*)?$" $override) -}}
 {{- fail (printf "hub.signOutRedirectUrl must be an https:// URL without credentials or whitespace (got %q)" $override) -}}
 {{- end -}}
 {{- $override -}}

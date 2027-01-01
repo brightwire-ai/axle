@@ -135,6 +135,29 @@ describe('Pulse middleware session policy', () => {
     expect(page.cookies.get(`${SECURE}.1`)?.maxAge).toBe(0);
   });
 
+  it('rejects and clears legacy session cookies missing idle/max timestamps', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      iat: Math.floor(NOW / 1000) - 60,
+    };
+    const page = await middleware(req('/models', { cookie: `${SECURE}=tok` }));
+    expect(page.status).toBe(307);
+    expect(page.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fmodels',
+    );
+    expect(page.cookies.get(SECURE)?.maxAge).toBe(0);
+
+    const api = await middleware(req('/api/models', { cookie: `${SECURE}=tok` }));
+    expect(api.status).toBe(401);
+    expect(await api.json()).toEqual({
+      error: 'Unauthorized: sign in required',
+      code: 'SESSION_EXPIRED',
+      signInPath: '/auth/signin',
+    });
+    expect(api.cookies.get(SECURE)?.maxAge).toBe(0);
+    expect(jwtMock.encode).not.toHaveBeenCalled();
+  });
+
   it('rejects max-lifespan-expired sessions even when recently active', async () => {
     jwtMock.tokens[SECURE] = {
       sub: 'u1',

@@ -216,6 +216,23 @@ grep -q 'offline' "$tmp/err" || fail "expected offline error: $(cat "$tmp/err")"
 grep -q 'maxSessionSeconds' "$tmp/err" || fail "expected maxSessionSeconds error: $(cat "$tmp/err")"
 ! hub_render --set 'hub.signOutRedirectUrl=http://insecure.example.test/logout' || fail "insecure signOutRedirectUrl must fail"
 grep -q 'hub.signOutRedirectUrl' "$tmp/err" || fail "expected hub.signOutRedirectUrl error: $(cat "$tmp/err")"
+# Valid explicit hub.signOutRedirectUrl override renders WEBUI_AUTH_SIGNOUT_REDIRECT_URL.
+"${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
+  --set hub.signOutRedirectUrl=https://pulse.example.test/api/auth/federated-logout \
+  --set module.hostname=chat.hub.example.test \
+  --set platform.keycloak.url=https://auth.example.test \
+  --set database.host=10.0.0.5 \
+  --set sidecar.backupBucket=example-hub-backups \
+  --set tools.image=registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  > "$tmp/hub-signout-override.yaml" || fail "valid hub.signOutRedirectUrl override must render"
+python3 - "$tmp/hub-signout-override.yaml" <<'PY' || fail "explicit hub.signOutRedirectUrl env mismatch"
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = next(d for d in docs if d["kind"] == "Deployment")
+env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+assert env["WEBUI_AUTH_SIGNOUT_REDIRECT_URL"] == "https://pulse.example.test/api/auth/federated-logout", env.get("WEBUI_AUTH_SIGNOUT_REDIRECT_URL")
+print("explicit hub.signOutRedirectUrl render ok")
+PY
 # Explicit sso.autoRedirect=false overrides hub default.
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set sso.autoRedirect=false \

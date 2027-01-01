@@ -8,6 +8,7 @@
 {{- if and (.Values.assistantQueue).enabled $owDoor.enabled }}
 {{- $cid := $owDoor.clientId | default "hub-chat" }}
 {{- $aud := $owDoor.audience | default "hub-chat-door" }}
+{{- $defaultBackchannelUrl := printf "http://open-webui.%s.svc.cluster.local:8080/oauth/backchannel-logout" .Values.chat.namespace }}
 {{- if eq $aud "control-api" }}
 {{- fail "assistantQueue.doors.openwebui.audience must be its own audience, not control-api (PRD N13)" }}
 {{- end }}
@@ -34,6 +35,9 @@
 {{- $customAuds = append $customAuds $aud }}
 {{- $_ := set $c "customAudiences" $customAuds }}
 {{- end }}
+{{- if not $c.backchannelLogoutUrl }}
+{{- $_ := set $c "backchannelLogoutUrl" $defaultBackchannelUrl }}
+{{- end }}
 {{- $_ := set $c "includeAmr" true }}
 {{- $outClients = append $outClients $c }}
 {{- else }}
@@ -41,7 +45,7 @@
 {{- end }}
 {{- end }}
 {{- if not $found }}
-{{- $outClients = append $outClients (dict "clientId" $cid "secretName" (printf "keycloak-client-%s" $cid) "namespace" .Values.chat.namespace "customAudiences" (list $aud) "includeAmr" true "redirectUris" (list) "webOrigins" (list)) }}
+{{- $outClients = append $outClients (dict "clientId" $cid "secretName" (printf "keycloak-client-%s" $cid) "namespace" .Values.chat.namespace "customAudiences" (list $aud) "includeAmr" true "backchannelLogoutUrl" $defaultBackchannelUrl "redirectUris" (list) "webOrigins" (list)) }}
 {{- end }}
 {{- $_ := set $hubRealm "clients" $outClients }}
 {{- $_ := set $realms "hubRealm" $hubRealm }}

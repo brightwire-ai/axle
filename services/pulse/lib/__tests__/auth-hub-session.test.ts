@@ -42,6 +42,10 @@ const ID = 'eyJhbGciOiJSUzI1NiJ9.id.SIGNATURE-ID';
 
 type Cb = Required<ReturnType<typeof buildAuthConfig>>['callbacks'];
 const callbacks = () => buildAuthConfig().callbacks as Cb;
+const activeTimestamps = () => ({
+  lastActivityAt: Date.now(),
+  sessionMaxExpiresAt: Date.now() + 86_400_000,
+});
 const signIn = (expiresAtSec: number) => ({
   token: {} as Record<string, unknown>,
   account: {
@@ -118,6 +122,7 @@ describe('hub session tokens', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 30_000, refreshToken: REFRESH },
       },
     });
@@ -134,7 +139,10 @@ describe('hub session tokens', () => {
       vi.fn(async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })),
     );
     const token = await jwt({
-      token: { hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH } },
+      token: {
+        ...activeTimestamps(),
+        hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
+      },
     });
     // In hub mode, a permanent refresh failure ends the Pulse session immediately (axle #98).
     expect(token).toBeNull();
@@ -162,27 +170,16 @@ describe('hub session tokens', () => {
     expect(await jwt({ token: { ...signed, lastActivityAt: start + 86_000_000 } })).toBeNull();
   });
 
-  it('stamps missing session timestamps once and does not take max lifespan from iat', async () => {
+  it('fails closed on legacy tokens missing session timestamps instead of stamping a fresh window', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const start = Date.parse('2026-12-31T12:00:00Z');
     vi.setSystemTime(start);
-    const stamped = await jwt({
-      token: {
-        sub: 'u1',
-        iat: Math.floor(start / 1000) - 10_000,
-        roles: ['pulse-admin'],
-      },
-    });
-    expect(stamped.lastActivityAt).toBe(start);
-    expect(stamped.sessionMaxExpiresAt).toBe(start + 86_400_000);
-
-    vi.setSystemTime(start + 86_400_000);
     expect(
       await jwt({
         token: {
-          ...stamped,
-          lastActivityAt: start + 86_400_000,
-          iat: Math.floor(Date.now() / 1000),
+          sub: 'u1',
+          iat: Math.floor(start / 1000) - 60,
+          roles: ['pulse-admin'],
         },
       }),
     ).toBeNull();
@@ -202,7 +199,7 @@ describe('hub session tokens', () => {
     });
     vi.stubGlobal('fetch', fetchImpl);
     const expired = { accessToken: ACCESS, expiresAt: Date.now() - 1_000, refreshToken: REFRESH };
-    let token = await jwt({ token: { hub: expired } });
+    let token = await jwt({ token: { ...activeTimestamps(), hub: expired } });
     expect(token.hub).toEqual(expired);
     expect((await session(token)).humanPrincipal).toBe('retry');
     vi.setSystemTime(new Date(Date.now() + 10_000));
@@ -269,6 +266,7 @@ describe('publish roles recomputed on token refresh', () => {
     );
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin', 'pulse-viewer'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
       },
@@ -288,6 +286,7 @@ describe('publish roles recomputed on token refresh', () => {
     );
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin', 'pulse-viewer'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
       },
@@ -314,6 +313,7 @@ describe('publish roles recomputed on token refresh', () => {
     );
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin', 'pulse-viewer'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
       },
@@ -405,6 +405,7 @@ describe('spoke session tokens', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
       },
@@ -480,6 +481,7 @@ describe('session groups claim propagation (PL Q8)', () => {
     );
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin', 'pulse-viewer'],
         groups: ['pulse-admins', 'managers'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
