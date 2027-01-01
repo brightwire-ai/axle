@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fleetlib import blocks, yamlio  # noqa: E402
 from fleetlib.inputs import InputError, canonical_sha256, load_pins  # noqa: E402
 from fleetlib.render import apply_mcp_reads, fill_hub_admin_policy  # noqa: E402
+from fleetlib.safeio import PathError, write_text, write_text_nofollow  # noqa: E402
 
 REF = re.compile(
     r"^(?P<repo>[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+)@(?P<digest>sha256:[0-9a-f]{64})$"
@@ -705,12 +706,17 @@ def main(argv=None) -> int:
         for e in errors:
             print(f"apply-pins: {e}", file=sys.stderr)
         return 1
-    for path, text in out.items():
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
-    if a.notes_file:
-        with open(a.notes_file, "w", encoding="utf-8") as f:
-            json.dump({"adopted_swaps": adopted_swaps, "kept_packs": kept_packs}, f)
+    try:
+        for path, text in out.items():
+            write_text(a.fleet, path, text)
+        if a.notes_file:
+            write_text_nofollow(
+                a.notes_file,
+                json.dumps({"adopted_swaps": adopted_swaps, "kept_packs": kept_packs}),
+            )
+    except PathError as e:
+        print(f"apply-pins: {e}", file=sys.stderr)
+        return 2
     for b in adopted:
         print(f"note: {b} was adopted; its pins are yours to move")
     for s in adopted_swaps:

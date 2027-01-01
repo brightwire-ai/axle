@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fleetlib import blocks, render, vendor, yamlio  # noqa: E402
 from fleetlib.drift import scrub_json_text, scrub_yaml_text  # noqa: E402
 from fleetlib.inputs import InputError, load_answers, load_outputs, load_pins  # noqa: E402
+from fleetlib.safeio import PathError, write_text  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKIP_DIRS = {"_spoke", "__pycache__", ".git"}
@@ -473,9 +474,11 @@ def main(argv=None) -> int:
         return 1 if changed else 0
     for rel in changed:
         path = os.path.join(dest, rel)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(results[rel])
+        try:
+            write_text(dest, path, results[rel])
+        except PathError as e:
+            print(f"new-fleet: {e}", file=sys.stderr)
+            return 2
         if rel.endswith((".sh", ".py", ".mjs")) and (
             rel.startswith("tools/") or rel.startswith("ci/")
         ):

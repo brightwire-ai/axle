@@ -373,8 +373,8 @@ class GeneratorTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, work, True)
         raw = json.loads(INPUTS.read_text())
         raw["postgres_admin_login"]["value"] = "sk-do-not-record-this-token"
-        raw["postgres_ca_bundle"]["value"] = (
-            "-----BEGIN PRIVATE KEY-----\nAAAASECRETKEY\n-----END PRIVATE KEY-----\n"
+        raw["get_credentials_command"]["value"] = (
+            "-----BEGIN PRIVATE KEY-----AAAASECRETKEY-----END PRIVATE KEY-----"
         )
         raw["foundry_api_key_secret_name"] = {
             "sensitive": True,

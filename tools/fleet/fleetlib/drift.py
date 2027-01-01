@@ -14,6 +14,7 @@ import os
 import re
 
 from . import blocks, yamlio
+from .safeio import write_text
 
 # A true flag in the new body assumes this vault secret. The chart's ExternalSecret will not sync
 # until the secret exists. A public half is what the block names; mint-platform-secrets.sh can
@@ -395,8 +396,7 @@ def apply_items(fleet: str, items: list[Item]) -> list[str]:
             text = handle.read()
         new, filled = blocks.fill(text, blk, rel)
         if filled and new != text:
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(new)
+            write_text(fleet, path, new)
             written.append(rel)
     return written
 

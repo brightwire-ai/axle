@@ -79,12 +79,138 @@
           "type": "object"
         }
       }
+    },
+    "profileOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "compactionModel": {
+              "type": "string",
+              "pattern": "^(litellm/[A-Za-z0-9._:-]+)?$"
+            }
+          }
+        }
+      }
     }
   },
   "properties": {
     "slug": {
       "$ref": "#/$defs/slug",
       "description": "Read by the ApplicationSet generator; equals tenant.slug."
+    },
+    "cloud": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "gcp",
+            "azure"
+          ]
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
+              }
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            }
+          }
+        },
+        "azureApis": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
+              }
+            }
+          }
+        },
+        "apiServer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
+              }
+            },
+            "kubeApiserverEntity": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keycloak": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^https://"
+            }
+          }
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "className": {
+          "type": "string"
+        }
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lite": {
+          "$ref": "#/$defs/profileOverride"
+        },
+        "standard": {
+          "$ref": "#/$defs/profileOverride"
+        },
+        "regulated": {
+          "$ref": "#/$defs/profileOverride"
+        }
+      }
     },
     "images": {
       "type": "object",
@@ -102,13 +228,21 @@
         "pulse": {
           "type": "string",
           "pattern": "@sha256:[a-fA-F0-9]{64}$"
+        },
+        "browser": {
+          "type": "string",
+          "pattern": "@sha256:[a-fA-F0-9]{64}$"
+        },
+        "ragMcp": {
+          "type": "string",
+          "pattern": "@sha256:[a-fA-F0-9]{64}$"
         }
       }
     },
     "secrets": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Secret Manager project and Workload Identity cluster reference for the per-tenant SecretStore.",
+      "description": "Secret Manager project and Workload Identity cluster reference for the per-tenant SecretStore, or the Azure Key Vault and workload identity the generator writes.",
       "properties": {
         "projectId": {
           "type": "string"
@@ -127,6 +261,29 @@
               "type": "string"
             }
           }
+        },
+        "azure": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "vaultUrl": {
+              "type": "string",
+              "pattern": "^(https://[a-z0-9-]{3,24}\\.[a-z0-9.-]+/?)?$"
+            },
+            "tenantId": {
+              "type": "string"
+            },
+            "clientId": {
+              "type": "string"
+            }
+          }
+        },
+        "extra": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          }
         }
       }
     },
@@ -135,6 +292,21 @@
       "additionalProperties": false,
       "description": "Shared Gateway load-balancer health-check source ranges admitted by the tenant NetworkPolicy, hostname redirects issued by the Gateway for a tenant's pre-Axle hostnames, and public hostnames rewritten onto a Pulse kiosk path.",
       "properties": {
+        "flavor": {
+          "type": "string",
+          "enum": [
+            "",
+            "gke",
+            "agc",
+            "ngf"
+          ]
+        },
+        "gatewayPodLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "healthCheckCidrs": {
           "type": "array",
           "items": {
@@ -261,6 +433,18 @@
           "type": "string",
           "pattern": "^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$",
           "description": "Tenant Google service account from the Terraform tenant module."
+        },
+        "azure": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "clientId": {
+              "type": "string"
+            },
+            "pulseClientId": {
+              "type": "string"
+            }
+          }
         }
       }
     },
@@ -565,6 +749,79 @@
           "minimum": 0,
           "maximum": 600
         },
+        "trustedProxies": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]+(/[0-9]{1,3})?$"
+          }
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "baseConfigOverrides": {
+          "type": "object"
+        },
+        "mcpPersonaClients": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "servers": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,30}$"
+              }
+            },
+            "personas": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,40}$"
+              }
+            }
+          }
+        },
+        "agents": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "agentToAgent": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "allow": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,30}$"
+                  }
+                }
+              }
+            },
+            "sessionsVisibility": {
+              "type": "string",
+              "enum": [
+                "self",
+                "all"
+              ]
+            }
+          }
+        },
         "priorityClassName": {
           "type": "string",
           "maxLength": 253,
@@ -594,6 +851,10 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
                 }
               }
             },
@@ -800,7 +1061,7 @@
         },
         "backupBucket": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$"
+          "pattern": "^([a-z0-9][a-z0-9._-]{1,61}[a-z0-9]|az://[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]/[a-z0-9][a-z0-9._-]+)$"
         },
         "backupSchedule": {
           "type": "string"

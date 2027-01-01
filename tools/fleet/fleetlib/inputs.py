@@ -153,6 +153,17 @@ NULLABLE = {
     "ngf_namespace",
     "ngf_service_annotations",
 }
+# PEM bundles are the only outputs that may contain newlines. Every other string
+# and every mapping key must be a single line of printable ASCII.
+PEM_OUTPUTS = {"postgres_ca_bundle", "mysql_ca_bundle"}
+_PRINTABLE = re.compile(r"^[\x20-\x7e]*$")
+_PEM_BODY = re.compile(r"^[A-Za-z0-9+/=]+$")
+_PEM_BLOCK = (
+    r"-----BEGIN CERTIFICATE-----\n"
+    r"(?:[A-Za-z0-9+/=]+\n)+"
+    r"-----END CERTIFICATE-----"
+)
+_PEM = re.compile(rf"^{_PEM_BLOCK}(?:\n+{_PEM_BLOCK})*\n?$")
 
 
 class InputError(ValueError):
@@ -225,7 +236,57 @@ def load_outputs(path: str) -> dict:
         raise InputError(
             f"{path}: name_prefix {out['name_prefix']!r} is not a Terraform name_prefix"
         )
+    problems = _format_problems(out)
+    if problems:
+        raise InputError(f"{path}: " + "; ".join(problems))
     return out
+
+
+def _format_problems(outputs: dict) -> list[str]:
+    problems = []
+    for name, value in outputs.items():
+        problems.extend(_value_problems(value, name, pem=name in PEM_OUTPUTS))
+    return problems
+
+
+def _value_problems(value, where: str, *, pem: bool) -> list[str]:
+    if value is None or isinstance(value, (bool, int, float)):
+        return []
+    if isinstance(value, str):
+        if pem:
+            if not _PEM.fullmatch(value) or any(
+                not _PEM_BODY.fullmatch(line)
+                for line in value.splitlines()
+                if line and not line.startswith("-----")
+            ):
+                return [
+                    f"{where} is not a PEM certificate bundle "
+                    "(BEGIN/END lines and base64 body only)"
+                ]
+            return []
+        if "\n" in value or "\r" in value:
+            return [f"{where} contains a newline"]
+        if not _PRINTABLE.fullmatch(value):
+            return [f"{where} contains a character outside the expected pattern"]
+        return []
+    if isinstance(value, list):
+        problems = []
+        for i, item in enumerate(value):
+            problems.extend(_value_problems(item, f"{where}[{i}]", pem=False))
+        return problems
+    if isinstance(value, dict):
+        problems = []
+        for key, item in value.items():
+            key_s = str(key)
+            if "\n" in key_s or "\r" in key_s:
+                problems.append(f"{where} key contains a newline")
+            elif not _PRINTABLE.fullmatch(key_s):
+                problems.append(
+                    f"{where} key contains a character outside the expected pattern"
+                )
+            problems.extend(_value_problems(item, f"{where}.{key_s}", pem=False))
+        return problems
+    return [f"{where} has an unsupported type {type(value).__name__}"]
 
 
 # ---------------------------------------------------------------------------------------------------- answers
