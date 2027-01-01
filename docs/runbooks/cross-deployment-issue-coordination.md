@@ -194,7 +194,8 @@ Every deployment runs the Control API issue watch poller (`ISSUE_WATCH_ENABLED=t
   linked to this caller (neutral `src:hub` issues via `issue_caller_links` and legacy
   `from:<caller>` / `affects:<caller>` issues) without replaying historical comments.
 - Customer edges poll through `PLATFORM_REPOS_URL` using their existing fleet GitHub App key
-  (no PAT and no inbound webhook port). Hubs reachable by GitHub can optionally enable
+  (no PAT and no inbound webhook port). The platform hub does not dispatch a wake directive to a
+  customer-edge gateway. Hubs reachable by GitHub can optionally enable
   `POST /api/hooks/github` (`controlApi.githubWebhook.enabled: true`) for instant HMAC-SHA256
   verified wakeups.
 - When maintainers post comments, add collaboration labels (`awaiting:reporter`,

@@ -61,6 +61,7 @@ import {
   WORKFLOW_INPUT_VAL_RE,
 } from './hub-workflows-contract.js';
 import { independentMergeGap, runnerCommitPresent } from './independent-review.js';
+import { filingSessionForPersona } from './issue-watch.js';
 import { log } from './log.js';
 import { classifyQueueError, landPullRequest, queueLookupFailedMessage } from './merge-queue.js';
 import { colourWithLift, loadMergeClasses } from './mergeclasses.js';
@@ -4611,7 +4612,12 @@ export class Repos {
     spoke = null,
     affects = null,
     principal = null,
+    session = '',
   }) {
+    if (session) {
+      const filingPersona = spoke ? String(spoke.persona || '') : String(principal?.persona || '');
+      filingSessionForPersona(session, filingPersona);
+    }
     let r;
     if (spoke) {
       this.requireReadable();

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { buildRouter, createHandler } from '../src/app.js';
+import { createAuthenticator, sha256Hex } from '../src/auth.js';
 import { ConfigError, loadConfig } from '../src/config.js';
 import {
   buildIssueWatchWake,
@@ -306,6 +307,7 @@ test('IssueWatcher routes wakes by creator kind, enforces coalesce/daily-cap/mut
     audit,
     hubSlug: 'hub',
     hubSeats: { triage: 'sonya-support' },
+    spokeTenantExists: async (slug) => slug === 'acme',
     config: {
       enabled: true,
       intervalSeconds: 600,
@@ -337,10 +339,11 @@ test('IssueWatcher routes wakes by creator kind, enforces coalesce/daily-cap/mut
   const first = await watcher.tick();
   assert.equal(first.checked, 3);
   assert.equal(first.wakes, 3);
-  // #10 -> hub-agent carlos directive, #12 -> triage seat sonya-support directive, #11 -> mentionQueue
+  // #10 -> hub-agent carlos directive, #12 -> filing spoke persona, #11 -> mentionQueue
   assert.equal(directives.created.length, 2);
   assert.equal(directives.created[0].params.agent, 'carlos');
-  assert.equal(directives.created[1].params.agent, 'sonya-support');
+  assert.equal(directives.created[1].params.agent, 'main');
+  assert.equal(directives.created[1].slug, 'acme');
   assert.equal(mentionQueue.events.length, 1);
   assert.equal(mentionQueue.events[0].rule, 'ISSUE_FOLLOW');
   assert.equal(mentionQueue.events[0].userId, 'control-api');
@@ -623,6 +626,266 @@ test('HTTP routes: filing auto-registers watches, comment marks own comment id, 
       headers: { authorization: `Bearer ${hubToken}` },
     });
     assert.equal(missingRes.status, 404);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('hub-issue without a gateway stamp does not bind the watch to x-axle-persona', async () => {
+  const gh = {
+    async ensureIssueLabel() {},
+    async createIssue(repo, input) {
+      return {
+        number: 77,
+        url: `https://github.com/${repo}/issues/77`,
+        state: 'open',
+        labels: input.labels,
+      };
+    },
+    async getIssue(_repo, number) {
+      return {
+        number,
+        title: 'missing stamp',
+        body: 'file without gateway stamp',
+        state: 'open',
+        pullRequest: false,
+        labels: ['from:spoke-a'],
+        author: 'a',
+        url: 'u',
+      };
+    },
+    async listIssueComments() {
+      return [{ id: 9, body: 'please confirm', user: 'maintainer' }];
+    },
+  };
+  const audit = new FakeAudit();
+  const repos = new Repos({
+    github: gh,
+    audit,
+    config: {
+      org: 'brightwire-ai',
+      allowlist: ['axle'],
+      issueAllowlist: ['brightwire-ai/axle'],
+      issueFrom: 'hub',
+    },
+  });
+  const spokeIssue = new SpokeIssueFiling({
+    repos,
+    tenants: {
+      async mustExist() {},
+    },
+    requests: {
+      async list() {
+        return [];
+      },
+      async supportRows() {
+        return [];
+      },
+      async create(slug, spec) {
+        return { id: 'req-spoke-77', slug, kind: spec.kind, status: 'open' };
+      },
+    },
+    config: { enabled: true, optOut: [], repo: 'brightwire-ai/axle', dailyCap: 10 },
+  });
+  const store = new MemIssueWatchStore();
+  const directives = makeDirectives();
+  const issueWatcher = new IssueWatcher({
+    store,
+    repos,
+    directives,
+    mentionQueue: makeMentionQueue(),
+    audit,
+    hubSlug: 'hub',
+    spokeTenantExists: async (slug) => slug === 'spoke-a',
+  });
+  const tenantToken = 't'.repeat(40);
+  const authenticator = createAuthenticator({
+    hubToken: 'h'.repeat(40),
+    lookupTenantToken: async (hash) =>
+      hash === sha256Hex(tenantToken) ? { id: 'spoke-a', slug: 'spoke-a', kind: 'tenant' } : null,
+  });
+  const srv = await startServer(
+    createHandler({
+      router: buildRouter({
+        audit,
+        repos,
+        spokeIssue,
+        issueWatcher,
+        hubSlug: 'hub',
+      }),
+      authenticator,
+      readiness: async () => true,
+    }),
+  );
+  try {
+    const res = await fetch(`${srv.url}/api/tenants/spoke-a/hub-issue`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tenantToken}`,
+        'content-type': 'application/json',
+        'x-axle-persona': 'reviewer',
+      },
+      body: JSON.stringify({ title: 'missing stamp', body: 'file without gateway stamp' }),
+    });
+    const payload = await res.json();
+    assert.equal(res.status, 201, payload.error || JSON.stringify(payload));
+    const sessionRes = await fetch(`${srv.url}/api/tenants/spoke-a/hub-issue`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tenantToken}`,
+        'content-type': 'application/json',
+        'x-axle-persona': 'reviewer',
+        'x-axle-session': 'agent:reviewer:chat:other-1',
+      },
+      body: JSON.stringify({ title: 'missing stamp session', body: 'session without stamp' }),
+    });
+    assert.equal(sessionRes.status, 400);
+    const watch = await store.getByIssue('brightwire-ai/axle', 77);
+    assert.equal(watch.creatorKind, 'spoke');
+    assert.equal(watch.creatorPersona, '');
+    assert.equal(watch.filingSession, '');
+    assert.equal(watch.gatewaySlug, '');
+    const built = buildIssueWatchWake(watch, {
+      state: 'open',
+      reason: 'comment',
+      action: 'comment',
+      external: [],
+    });
+    assert.equal(built.params.agent, 'sonya-support');
+    const check = await issueWatcher.checkIssue('brightwire-ai/axle', 77);
+    assert.equal(check.woke, true);
+    assert.equal(directives.created.length, 1);
+    assert.equal(directives.created[0].slug, 'hub');
+    assert.equal(directives.created[0].params.agent, 'sonya-support');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a later hub-issue filing without a gateway stamp clears an earlier binding', async () => {
+  const gh = {
+    async ensureIssueLabel() {},
+    async createIssue(repo, input) {
+      return {
+        number: 78,
+        url: `https://github.com/${repo}/issues/78`,
+        state: 'open',
+        labels: input.labels,
+      };
+    },
+    async getIssue(_repo, number) {
+      return {
+        number,
+        title: 'refile',
+        body: 'refile without stamp',
+        state: 'open',
+        pullRequest: false,
+        labels: ['from:spoke-a'],
+        author: 'a',
+        url: 'u',
+      };
+    },
+    async listIssueComments() {
+      return [{ id: 11, body: 'please confirm', user: 'maintainer' }];
+    },
+  };
+  const audit = new FakeAudit();
+  const repos = new Repos({
+    github: gh,
+    audit,
+    config: {
+      org: 'brightwire-ai',
+      allowlist: ['axle'],
+      issueAllowlist: ['brightwire-ai/axle'],
+      issueFrom: 'hub',
+    },
+  });
+  const spokeIssue = new SpokeIssueFiling({
+    repos,
+    tenants: {
+      async mustExist() {},
+    },
+    requests: {
+      async list() {
+        return [];
+      },
+      async supportRows() {
+        return [];
+      },
+      async create(slug, spec) {
+        return { id: 'req-spoke-78', slug, kind: spec.kind, status: 'open' };
+      },
+    },
+    config: { enabled: true, optOut: [], repo: 'brightwire-ai/axle', dailyCap: 10 },
+  });
+  const store = new MemIssueWatchStore();
+  const directives = makeDirectives();
+  const issueWatcher = new IssueWatcher({
+    store,
+    repos,
+    directives,
+    mentionQueue: makeMentionQueue(),
+    audit,
+    hubSlug: 'hub',
+    spokeTenantExists: async (slug) => slug === 'spoke-a',
+  });
+  const tenantToken = 't'.repeat(40);
+  const authenticator = createAuthenticator({
+    hubToken: 'h'.repeat(40),
+    lookupTenantToken: async (hash) =>
+      hash === sha256Hex(tenantToken) ? { id: 'spoke-a', slug: 'spoke-a', kind: 'tenant' } : null,
+  });
+  const srv = await startServer(
+    createHandler({
+      router: buildRouter({
+        audit,
+        repos,
+        spokeIssue,
+        issueWatcher,
+        hubSlug: 'hub',
+      }),
+      authenticator,
+      readiness: async () => true,
+    }),
+  );
+  try {
+    const stamped = await fetch(`${srv.url}/api/tenants/spoke-a/hub-issue`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tenantToken}`,
+        'content-type': 'application/json',
+        'x-axle-agent': 'main',
+        'x-axle-session': 'agent:main:chat:filing-78',
+      },
+      body: JSON.stringify({ title: 'stamped filing', body: 'bind the watch' }),
+    });
+    const stampedPayload = await stamped.json();
+    assert.equal(stamped.status, 201, stampedPayload.error || JSON.stringify(stampedPayload));
+    const bound = await store.getByIssue('brightwire-ai/axle', 78);
+    assert.equal(bound.creatorPersona, 'main');
+    assert.equal(bound.gatewaySlug, 'spoke-a');
+    assert.equal(bound.filingSession, 'agent:main:chat:filing-78');
+
+    const restamp = await fetch(`${srv.url}/api/tenants/spoke-a/hub-issue`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tenantToken}`,
+        'content-type': 'application/json',
+        'x-axle-persona': 'reviewer',
+      },
+      body: JSON.stringify({ title: 'unstamped refile', body: 'clear the binding' }),
+    });
+    const restampPayload = await restamp.json();
+    assert.equal(restamp.status, 201, restampPayload.error || JSON.stringify(restampPayload));
+    const cleared = await store.getByIssue('brightwire-ai/axle', 78);
+    assert.equal(cleared.creatorPersona, '');
+    assert.equal(cleared.gatewaySlug, '');
+    assert.equal(cleared.filingSession, '');
+    const check = await issueWatcher.checkIssue('brightwire-ai/axle', 78);
+    assert.equal(check.woke, true);
+    assert.equal(directives.created.length, 1);
+    assert.equal(directives.created[0].slug, 'hub');
+    assert.equal(directives.created[0].params.agent, 'sonya-support');
   } finally {
     await srv.close();
   }

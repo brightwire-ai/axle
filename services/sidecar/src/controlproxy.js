@@ -33,6 +33,8 @@
 //     not HTML). It is POST only (GET answers 405) and only the path `render/diagram` is
 //     forwarded; any other render path answers 403 here. The body cap is unchanged;
 //   - the body is capped (128 KiB, enough for a wiki brief of whole pages), passed verbatim;
+//   - hub-issue POST also forwards `x-axle-session` when it has the run-turn session shape.
+//     The Control API stores it only when it belongs to the filing persona.
 //   - two request headers travel, both sanitised: `x-axle-persona` (the calling persona id, so the
 //     Control API can name the persona in the audit trail; it does not authorize a card read) and
 //     `x-axle-actor` (a Teams Entra object id, or the exact hub-agent actor). A lookalike actor is
@@ -448,6 +450,23 @@ export class ControlApiProxy {
       .trim()
       .toLowerCase();
     if (AGENT_RE.test(agent)) headers['x-axle-agent'] = agent;
+    // Hub-issue filings carry the filing session so a later wake can resume it.
+    // Forward it only when it belongs to the gateway-stamped filing persona.
+    if (
+      resource === 'hub-issue' &&
+      method === 'POST' &&
+      path === `/api/tenants/${this.slug}/hub-issue`
+    ) {
+      const session = String(req.headers['x-axle-session'] || '').trim();
+      if (
+        AGENT_RE.test(agent) &&
+        session.length <= 200 &&
+        session.startsWith(`agent:${agent}:`) &&
+        /^agent:[a-z0-9][a-z0-9-]{0,40}(?::[A-Za-z0-9._@+-]{1,120}){1,8}$/.test(session)
+      ) {
+        headers['x-axle-session'] = session;
+      }
+    }
     // Card dispatch only. The plugin turn binding, forwarded only when it has the
     // plugin's shape. The Control API stores a session from it only when that
     // session is agent:<this persona>:….

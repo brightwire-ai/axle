@@ -431,7 +431,34 @@ test('routes: POST /api/repos/:repo/issues is a hub write; spoke filing is the t
       '/api/tenants/acme/hub-issue',
       tenantToken,
       { title: 'Runner briefs stall on retry', body: 'What happened.' },
-      { 'x-axle-persona': 'main' },
+      {
+        'x-axle-persona': 'main',
+        'x-axle-agent': 'main',
+        'x-axle-session': 'agent:reviewer:chat:other-1',
+      },
+    );
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /session/i);
+    res = await post(
+      '/api/tenants/acme/hub-issue',
+      tenantToken,
+      { title: 'Runner briefs stall on retry', body: 'What happened.' },
+      {
+        'x-axle-persona': 'main',
+        'x-axle-session': 'agent:main:chat:filing-1',
+      },
+    );
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /session/i);
+    res = await post(
+      '/api/tenants/acme/hub-issue',
+      tenantToken,
+      { title: 'Runner briefs stall on retry', body: 'What happened.' },
+      {
+        'x-axle-persona': 'main',
+        'x-axle-agent': 'main',
+        'x-axle-session': 'agent:main:chat:filing-1',
+      },
     );
     assert.equal(res.status, 201);
     const filed = await res.json();
@@ -527,6 +554,9 @@ test('hub callers: from:<caller>, rate cap, redaction, customer-edge support lin
   assert.deepEqual(customer.platformHub.calls.at(-1).labels, ['src:hub']);
   assert.equal(customer.platformHub.calls.at(-1).caller, 'acme');
   assert.equal(customer.platformHub.calls.at(-1).title.includes('ghp_'), false);
+  assert.equal(customer.platformHub.calls.at(-1).gatewaySlug, undefined);
+  assert.equal(customer.platformHub.calls.at(-1).persona, undefined);
+  assert.equal(customer.platformHub.calls.at(-1).session, undefined);
 
   // Rate cap is per caller and refuses before GitHub is asked.
   const capped = build({ dailyCap: 2 });

@@ -14,7 +14,15 @@
 // ignores this deployment's own comments, and routes wakes back to the creator:
 //   - hub-agent -> bounded run-turn directive on the hub gateway for that persona
 //   - human / assistant -> ISSUE_FOLLOW event on mentionQueue
-//   - spoke / discovered -> bounded run-turn directive for hubSeats.triage
+//   - spoke / discovered -> bounded run-turn directive for the filing persona when
+//     the watch recorded one, otherwise hubSeats.triage
+//
+// A customer edge that delegates the GitHub write records its own watch from the
+// authenticated filing principal. The platform hub receives GitHub webhooks, but
+// customer edges poll through PLATFORM_REPOS_URL, so the edge wakes the stored
+// filing binding locally. The hub does not take gateway, persona, or session
+// from the delegated request body, and it does not dispatch a directive to a
+// remote customer-edge slug.
 //
 // Wake prompts carry metadata only (repo, number, state, reason, comment id, added
 // collaboration labels, request id). Raw GitHub issue or comment text is never copied
@@ -22,7 +30,12 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { actorOf } from './auth.js';
-import { CONVERSATION_RUN_TURN_RULE, runTurnLimits, validateRunTurnParams } from './directives.js';
+import {
+  CONVERSATION_RUN_TURN_RULE,
+  runTurnLimits,
+  validateRunTurnParams,
+  validateRunTurnSessionKey,
+} from './directives.js';
 import { HttpError } from './http.js';
 import { HUB_SEAT_DEFAULTS, hubSeatsWithDefaults, isHubSeat, resolveHubSeat } from './hub-seats.js';
 import { isOwnIssueComment } from './issue-follow.js';
@@ -80,6 +93,14 @@ function normalizeLabels(labels) {
   return out;
 }
 
+/** Accept a filing session only when it belongs to the filing persona. */
+export function filingSessionForPersona(raw, persona) {
+  const key = String(raw || '').trim();
+  if (!key) return '';
+  if (!persona) throw new HttpError(400, 'x-axle-session requires a filing persona');
+  return validateRunTurnSessionKey(key, persona);
+}
+
 function utcDay(nowMs) {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
@@ -134,6 +155,8 @@ function parseWatchRow(row) {
     mutedBy: String(row.muted_by ?? row.mutedBy ?? ''),
     mutedAt:
       (row.muted_at ?? row.mutedAt) ? new Date(row.muted_at ?? row.mutedAt).toISOString() : null,
+    gatewaySlug: String(row.gateway_slug ?? row.gatewaySlug ?? ''),
+    filingSession: String(row.filing_session ?? row.filingSession ?? ''),
     createdAt:
       (row.created_at ?? row.createdAt)
         ? new Date(row.created_at ?? row.createdAt).toISOString()
@@ -380,12 +403,23 @@ export function buildIssueWatchWake(
   { triagePersona = HUB_SEAT_DEFAULTS.triage } = {},
 ) {
   if (!watch?.repo || !Number.isFinite(Number(watch?.issueNumber))) return null;
+  const personaOk = isHubSeat(watch.creatorPersona);
   const preferred =
-    watch.creatorKind === 'hub-agent' && isHubSeat(watch.creatorPersona)
+    watch.creatorKind === 'spoke' && watch.gatewaySlug && personaOk
       ? watch.creatorPersona
-      : isHubSeat(triagePersona)
-        ? triagePersona
-        : HUB_SEAT_DEFAULTS.triage;
+      : watch.creatorKind === 'hub-agent' && personaOk
+        ? watch.creatorPersona
+        : isHubSeat(triagePersona)
+          ? triagePersona
+          : HUB_SEAT_DEFAULTS.triage;
+  let sessionKey = `agent:${preferred}:issue:${watch.issueNumber}`;
+  if (watch.filingSession) {
+    try {
+      sessionKey = validateRunTurnSessionKey(watch.filingSession, preferred);
+    } catch {
+      sessionKey = `agent:${preferred}:issue:${watch.issueNumber}`;
+    }
+  }
   const limits = runTurnLimits();
   const correlationId = issueWatchCorrelation(watch.repo, watch.issueNumber, decision);
   const ticket = issueWatchTicket(watch.repo, watch.issueNumber);
@@ -433,7 +467,7 @@ export function buildIssueWatchWake(
       tools: [...limits.toolsAllow],
       model: limits.models[0],
       correlationId,
-      sessionKey: `agent:${preferred}:issue:${watch.issueNumber}`,
+      sessionKey,
     },
     { limits },
   );
@@ -477,6 +511,14 @@ export class MemIssueWatchStore {
         creatorActor:
           input.creatorActor !== undefined ? String(input.creatorActor) : existing.creatorActor,
         requestId: input.requestId || existing.requestId,
+        gatewaySlug:
+          input.gatewaySlug !== undefined
+            ? String(input.gatewaySlug || '')
+            : existing.gatewaySlug || '',
+        filingSession:
+          input.filingSession !== undefined
+            ? String(input.filingSession || '')
+            : existing.filingSession || '',
         state: input.state || existing.state,
         updatedAt: ts,
       };
@@ -493,6 +535,8 @@ export class MemIssueWatchStore {
       creatorPersona: input.creatorPersona || '',
       creatorActor: input.creatorActor || '',
       requestId: input.requestId || '',
+      gatewaySlug: input.gatewaySlug || '',
+      filingSession: input.filingSession || '',
       state: input.state === 'closed' ? 'closed' : 'open',
       seenCommentId: Number(input.seenCommentId) || 0,
       seenLabels: normalizeLabels(input.seenLabels || []),
@@ -603,6 +647,8 @@ export class PgIssueWatchStore {
     const creatorPersona = String(input.creatorPersona || '');
     const creatorActor = String(input.creatorActor || '');
     const requestId = String(input.requestId || '');
+    const gatewaySlug = String(input.gatewaySlug || '');
+    const filingSession = String(input.filingSession || '');
     const state = input.state === 'closed' ? 'closed' : 'open';
     const seenCommentId = Number(input.seenCommentId) || 0;
     const seenLabels = JSON.stringify(normalizeLabels(input.seenLabels || []));
@@ -611,9 +657,9 @@ export class PgIssueWatchStore {
     if (creatorKind === 'discovered') {
       const res = await this.pool.query(
         `INSERT INTO issue_watches
-           (id, repo, issue_number, caller, creator_kind, creator_persona, creator_actor,
-            request_id, state, seen_comment_id, seen_labels, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'discovered', '', '', $5, $6, $7, $8::jsonb, $9, $9)
+         (id, repo, issue_number, caller, creator_kind, creator_persona, creator_actor,
+          request_id, gateway_slug, filing_session, state, seen_comment_id, seen_labels, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, 'discovered', '', '', $5, '', '', $6, $7, $8::jsonb, $9, $9)
          ON CONFLICT (repo, issue_number) DO NOTHING
          RETURNING *`,
         [id, repo, issueNumber, caller, requestId, state, seenCommentId, seenLabels, ts],
@@ -626,14 +672,16 @@ export class PgIssueWatchStore {
     const res = await this.pool.query(
       `INSERT INTO issue_watches
          (id, repo, issue_number, caller, creator_kind, creator_persona, creator_actor,
-          request_id, state, seen_comment_id, seen_labels, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $12)
+          request_id, gateway_slug, filing_session, state, seen_comment_id, seen_labels, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $14)
        ON CONFLICT (repo, issue_number) DO UPDATE SET
          caller = EXCLUDED.caller,
          creator_kind = EXCLUDED.creator_kind,
          creator_persona = EXCLUDED.creator_persona,
          creator_actor = EXCLUDED.creator_actor,
          request_id = CASE WHEN EXCLUDED.request_id <> '' THEN EXCLUDED.request_id ELSE issue_watches.request_id END,
+         gateway_slug = EXCLUDED.gateway_slug,
+         filing_session = EXCLUDED.filing_session,
          state = EXCLUDED.state,
          updated_at = EXCLUDED.updated_at
        RETURNING *`,
@@ -646,6 +694,8 @@ export class PgIssueWatchStore {
         creatorPersona,
         creatorActor,
         requestId,
+        gatewaySlug,
+        filingSession,
         state,
         seenCommentId,
         seenLabels,
@@ -770,6 +820,8 @@ export class IssueWatcher {
     tokens = null,
     hubSlug = 'hub',
     hubSeats = {},
+    spokeTenantExists = null,
+    platformEdgeCallers = null,
     config = {},
     now = () => Date.now(),
   } = {}) {
@@ -781,6 +833,10 @@ export class IssueWatcher {
     this.tokens = tokens;
     this.hubSlug = hubSlug || 'hub';
     this.hubSeats = hubSeatsWithDefaults(hubSeats);
+    this.spokeTenantExists = spokeTenantExists;
+    this.platformEdgeCallers = new Set(
+      (platformEdgeCallers || []).map((caller) => String(caller || '').trim()).filter(Boolean),
+    );
     this.now = now;
     this.cfg = {
       enabled: config.enabled !== false,
@@ -839,6 +895,14 @@ export class IssueWatcher {
       .toLowerCase();
   }
 
+  isPlatformEdgeCaller(slug) {
+    const wanted = String(slug || '').trim();
+    if (!wanted) return false;
+    if (this.platformEdgeCallers.has(wanted)) return true;
+    const callers = this.repos?.cfg?.platformCallers || {};
+    return Object.values(callers).some((caller) => String(caller || '').trim() === wanted);
+  }
+
   async resolveTriageSeat() {
     const configured = this.hubSeats.triage;
     if (!this.tokens || typeof this.tokens.listHubAgents !== 'function') {
@@ -882,10 +946,23 @@ export class IssueWatcher {
   }
 
   /** Record a newly filed issue in `issue_watches`. */
-  async recordFiled({ repo, number, principal, requestId = '', labels = [] } = {}) {
+  async recordFiled({
+    repo,
+    number,
+    principal,
+    requestId = '',
+    labels = [],
+    gatewaySlug = null,
+    session = '',
+  } = {}) {
     if (!repo || !Number.isFinite(Number(number)) || Number(number) <= 0) return null;
     if (this.isRepoOptedOut(repo)) return null;
     const creator = this.creatorFromPrincipal(principal);
+    const persona = creator.creatorPersona || String(principal?.persona || '');
+    let filingSession = '';
+    if (session) {
+      filingSession = validateRunTurnSessionKey(String(session), persona);
+    }
     const { watch } = await this.store.upsert(
       {
         repo: String(repo).trim(),
@@ -893,6 +970,9 @@ export class IssueWatcher {
         caller: this.callerId(),
         ...creator,
         requestId: String(requestId || ''),
+        gatewaySlug:
+          gatewaySlug == null ? String(principal?.slug || '') : String(gatewaySlug || ''),
+        filingSession,
         state: 'open',
         seenLabels: normalizeLabels(labels),
       },
@@ -1340,13 +1420,26 @@ export class IssueWatcher {
       const triagePersona = await this.resolveTriageSeat();
       const built = buildIssueWatchWake(watch, decision, { triagePersona });
       if (!built) return { woke: false, reason: 'params' };
+      const requested = String(watch.gatewaySlug || '');
+      let targetSlug = this.hubSlug;
+      if (requested && requested !== this.hubSlug) {
+        if (this.callerId() === 'hub' && this.isPlatformEdgeCaller(requested)) {
+          return { woke: false, reason: 'remote-gateway' };
+        }
+        const local =
+          typeof this.spokeTenantExists === 'function'
+            ? Boolean(await this.spokeTenantExists(requested))
+            : false;
+        if (!local) return { woke: false, reason: 'remote-gateway' };
+        targetSlug = requested;
+      }
       if (typeof this.directives.listByTicket === 'function') {
-        const prior = await this.directives.listByTicket(this.hubSlug, built.ticket);
+        const prior = await this.directives.listByTicket(targetSlug, built.ticket);
         if ((prior || []).some((row) => row.status === 'queued' || row.status === 'dispatched')) {
           return { woke: false, reason: 'in-flight' };
         }
       }
-      const directive = await this.directives.create(this.hubSlug, built, {
+      const directive = await this.directives.create(targetSlug, built, {
         requester: 'control-api',
       });
       return { woke: true, route: 'directive', directiveId: directive?.id || null };
