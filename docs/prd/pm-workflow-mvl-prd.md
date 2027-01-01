@@ -1,6 +1,8 @@
 # Project Management Workflow: Minimum Viable Loop (MVL) — PRD
 
 - **Status:** Draft, 2026-09-25.
+- **Date:** 2026-09-25
+- **Author:** carlos-admin
 
 ## 1. Problem
 The standardized project-management workflow doctrine is sound, but the execution loop remains open (Findings F01-F99 in the skill plan). Wakes are not issued, routing is often incorrect, and turns lack budget controls. No project has yet run end-to-end in `mode: act` without manual intervention.
