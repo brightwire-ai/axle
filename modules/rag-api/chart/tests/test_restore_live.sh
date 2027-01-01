@@ -114,6 +114,30 @@ else
 fi
 psql -h "$tmp" -p 55435 -d "$db" -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS dump_src;" >/dev/null
 
+# COPY data that looks like a transaction command must still restore.
+psql -h "$tmp" -p 55435 -d "$db" -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE notes(body text); INSERT INTO notes VALUES ('COMMIT completed'); ALTER TABLE notes OWNER TO ${app};" >/dev/null
+pg_dump -h "$tmp" -p 55435 -d "$db" --no-owner --no-privileges --format=plain \
+  | gzip > "$tmp/commit-text.sql.gz"
+put_store commit-text.sql.gz "$tmp/commit-text.sql.gz"
+run_restore commit-text.sql.gz >"$tmp/commit-text.out" 2>&1 || { cat "$tmp/commit-text.out"; fail "dump data containing COMMIT text must restore"; }
+got=$(psql -h "$tmp" -p 55435 -d "$db" -tAqc "select body from notes")
+[ "$got" = "COMMIT completed" ] || fail "restored notes row missing: $got"
+[ "$(kept)" = original ] || fail "COMMIT-text restore lost the original keep_me row"
+psql -h "$tmp" -p 55435 -d "$db" -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS notes;" >/dev/null
+
+# A real top-level COMMIT must still be rejected before the database is touched.
+{
+  printf '%s\n' '--' '-- PostgreSQL database dump' '--'
+  printf '%s\n' 'CREATE TABLE public.partial_t (id int);'
+  printf '%s\n' 'COMMIT;'
+  printf '%s\n' '--' '-- PostgreSQL database dump complete' '--'
+} | gzip > "$tmp/commit-stmt.sql.gz"
+put_store commit-stmt.sql.gz "$tmp/commit-stmt.sql.gz"
+! run_restore commit-stmt.sql.gz >"$tmp/commit-stmt.out" 2>&1 || fail "dump with a COMMIT statement must be rejected"
+grep -q 'transaction control' "$tmp/commit-stmt.out" || fail "rejection must name transaction control: $(cat "$tmp/commit-stmt.out")"
+[ "$(kept)" = original ] || fail "rejected COMMIT dump touched the database: $(cat "$tmp/commit-stmt.out")"
+
 # Concurrent restore-once runs restore the object once.
 {
   printf '%s\n' '--' '-- PostgreSQL database dump' '--'

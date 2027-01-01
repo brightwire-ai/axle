@@ -70,8 +70,50 @@ log "tables before: $before; dropping the public objects (extensions kept) and r
 # Drop and replay share one transaction: a mid-replay error rolls the drop back and
 # leaves the original data in place. Custom dumps are expanded to SQL so they use
 # the same session as the drop.
-if gunzip -c /tmp/restore.sql.gz | grep -qE '^(BEGIN|COMMIT|ROLLBACK)[[:space:];]'; then
-  log "ERROR: $RESTORE_OBJECT contains transaction control statements"; exit 1
+# Reject real top-level transaction statements. COPY data and quoted bodies can
+# contain the same words, so the scan skips COPY ... FROM stdin blocks,
+# quoted strings, and dollar-quoted bodies, and only inspects statement-start lines.
+if gunzip -c /tmp/restore.sql.gz | awk '
+  BEGIN { copy=0; dollar=""; quote=0 }
+  copy { if ($0 == "\\.") copy=0; next }
+  dollar != "" { if (index($0, dollar)) dollar=""; next }
+  {
+    line=$0
+    if (quote) {
+      i=1
+      while (i <= length(line)) {
+        if (substr(line, i, 1) == "\047") {
+          if (substr(line, i+1, 1) == "\047") i+=2
+          else { quote=0; break }
+        } else i++
+      }
+      next
+    }
+    sub(/^[[:space:]]+/, "", line)
+    if (line ~ /^--/ || line == "") next
+    if (line ~ /^COPY[[:space:]].*FROM[[:space:]]+stdin;/) { copy=1; next }
+    if (match(line, /\$[A-Za-z0-9_]*\$/)) {
+      tag=substr(line, RSTART, RLENGTH)
+      rest=substr(line, RSTART+RLENGTH)
+      if (index(rest, tag) == 0) dollar=tag
+    }
+    n=split(line, chars, "")
+    for (i=1; i<=n; i++) {
+      if (chars[i] == "\047") {
+        if (i<n && chars[i+1] == "\047") i++
+        else quote=!quote
+      }
+    }
+    if (line ~ /^(BEGIN|START[[:space:]]+TRANSACTION|COMMIT|ROLLBACK|ABORT|SAVEPOINT|RELEASE([[:space:]]+SAVEPOINT)?|PREPARE[[:space:]]+TRANSACTION|COMMIT[[:space:]]+PREPARED|ROLLBACK[[:space:]]+PREPARED)([[:space:];]|$)/) exit 2
+  }
+'; then
+  :
+else
+  status=$?
+  if [ "$status" -eq 2 ]; then
+    log "ERROR: $RESTORE_OBJECT contains transaction control statements"; exit 1
+  fi
+  log "ERROR: cannot scan $RESTORE_OBJECT for transaction control statements"; exit 1
 fi
 {
   cat <<'SQL'
