@@ -8,7 +8,7 @@
 | Critic | reviewer persona on `docs/**` |
 | Parent | [spoke-project-workflow-prd.md](spoke-project-workflow-prd.md) (workflow boards, D8); [pulse-website-review-prd.md](pulse-website-review-prd.md) (dev review and production approval in Pulse); [workspace-agent-capabilities-prd.md](workspace-agent-capabilities-prd.md) (SharePoint and identity) |
 | Companion | `docs/runbooks/site-module.md` (the module as built); `docs/plan/runtime-specialists-plan.md` (the specialist registry, D1 to D15); agent-packs `spoke-base/skills/website-module` 1.4.1 (1.5.0 specified in P5), `runtime-specialists` 1.1.0 (1.2.0 specified in section 5.5), `workflow-board` 1.2.0, `board-conventions` 1.5.0; an earlier change (bound specialist channel, open) |
-| Hub card | `1899096976226518507` (Local agent orchestration, `seat:claude-code`) |
+| Hub card | `<hub-card-id>` (Local agent orchestration, `seat:claude-code`) |
 | Cost | dev: skill, template and docs edits are class a; the platform code this PRD depends on is in open axle pull requests (section 5.4); the identity passthrough (P10) is one control-api, sidecar and connector change. run: no new service. One website seat per spoke on the `plan` lane, metered by the existing specialist spend cap |
 
 Historical decision records are marked; current canary decision: ADR-017.
