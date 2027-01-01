@@ -146,6 +146,7 @@ steps:
         OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/gated-tool-output-schema/gated-tool-output-schema.test.mjs
         node --check /tmp/oc/applied/dist/axle-parent-tool-call-id.mjs
         OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/parent-tool-call-id-cap/parent-tool-call-id-cap.test.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/safe-temp-fallback-dedupe/temp-fallback.test.mjs
 
   # 2. Build.
   - id: build

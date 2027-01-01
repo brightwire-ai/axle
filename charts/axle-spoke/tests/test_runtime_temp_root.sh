@@ -22,12 +22,35 @@ docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
 env = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "gateway-env")["data"]
 assert env["OPENCLAW_STATE_DIR"] == "/home/node/.openclaw/runtime", env
+assert env["TMPDIR"] == "/tmp", env
+
+pod_sc = dep["spec"]["template"]["spec"]["securityContext"]
+assert pod_sc.get("runAsNonRoot") is True, pod_sc
+assert pod_sc.get("runAsUser") == 1000, pod_sc
+assert pod_sc.get("fsGroup") == 1000, pod_sc
 
 gw = next(c for c in dep["spec"]["template"]["spec"]["containers"] if c["name"] == "gateway")
+assert {"configMapRef": {"name": "gateway-env"}} in gw.get("envFrom", []), gw.get("envFrom")
 rt_mount = next((m for m in gw["volumeMounts"] if m["mountPath"] == "/home/node/.openclaw/runtime"), None)
 assert rt_mount and rt_mount.get("subPath") == "runtime", rt_mount
+tmp_mount = next((m for m in gw["volumeMounts"] if m["mountPath"] == "/tmp"), None)
+assert tmp_mount and tmp_mount.get("name") == "tmp", tmp_mount
+tmp_vol = next((v for v in dep["spec"]["template"]["spec"]["volumes"] if v["name"] == "tmp"), None)
+assert tmp_vol and "emptyDir" in tmp_vol and tmp_vol["emptyDir"].get("sizeLimit"), tmp_vol
+
+mig = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
+assert {"configMapRef": {"name": "gateway-env"}} in mig.get("envFrom", []), mig.get("envFrom")
+mig_rt_mount = next((m for m in mig["volumeMounts"] if m["mountPath"] == "/home/node/.openclaw/runtime"), None)
+assert mig_rt_mount and mig_rt_mount.get("subPath") == "runtime", mig_rt_mount
 
 cc = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "compose-config")
+for name, ctr in (("gateway", gw), ("compose-config", cc)):
+    sc = ctr.get("securityContext") or {}
+    assert sc.get("readOnlyRootFilesystem") is True, (name, sc)
+    assert sc.get("runAsNonRoot") is True, (name, sc)
+    assert sc.get("runAsUser") == 1000, (name, sc)
+    assert sc.get("allowPrivilegeEscalation") is False, (name, sc)
+    assert (sc.get("capabilities") or {}).get("drop") == ["ALL"], (name, sc)
 script = cc["args"][0]
 body_tpl = script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
 cfgsrc = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")["data"]["openclaw.json"]
@@ -164,4 +187,10 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 PY
+if command -v node >/dev/null 2>&1; then
+  node --test "${REPO_DIR}/services/gateway-image/patches/safe-temp-fallback-dedupe/temp-fallback.test.mjs" \
+    || fail "bounded temp-fallback notification test failed"
+else
+  echo "SKIP: node not installed (skipping safe-temp-fallback-dedupe bounded notification test)"
+fi
 pass
