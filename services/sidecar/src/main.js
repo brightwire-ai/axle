@@ -332,18 +332,27 @@ async function main() {
   // has been hashed. Pod readiness gates the gateway Service too, so the
   // sidecar must never take the gateway offline because the hub or the API
   // server is unreachable: channel health is reported in /status and telemetry.
-  const sendOn = (res, code, body) => {
+  const sendOn = (req, res, code, body) => {
     if (res.headersSent || res.writableEnded) return;
     const data = JSON.stringify(body);
-    res.writeHead(code, {
+    const headers = {
       'content-type': 'application/json',
       'content-length': Buffer.byteLength(data),
       'cache-control': 'no-store',
-    });
+    };
+    if (code === 413) headers.connection = 'close';
+    res.writeHead(code, headers);
     res.end(data);
+    if (code === 413) {
+      const close = () => {
+        if (!req.destroyed) req.destroy();
+      };
+      if (res.writableFinished) close();
+      else res.once('finish', close);
+    }
   };
   const handleRequest = async (req, res) => {
-    const send = (code, body) => sendOn(res, code, body);
+    const send = (code, body) => sendOn(req, res, code, body);
     let url;
     try {
       url = new URL(req.url, 'http://localhost');
@@ -496,6 +505,7 @@ async function main() {
       if (req.method === 'POST') {
         try {
           const raw = await readBodyCapped(req, 4096);
+          if (raw == null) return send(413, { error: 'body exceeds 4096 bytes' });
           input = { ...input, ...(raw ? JSON.parse(raw) : {}) };
         } catch (err) {
           return send(400, { error: `bad render body: ${err.message}` });
@@ -541,7 +551,7 @@ async function main() {
         error: String(err?.message || err).slice(0, 200),
       });
       try {
-        if (!res.headersSent) sendOn(res, 500, { error: 'internal error' });
+        if (!res.headersSent) sendOn(req, res, 500, { error: 'internal error' });
         else if (!res.writableEnded) res.end();
       } catch {
         // The client is already gone.

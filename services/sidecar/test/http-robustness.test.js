@@ -160,55 +160,80 @@ test('aborted proxy upload does not crash the sidecar', async () => {
   });
 });
 
-test('over-limit proxy body is cut off before the full upload finishes', async () => {
+function postOverLimit(port, path, payload) {
+  return new Promise((resolve, reject) => {
+    const client = connect(port, '127.0.0.1');
+    let sent = 0;
+    let response = '';
+    let settled = false;
+    const finish = (extra = {}) => {
+      if (settled) return;
+      settled = true;
+      resolve({ sent, response, ...extra });
+    };
+    client.on('connect', () => {
+      client.write(
+        `POST ${path} HTTP/1.1\r\n` +
+          'Host: localhost\r\n' +
+          'Content-Type: application/json\r\n' +
+          `Content-Length: ${payload.length}\r\n` +
+          '\r\n',
+      );
+      const pump = () => {
+        if (settled || client.destroyed) return;
+        if (sent >= payload.length) return;
+        const chunk = payload.subarray(sent, sent + 8 * 1024);
+        client.write(chunk);
+        sent += chunk.length;
+        setTimeout(pump, 5);
+      };
+      pump();
+    });
+    client.on('data', (c) => {
+      response += c.toString('utf8');
+      if (response.includes('\r\n\r\n')) finish();
+    });
+    client.on('error', (err) => {
+      if (response.includes('\r\n\r\n')) finish({ error: err.code || err.message });
+      else reject(err);
+    });
+    client.on('close', () => {
+      if (response.includes('\r\n\r\n')) finish({ closed: true });
+      else reject(new Error('connection closed before an HTTP response'));
+    });
+    client.setTimeout(3_000, () => {
+      client.destroy();
+      reject(new Error('over-limit request timed out'));
+    });
+  });
+}
+
+test('over-limit proxy body returns 413 and is cut off before the full upload finishes', async () => {
   await withSidecar(async ({ port, child }) => {
     const limit = 128 * 1024;
     const payload = Buffer.alloc(limit + 256 * 1024, 0x78);
-    const result = await new Promise((resolve) => {
-      const client = connect(port, '127.0.0.1');
-      let sent = 0;
-      let response = '';
-      let settled = false;
-      const finish = (extra = {}) => {
-        if (settled) return;
-        settled = true;
-        resolve({ sent, response, ...extra });
-      };
-      client.on('connect', () => {
-        client.write(
-          'POST /control-api/api/tenants/canary/reviews HTTP/1.1\r\n' +
-            'Host: localhost\r\n' +
-            'Content-Type: application/json\r\n' +
-            `Content-Length: ${payload.length}\r\n` +
-            '\r\n',
-        );
-        const pump = () => {
-          if (settled || client.destroyed) return;
-          if (sent >= payload.length) return;
-          const chunk = payload.subarray(sent, sent + 8 * 1024);
-          client.write(chunk);
-          sent += chunk.length;
-          setTimeout(pump, 5);
-        };
-        pump();
-      });
-      client.on('data', (c) => {
-        response += c.toString('utf8');
-        if (response.includes('\r\n\r\n')) finish();
-      });
-      client.on('error', (err) => finish({ error: err.code || err.message }));
-      client.on('close', () => finish({ closed: true }));
-      client.setTimeout(3_000, () => {
-        client.destroy();
-        finish({ timeout: true });
-      });
-    });
+    const result = await postOverLimit(port, '/control-api/api/tenants/canary/reviews', payload);
     assert.equal(child.exitCode, null, 'sidecar process stayed up after over-limit body');
+    assert.equal(result.error, undefined, `expected HTTP 413, got ${result.error || 'no error'}`);
+    assert.match(result.response, /^HTTP\/1\.1 413 /);
+    assert.match(result.response, /Connection: close/i);
     assert.ok(
       result.sent < payload.length,
       `expected the upload to be cut off, sent ${result.sent} of ${payload.length}`,
     );
-    if (result.response) assert.match(result.response, /^HTTP\/1\.1 413 /);
+    const health = await fetch(`http://127.0.0.1:${port}/healthz`);
+    assert.equal(health.status, 200);
+  });
+});
+
+test('over-limit render body returns 413 instead of resetting the connection', async () => {
+  await withSidecar(async ({ port, child }) => {
+    const payload = Buffer.alloc(4096 + 8 * 1024, 0x78);
+    const result = await postOverLimit(port, '/render', payload);
+    assert.equal(child.exitCode, null, 'sidecar process stayed up after over-limit render body');
+    assert.equal(result.error, undefined, `expected HTTP 413, got ${result.error || 'no error'}`);
+    assert.match(result.response, /^HTTP\/1\.1 413 /);
+    assert.match(result.response, /Connection: close/i);
     const health = await fetch(`http://127.0.0.1:${port}/healthz`);
     assert.equal(health.status, 200);
   });

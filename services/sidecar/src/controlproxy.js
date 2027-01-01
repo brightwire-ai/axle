@@ -559,10 +559,11 @@ export function readBodyCapped(req, max) {
       if (settled) return;
       size += c.length;
       if (size > max) {
-        // Stop reading and drop the rest of the upload once the cap is crossed.
+        // Stop reading so the caller can answer 413. Destroying here resets
+        // the socket before that response is written.
+        if (typeof req.unpipe === 'function') req.unpipe();
         req.pause();
         settle(resolve, null);
-        req.destroy();
         return;
       }
       chunks.push(c);
