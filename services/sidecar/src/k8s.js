@@ -45,6 +45,10 @@ export class KubeClient {
     return this.request('GET', `/api/v1/namespaces/${this.namespace}/configmaps/${name}`);
   }
 
+  getPod(name) {
+    return this.request('GET', `/api/v1/namespaces/${this.namespace}/pods/${name}`);
+  }
+
   patchConfigMap(name, patch) {
     return this.request(
       'PATCH',

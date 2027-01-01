@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { postBlockerStatus } from './blockerstatus.js';
 import { createChatTurn } from './chatturn.js';
+import { observeGatewayImage } from './gateway-image.js';
 import { diffHashes, hashLayers } from './hash.js';
 import { createHubAgentPost } from './hubagentpost.js';
 import { clearHubAgentStamp, validHubAgentStamp, writeHubAgentStamp } from './hubagentstamp.js';
@@ -303,6 +304,11 @@ export function createHandlers({
       chartOpenclawVersion: runtime.chartVersion || '',
       openclawVersionSource: runtime.source,
       openclawRuntime: runtime,
+      gatewayImage: await observeGatewayImage({
+        kube,
+        podName: cfg.pod?.name,
+        configuredRef: cfg.gatewayImageRef || '',
+      }),
       layers: {
         hashes,
         files,

@@ -1520,6 +1520,10 @@
         "baseConfigOverrides": {
           "type": "object"
         },
+        "enforceGlobalToolDeny": {
+          "type": "boolean",
+          "description": "When true, compose-config appends the effective global tools.deny onto every persona tools.deny. Default false leaves persona lists unchanged."
+        },
         "extraEnv": {
           "type": "array",
           "items": {

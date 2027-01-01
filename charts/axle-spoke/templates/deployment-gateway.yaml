@@ -1149,6 +1149,50 @@ spec:
               console.log(`coding agent: ${id} built-in tools denied`);
               JS
               {{- end }}
+              {{- if eq (toString (.Values.gateway.enforceGlobalToolDeny | default false)) "true" }}
+              # global-tool-deny: append the effective global tools.deny onto every persona.
+              # Deny wins over allow in the runtime, so a fleet deny removes a tool a persona
+              # still lists on allow. Persona deny entries stay. Allow lists stay. Runs after
+              # pack refresh, artifact handoff, and the hub coding-agent seat so those copies
+              # cannot drop the appended names. A second boot with nothing to add does not rewrite.
+              OVERLAY={{ $overlay | quote }} BASE_CONFIG=/axle/base/openclaw.json node --input-type=module - <<'JS'
+              import { createRequire } from "node:module";
+              import { existsSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+              import { pathToFileURL } from "node:url";
+              const req = createRequire(process.env.OPENCLAW_ROOT ? `${process.env.OPENCLAW_ROOT}/package.json` : "/opt/openclaw/lib/node_modules/openclaw/package.json");
+              const JSON5 = (await import(pathToFileURL(req.resolve("json5")).href)).default;
+              const livePath = `${process.env.OVERLAY}/agents.local.json5`;
+              const basePath = process.env.BASE_CONFIG || "/axle/base/openclaw.json";
+              if (!existsSync(livePath)) { console.log("global tool deny: no overlay roster"); process.exit(0); }
+              if (!existsSync(basePath)) { console.log("global tool deny: no base config"); process.exit(0); }
+              const base = JSON.parse(readFileSync(basePath, "utf8"));
+              const globalDeny = Array.isArray(base?.tools?.deny) ? base.tools.deny.filter((t) => typeof t === "string" && t) : [];
+              if (!globalDeny.length) { console.log("global tool deny: empty global deny"); process.exit(0); }
+              const before = readFileSync(livePath, "utf8");
+              const live = before.trim() ? JSON5.parse(before) : {};
+              live.entries = live.entries && typeof live.entries === "object" ? live.entries : {};
+              let changed = false;
+              for (const [id, entry] of Object.entries(live.entries)) {
+                if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+                const tools = entry.tools && typeof entry.tools === "object" && !Array.isArray(entry.tools) ? entry.tools : (entry.tools = {});
+                const deny = Array.isArray(tools.deny) ? tools.deny.slice() : [];
+                let added = false;
+                for (const tool of globalDeny) {
+                  if (!deny.includes(tool)) { deny.push(tool); added = true; }
+                }
+                if (!added) continue;
+                tools.deny = deny;
+                changed = true;
+                console.log(`global tool deny: ${id}.tools.deny`);
+              }
+              if (!changed) { console.log("global tool deny: keep", livePath); process.exit(0); }
+              const prefix = (before.match(/^(?:\/\/[^\n]*\n)+/) || [""])[0];
+              const tmp = `${livePath}.${process.pid}.tmp`;
+              writeFileSync(tmp, prefix + JSON.stringify(live, null, 2) + "\n", { mode: 0o640 });
+              renameSync(tmp, livePath); chmodSync(livePath, 0o640);
+              console.log("global tool deny: wrote", livePath);
+              JS
+              {{- end }}
           securityContext:
             {{- $csc | nindent 12 }}
           resources:
@@ -1422,6 +1466,8 @@ spec:
               value: {{ .Values.platform.controlApi.url | quote }}
             - name: AXLE_GATEWAY_URL
               value: {{ printf "http://127.0.0.1:%d" (int .Values.gateway.port) | quote }}
+            - name: AXLE_GATEWAY_IMAGE_REF
+              value: {{ .Values.images.gateway | quote }}
             - name: AXLE_LISTEN_PORT
               value: {{ .Values.sidecar.port | quote }}
             - name: AXLE_DIRECTIVES_CONFIGMAP

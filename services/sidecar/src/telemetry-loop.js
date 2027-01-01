@@ -25,6 +25,7 @@ export function buildTelemetryBody({
   modelAuthReporter,
   documents = null,
   specialistTemplates = undefined,
+  gatewayImage = undefined,
 }) {
   const observed = runtime?.observedVersion || UNKNOWN_OPENCLAW_VERSION;
   const chart = runtime?.chartVersion ?? (cfg.chartOpenclawVersion || cfg.openclawVersion || '');
@@ -41,6 +42,12 @@ export function buildTelemetryBody({
     chartOpenclawVersion: chart || '',
     openclawVersionSource: source,
     ...(runtime ? { openclawRuntime: runtime } : {}),
+    gatewayImage: gatewayImage ?? {
+      configuredRef: cfg.gatewayImageRef || null,
+      specDigest: null,
+      runtimeDigest: null,
+      matches: null,
+    },
     layers: { files, baselineMismatch, expectedMismatch },
     paused: state.paused,
     restart: state.lastRestart,

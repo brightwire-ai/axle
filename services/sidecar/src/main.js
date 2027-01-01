@@ -12,6 +12,7 @@ import { ControlApiProxy, readBodyCapped } from './controlproxy.js';
 import { cronMatches, minuteKey, parseCron } from './cron.js';
 import { DirectiveLoop } from './directives.js';
 import { Gateway, GatewayRpc } from './gateway.js';
+import { observeGatewayImage } from './gateway-image.js';
 import { createHandlers } from './handlers.js';
 import { diffHashes, hashLayers } from './hash.js';
 import { HubChatTurn } from './hubchat-turn.js';
@@ -258,6 +259,11 @@ async function main() {
     const documents = await ragStatus.documents();
     // Runtime specialist template catalog from the mounted pack (templates.js): bounded, never throws.
     const specialistTemplates = await scanTemplates(cfg.layers.skills);
+    const gatewayImage = await observeGatewayImage({
+      kube,
+      podName: cfg.pod?.name,
+      configuredRef: cfg.gatewayImageRef || '',
+    });
     return buildTelemetryBody({
       cfg,
       health: h,
@@ -275,6 +281,7 @@ async function main() {
       modelAuthReporter,
       documents,
       specialistTemplates,
+      gatewayImage,
     });
   }
 
