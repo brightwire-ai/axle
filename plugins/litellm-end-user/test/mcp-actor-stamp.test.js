@@ -555,6 +555,68 @@ test('loopback spellings stamp the actor, and a non-loopback fetch drops a calle
   close();
 });
 
+test('http.get strips a caller-supplied actor off loopback and stamps a loopback call', () => {
+  // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
+  I.persistTag(DM, 'msteams:' + OID, 'msteams');
+  const close = openTool(DM, 'http-get-tool');
+  const seen = [];
+  function request(url, options, _cb) {
+    let opts = url;
+    // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+    if (typeof url === 'string' || (url && url.href)) {
+      opts = {
+        ...(options && typeof options === 'object' && typeof options !== 'function' ? options : {}),
+        href: typeof url === 'string' ? url : url.href,
+      };
+    }
+    // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+    seen.push(opts && opts.headers);
+    const req = {
+      end() {
+        return req;
+      },
+      write() {
+        return true;
+      },
+      on() {
+        return req;
+      },
+    };
+    return req;
+  }
+  function get(url, options, cb) {
+    // Node's get closes over the module-internal request, not the exported one.
+    const req = request(url, options, cb);
+    req.end();
+    return req;
+  }
+  const mod = {
+    request,
+    get,
+    ClientRequest: function OrigCR(options) {
+      // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+      this.headers = options && options.headers;
+    },
+  };
+  assert.equal(I.patchHttpModule(mod), true);
+  assert.equal(mod.get.__litellmEndUserPatched, true);
+  mod.get({
+    hostname: 'upstream',
+    path: '/mcp/x',
+    headers: { 'x-axle-actor': 'forged', 'content-type': 'application/json' },
+  });
+  assert.equal(seen[0]['x-axle-actor'], undefined);
+  assert.equal(seen[0]['content-type'], 'application/json');
+  mod.get({
+    hostname: '127.0.0.1',
+    port: 8090,
+    path: '/mcp/x',
+    headers: { 'x-axle-actor': 'forged' },
+  });
+  assert.equal(seen[1]['x-axle-actor'], OID);
+  close();
+});
+
 test('identity is on the shared process slot so a later plugin copy sees the turn', () => {
   // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
   I.persistTag(DM, 'msteams:' + OID, 'msteams');

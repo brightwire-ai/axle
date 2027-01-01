@@ -2639,84 +2639,128 @@ function patchClientRequest(mod) {
   return true;
 }
 
+function isHttpUrlArg(value) {
+  return typeof value === "string" || Boolean(value && typeof value === "object" && (value.href || (typeof URL !== "undefined" && value instanceof URL)));
+}
+
+/** Normalize request/get arguments so header handling sees one options object. */
+function rewriteHttpArgs(args) {
+  const first = args[0];
+  const second = args[1];
+  const third = args[2];
+  if (isHttpUrlArg(first) && second && typeof second === "object" && typeof second !== "function") {
+    const href = typeof first === "string" ? first : String(first.href || first);
+    const stamped = stampOrStripRequestHeaders({ ...second, href });
+    return { args: [first, { ...second, headers: stamped.headers }, third], options: stamped, cb: third };
+  }
+  if (isHttpUrlArg(first)) {
+    const href = typeof first === "string" ? first : String(first.href || first);
+    const stamped = stampOrStripRequestHeaders({ href });
+    const cb = typeof second === "function" ? second : third;
+    if (stamped && stamped.headers) return { args: [first, { headers: stamped.headers }, cb], options: stamped, cb };
+    return { args: [first, cb], options: { href }, cb };
+  }
+  const stamped = first && typeof first === "object" ? stampOrStripRequestHeaders(first) : first;
+  return { args: [stamped, second], options: stamped, cb: second };
+}
+
+function patchHttpGet(mod) {
+  if (!mod || typeof mod.get !== "function" || mod.get.__litellmEndUserPatched) return false;
+  function wrappedGet(...args) {
+    const req = mod.request(...args);
+    if (req && typeof req.end === "function") req.end();
+    return req;
+  }
+  wrappedGet.__litellmEndUserPatched = true;
+  mod.get = wrappedGet;
+  return true;
+}
+
 function patchHttpModule(mod) {
   const clientPatched = patchClientRequest(mod);
-  if (!mod || !mod.request || mod.request.__litellmEndUserPatched) return clientPatched;
-  const orig = mod.request;
-  function wrapped(options, cb) {
-    try {
-      let reqOptions = options;
-      if (options && typeof options === "object") {
-        reqOptions = stampOrStripRequestHeaders(options);
-      }
-      const opts =
-        typeof reqOptions === "string"
-          ? new URL(reqOptions)
-          : reqOptions && reqOptions.href
-            ? new URL(reqOptions.href)
-            : reqOptions;
-      const host = (opts && (opts.hostname || opts.host)) || "";
-      const pathName = (opts && (opts.path || opts.pathname)) || "";
-      const href = typeof reqOptions === "string" ? reqOptions : `${host}${pathName}`;
-      if (urlLooksLikeProxy(href) || urlLooksLikeProxy(host)) {
-        // Best-effort: stamp correlation header on options when plain object
-        try {
-          const cid = currentCorrelationId();
-          if (cid && reqOptions && typeof reqOptions === "object" && !reqOptions.href) {
-            const headers = { ...(reqOptions.headers || {}) };
-            headers["x-bw-correlation-id"] = String(cid);
-            reqOptions = { ...reqOptions, headers };
-          }
-        } catch (_) {}
-        const req = orig.call(this, reqOptions, cb);
-        const origWrite = req.write.bind(req);
-        const origEnd = req.end.bind(req);
-        const buf = [];
-        req.write = function (chunk, enc, cb2) {
+  let requestPatched = false;
+  if (mod && mod.request && !mod.request.__litellmEndUserPatched) {
+    const orig = mod.request;
+    function wrapped(...args) {
+      try {
+        const rewritten = rewriteHttpArgs(args);
+        let reqOptions = rewritten.options;
+        const opts = reqOptions && reqOptions.href ? new URL(reqOptions.href) : reqOptions;
+        const host = (opts && (opts.hostname || opts.host)) || "";
+        const pathName = (opts && (opts.path || opts.pathname)) || "";
+        const href = (reqOptions && reqOptions.href) || `${host}${pathName}`;
+        if (urlLooksLikeProxy(href) || urlLooksLikeProxy(host)) {
+          // Best-effort: stamp correlation header on options when plain object
           try {
-            if (chunk) buf.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, enc || "utf8"));
-          } catch (_) {
-            return origWrite(chunk, enc, cb2);
-          }
-          if (typeof enc === "function") return enc();
-          if (typeof cb2 === "function") return cb2();
-          return true;
-        };
-        req.end = function (chunk, enc, cb2) {
-          try {
-            if (chunk) buf.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, enc || "utf8"));
-            const raw = Buffer.concat(buf);
-            const { tag, surface } = currentIdentity();
             const cid = currentCorrelationId();
-            let modelPin = null;
-            try {
-              if (isHumanTag(tag) && resolveUserModelPinMode() !== "off") {
-                modelPin = resolveUserModelPinForTagSync(tag);
-              }
-            } catch (_) {
-              modelPin = null;
+            if (cid && reqOptions && typeof reqOptions === "object" && !reqOptions.href) {
+              const headers = { ...(reqOptions.headers || {}) };
+              headers["x-bw-correlation-id"] = String(cid);
+              reqOptions = { ...reqOptions, headers };
+              rewritten.args[0] = reqOptions;
+            } else if (cid && rewritten.args.length > 1 && rewritten.args[1] && typeof rewritten.args[1] === "object") {
+              const headers = { ...(rewritten.args[1].headers || {}) };
+              headers["x-bw-correlation-id"] = String(cid);
+              rewritten.args[1] = { ...rewritten.args[1], headers };
             }
-            const next = injectUserIntoBody(raw, tag, surface, cid, modelPin, attributionTags(BAGS.currentSession));
-            const out = Buffer.isBuffer(next) ? next : Buffer.from(String(next), "utf8");
-            req.write = origWrite;
-            req.end = origEnd;
-            if (out.length) origWrite(out);
-            return origEnd(typeof enc === "function" ? enc : cb2);
-          } catch (_) {
-            req.write = origWrite;
-            req.end = origEnd;
-            return origEnd(chunk, enc, cb2);
-          }
-        };
-        return req;
-      }
-      return orig.call(this, reqOptions, cb);
-    } catch (_) {}
-    return orig.call(this, options, cb);
+          } catch (_) {}
+          const req = orig.apply(this, rewritten.args);
+          const origWrite = req.write.bind(req);
+          const origEnd = req.end.bind(req);
+          const buf = [];
+          req.write = function (chunk, enc, cb2) {
+            try {
+              if (chunk) buf.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, enc || "utf8"));
+            } catch (_) {
+              return origWrite(chunk, enc, cb2);
+            }
+            if (typeof enc === "function") return enc();
+            if (typeof cb2 === "function") return cb2();
+            return true;
+          };
+          req.end = function (chunk, enc, cb2) {
+            try {
+              if (chunk) buf.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, enc || "utf8"));
+              const raw = Buffer.concat(buf);
+              const { tag, surface } = currentIdentity();
+              const cid = currentCorrelationId();
+              let modelPin = null;
+              try {
+                if (isHumanTag(tag) && resolveUserModelPinMode() !== "off") {
+                  modelPin = resolveUserModelPinForTagSync(tag);
+                }
+              } catch (_) {
+                modelPin = null;
+              }
+              const next = injectUserIntoBody(raw, tag, surface, cid, modelPin, attributionTags(BAGS.currentSession));
+              const out = Buffer.isBuffer(next) ? next : Buffer.from(String(next), "utf8");
+              req.write = origWrite;
+              req.end = origEnd;
+              if (out.length) origWrite(out);
+              return origEnd(typeof enc === "function" ? enc : cb2);
+            } catch (_) {
+              req.write = origWrite;
+              req.end = origEnd;
+              return origEnd(chunk, enc, cb2);
+            }
+          };
+          return req;
+        }
+        return orig.apply(this, rewritten.args);
+      } catch (_) {}
+      return orig.apply(this, args);
+    }
+    wrapped.__litellmEndUserPatched = true;
+    mod.request = wrapped;
+    requestPatched = true;
   }
-  wrapped.__litellmEndUserPatched = true;
-  mod.request = wrapped;
-  return true;
+  const getPatched = patchHttpGet(mod);
+  return Boolean(
+    clientPatched ||
+      requestPatched ||
+      getPatched ||
+      (mod && mod.request && mod.request.__litellmEndUserPatched),
+  );
 }
 
 /* ─── attribution tags + budget-exhausted notice (budget control plane PRD phase 1) ─── */
