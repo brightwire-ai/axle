@@ -119,7 +119,7 @@ async function akFetch(
       continue;
     }
     if (res.status < 200 || res.status >= 300) {
-      throw new Error(`Akaunting HTTP ${res.status} (${creds.slug}): ${res.body.slice(0, 300)}`);
+      throw new Error(`Akaunting HTTP ${res.status} (${creds.slug})`);
     }
     return res.body ? JSON.parse(res.body) : {};
   }

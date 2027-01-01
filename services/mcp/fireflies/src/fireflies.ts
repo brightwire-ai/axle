@@ -50,13 +50,11 @@ async function gql(
       }
       const text = await res.text();
       if (!res.ok) {
-        throw new Error(`Fireflies HTTP ${res.status} (${creds.slug}): ${text.slice(0, 300)}`);
+        throw new Error(`Fireflies HTTP ${res.status} (${creds.slug})`);
       }
       const json = text ? JSON.parse(text) : {};
       if (json.errors?.length) {
-        throw new Error(
-          `Fireflies GraphQL error (${creds.slug}): ${JSON.stringify(json.errors).slice(0, 300)}`,
-        );
+        throw new Error(`Fireflies GraphQL error (${creds.slug})`);
       }
       return json.data ?? {};
     }

@@ -69,20 +69,11 @@ async function cfFetch<T>(
   try {
     parsed = text ? (JSON.parse(text) as CfApiResult<T>) : null;
   } catch {
-    throw new CloudflareApiError(
-      `Cloudflare non-JSON response (${res.status})`,
-      res.status,
-      text.slice(0, 500),
-    );
+    throw new CloudflareApiError(`Cloudflare non-JSON response (${res.status})`, res.status, null);
   }
 
   if (!res.ok || !parsed?.success) {
-    const errMsg =
-      parsed?.errors
-        ?.map((e) => e.message ?? String(e.code))
-        .filter(Boolean)
-        .join('; ') || `HTTP ${res.status}`;
-    throw new CloudflareApiError(errMsg, res.status, parsed);
+    throw new CloudflareApiError(`Cloudflare HTTP ${res.status}`, res.status, null);
   }
   return parsed.result as T;
 }
