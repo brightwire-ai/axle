@@ -1669,6 +1669,9 @@ spec:
             # F3. Default false. True refuses a second control heading and stores brief provenance.
             - name: RUNNER_BRIEF_IS_DATA
               value: {{ ternary "true" "false" (eq ($r.briefIsData | default false) true) | quote }}
+            # Opt-in PR brief metadata validation (Class + Playbook). Default false.
+            - name: RUNNER_VALIDATE_PR_METADATA
+              value: {{ ternary "true" "false" (eq ($r.validatePrMetadata | default false) true) | quote }}
             # F4. Default false. True keeps runner egress default-deny and names the
             # source host and package mirrors on the egress proxy. Rollback is false.
             - name: RUNNER_EGRESS_ALLOWLIST

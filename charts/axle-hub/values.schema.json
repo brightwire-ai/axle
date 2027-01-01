@@ -4057,6 +4057,10 @@
           "type": "boolean",
           "description": "F3. When true, a second SCOPE, VERIFY, BUDGET, or OWNS heading outside a fenced code block is 400 and names the heading. OWNS is one section. A fenced heading is text. The run stores provenance chat, issue, web, or unattributed, plus a source id when the dispatcher has one. The dispatcher sets both. Brief text cannot. Default false. While false, the first heading wins. The runner report field briefRefused counts those refusals. Rollback is the flag off."
         },
+        "validatePrMetadata": {
+          "type": "boolean",
+          "description": "Opt-in pull-request brief metadata validation (RUNNER_VALIDATE_PR_METADATA). When true, the Control API validates Class (green, a, b, or core with optional reason) and Playbook (bug-fix, feature, refactor, or babysit with optional reason, plus bug-fix repro/waiver) on pull-request coding (llm) brief jobs before work starts and injects RUNNER_VALIDATE_PR_METADATA=true onto those Jobs as defense in depth. Default false. Non-PR jobs, edit tasks (site seed, PR repairs, tenant edit-task runners), internal control-api dispatches, and server-verified review continuations are unchanged (a caller-supplied reviewId never bypasses validation). Rollback is false."
+        },
         "egressAllowlist": {
           "type": "boolean",
           "description": "F4. When true, runner pods do not receive internetCidrs. Egress to the public network is the egress proxy, which allows the source host and packageMirrors by name. DNS, the Control API, and the model proxy stay. The Azure workload identity label is omitted from the runner pod. Default false. The runner report field egressDenied counts unlisted connections. Rollback is false."

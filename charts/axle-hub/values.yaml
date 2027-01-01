@@ -1367,6 +1367,16 @@ runners:
   # While it is false, the first heading wins and a fence does not hide a
   # heading. The runner report's briefRefused count is those refusals.
   briefIsData: false
+  # Opt-in pull-request brief metadata validation (Class + Playbook). Default
+  # false. When true, the Control API enforces Class and Playbook on
+  # pull-request coding (llm) brief jobs before a row or Job is created and
+  # injects RUNNER_VALIDATE_PR_METADATA=true onto those Jobs as defense in
+  # depth. Non-PR jobs (pullRequest: false), edit tasks (e.g. site seed, PR
+  # repairs, tenant edit-task runners), internal control-api dispatches, and
+  # server-verified review check-fix continuations are unchanged (a
+  # caller-supplied reviewId never bypasses validation). Rollback is this
+  # value false.
+  validatePrMetadata: false
   # Secure software factory phase 7 (F4). Off until a person turns it on.
   # When true, runner pods stay default-deny and reach the public network only
   # through the egress proxy, which allows DNS's companions already covered

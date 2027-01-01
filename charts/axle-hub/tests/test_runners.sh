@@ -113,6 +113,23 @@ grep -A1 'RUNNER_CHILD_SCOPE' "$out" | grep -q 'value: "false"' || fail "RUNNER_
 render "${base[@]}" --set runners.enabled=true --set runners.image=$RUNNER_IMG --set runners.serviceAccount.gsaEmail=runner@example-project.iam.gserviceaccount.com --set runners.childScope=true | grep -A1 'RUNNER_CHILD_SCOPE' | grep -q 'value: "true"' || fail "runners.childScope=true renders true"
 grep -A1 'RUNNER_BRIEF_IS_DATA' "$out" | grep -q 'value: "false"' || fail "RUNNER_BRIEF_IS_DATA defaults to false"
 render "${base[@]}" --set runners.enabled=true --set runners.image=$RUNNER_IMG --set runners.serviceAccount.gsaEmail=runner@example-project.iam.gserviceaccount.com --set runners.briefIsData=true | grep -A1 'RUNNER_BRIEF_IS_DATA' | grep -q 'value: "true"' || fail "runners.briefIsData=true renders true"
+grep -A1 'RUNNER_VALIDATE_PR_METADATA' "$out" | grep -q 'value: "false"' || fail "RUNNER_VALIDATE_PR_METADATA defaults to false"
+meta_on=$(mktemp)
+render "${base[@]}" --set runners.enabled=true --set runners.image=$RUNNER_IMG --set runners.serviceAccount.gsaEmail=runner@example-project.iam.gserviceaccount.com --set runners.validatePrMetadata=true > "$meta_on"
+python3 - "$out" "$meta_on" <<'PY' || fail "validatePrMetadata chart checks"
+import sys, yaml, json
+for path, expected in ((sys.argv[1], False), (sys.argv[2], True)):
+    docs = [d for d in yaml.safe_load_all(open(path)) if d]
+    dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "control-api")
+    cenv = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"] if "name" in e}
+    assert cenv["RUNNER_VALIDATE_PR_METADATA"] == ("true" if expected else "false"), cenv.get("RUNNER_VALIDATE_PR_METADATA")
+    cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "control-api-runner-job")
+    job = json.loads(cm["data"]["job.json"])
+    jenv = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"] if "name" in e}
+    assert "RUNNER_VALIDATE_PR_METADATA" not in jenv, jenv
+print("validatePrMetadata chart checks ok")
+PY
+rm -f "$meta_on"
 grep -A1 'RUNNER_EGRESS_ALLOWLIST' "$out" | grep -q 'value: "false"' || fail "RUNNER_EGRESS_ALLOWLIST defaults to false"
 grep -A1 'RUNNER_SPEND_CEILING' "$out" | grep -q 'value: "false"' || fail "RUNNER_SPEND_CEILING defaults to false"
 grep -A1 'RUNNER_PACKAGE_MIRROR_ONLY' "$out" | grep -q 'value: "false"' || fail "RUNNER_PACKAGE_MIRROR_ONLY defaults to false"

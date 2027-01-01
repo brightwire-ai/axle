@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertPullRequestMetadata } from './brief-metadata.mjs';
 import { startCoderGitProxy } from './coder-git.mjs';
 import { coderTimeoutMs } from './coder-timeout.mjs';
 import {
@@ -1114,6 +1115,7 @@ async function main() {
         ),
       onError: (err) => log(`heartbeat post failed: ${err?.message || String(err)}`),
     });
+    assertPullRequestMetadata(c, { env: process.env });
     assertPackageMirrors(process.env, packageMirrorPolicy());
     if (c.task.kind === 'llm') {
       assertCoderBinary(CODER_COMMAND, { pathEnv: process.env.PATH, engine: CODER_ENGINE });

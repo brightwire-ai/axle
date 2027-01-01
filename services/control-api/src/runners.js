@@ -83,6 +83,14 @@ import { log } from './log.js';
 import { loadMergeClasses } from './mergeclasses.js';
 import { guardOptIn, harnessClaim, MODEL_TIER_IDS } from './model-tiers.js';
 import { runtimeRoleModels } from './modelauth.js';
+import {
+  assertPullRequestBrief,
+  PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+  PULL_REQUEST_CLASSES,
+  PULL_REQUEST_PLAYBOOKS,
+  shouldValidatePrMetadata,
+  validatePullRequestBrief,
+} from './pr-brief-metadata.js';
 import { assertRepairColour } from './prrepair.js';
 import {
   boardIdOf,
@@ -2044,176 +2052,14 @@ export function validateRunnerInput(
   };
 }
 
-/** Playbook values a pull-request runner may name. Exact, case-sensitive. */
-export const PULL_REQUEST_PLAYBOOKS = Object.freeze(['bug-fix', 'feature', 'refactor', 'babysit']);
-
-const FAILING_COMMAND = new RegExp(
-  '^(?:\\.[/]|node|npm|npx|pnpm|yarn|bun|deno|make|just|go|pytest|python3?|' +
-    'cargo|mvn|gradle|bash|sh|git|helm|kubectl|ruby|perl|php|composer|rake|mix|dotnet|java)\\b',
-);
-
-const OPTIONAL_BULLET_PREFIX = /^[ \t]*(?:(?:[-*+]|\d+[.)])\s+)?/;
-
-/**
- * Replace lines inside fenced code blocks (``` or ~~~) with empty strings so
- * quoted examples cannot satisfy Class/Playbook/ACCEPTANCE/waiver checks and
- * lines before/after a fence are never treated as adjacent.
- */
-function stripFencedCodeBlocks(text) {
-  const lines = String(text).replace(/\r\n/g, '\n').split('\n');
-  let fenceChar = '';
-  let fenceLen = 0;
-  return lines.map((line) => {
-    const trimmed = line.replace(/^ {0,3}/, '');
-    if (!fenceChar) {
-      const open = /^(`{3,}|~{3,})/.exec(trimmed);
-      if (open) {
-        fenceChar = open[1][0];
-        fenceLen = open[1].length;
-        return '';
-      }
-      return line;
-    }
-    const close = new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`);
-    if (close.test(trimmed)) {
-      fenceChar = '';
-      fenceLen = 0;
-    }
-    return '';
-  });
-}
-
-function stripBullet(line) {
-  return String(line)
-    .trim()
-    .replace(/^(?:[-*+]|\d+[.)])\s+/, '');
-}
-
-function stripWrappingBackticks(text) {
-  const m = /^(`+)([\s\S]*?)\1$/.exec(text);
-  return m ? m[2].trim() : text;
-}
-
-function classLinePresent(lines) {
-  return lines.some((line) => /^[ \t]*Class:[ \t]*[A-Za-z0-9][A-Za-z0-9._-]*[ \t]*$/.test(line));
-}
-
-/** The first `Playbook:` line, or null when it is missing or not an allowed value. */
-function playbookLine(lines) {
-  for (const line of lines) {
-    const match = /^[ \t]*Playbook:[ \t]*(.*)[ \t]*$/.exec(line);
-    if (!match) continue;
-    const value = match[1].trim();
-    return PULL_REQUEST_PLAYBOOKS.includes(value) ? value : null;
-  }
-  return null;
-}
-
-function isFailingCommand(line) {
-  const stripped = stripWrappingBackticks(stripBullet(line));
-  if (!stripped) return false;
-  if (FAILING_COMMAND.test(stripped)) return true;
-  if (/^cd\s+\S/.test(stripped) && stripped.includes('&&')) {
-    const rest = stripped
-      .split('&&')
-      .slice(1)
-      .map((part) => part.trim())
-      .find(Boolean);
-    return Boolean(rest && FAILING_COMMAND.test(rest));
-  }
-  return false;
-}
-
-/** True when an ACCEPTANCE section's first content is a failing command. */
-function acceptanceStartsWithCommand(lines) {
-  let capture = false;
-  for (const raw of lines) {
-    const line = raw.trim();
-    const heading = /^##\s+([A-Za-z][A-Za-z0-9-]*)\s*$/.exec(line);
-    if (heading) {
-      if (capture) return false;
-      capture = heading[1].toUpperCase() === 'ACCEPTANCE';
-      continue;
-    }
-    const inline = /^ACCEPTANCE\s*:\s*(.*)$/.exec(line);
-    if (!capture && inline) {
-      if (!inline[1].trim()) {
-        capture = true;
-        continue;
-      }
-      return isFailingCommand(inline[1]);
-    }
-    if (!capture || !line) continue;
-    return isFailingCommand(line);
-  }
-  return false;
-}
-
-function waiverLink(text) {
-  return /https?:\/\/[^\s)]+/i.test(text) || /\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+\b/.test(text);
-}
-
-/** The link has to sit with the waiver. The Card URL the API appends is not one. */
-function recordedRepro(lines) {
-  const re = new RegExp(`${OPTIONAL_BULLET_PREFIX.source}repro:[ \\t]+recorded\\b(.*)$`);
-  for (let i = 0; i < lines.length; i++) {
-    const match = re.exec(lines[i]);
-    if (!match) continue;
-    const next = (lines[i + 1] || '').trim();
-    const window = `${match[1]}\n${/^Card:/i.test(next) ? '' : next}`;
-    if (waiverLink(window)) return true;
-  }
-  return false;
-}
-
-function noAutomatedRepro(lines) {
-  const re = new RegExp(`${OPTIONAL_BULLET_PREFIX.source}no-automated-repro\\b(.*)$`);
-  for (let i = 0; i < lines.length; i++) {
-    const match = re.exec(lines[i]);
-    if (!match) continue;
-    let reason = match[1].replace(/^[\s:.-]+/, '').trim();
-    if (reason.length < 3) {
-      const next = (lines[i + 1] || '').trim();
-      if (next && !next.startsWith('##') && !/^Card:/i.test(next)) reason = next;
-    }
-    if (reason.length >= 3 && !reason.startsWith('##') && !/^Card:/i.test(reason)) return true;
-  }
-  return false;
-}
-
-/**
- * Section 4.4. A pull-request runner is refused before a job exists when the
- * body has no Class line, or Playbook is missing or not one of bug-fix,
- * feature, refactor, babysit. A bug-fix body also needs ACCEPTANCE to start
- * with a failing command, or a waiver (`repro: recorded` plus a link, or
- * `no-automated-repro` plus a reason). `pullRequest: false` is unchanged.
- */
-export function assertPullRequestBrief(input) {
-  if (!input || input.pullRequest === false) return input;
-  const lines = stripFencedCodeBlocks(input.body == null ? '' : String(input.body));
-  if (!classLinePresent(lines))
-    throw new HttpError(400, 'a pull request runner needs a Class line');
-  const playbook = playbookLine(lines);
-  if (!playbook) {
-    throw new HttpError(
-      400,
-      'a pull request runner needs Playbook: bug-fix, feature, refactor, or babysit',
-    );
-  }
-  const bugFixOk =
-    playbook !== 'bug-fix' ||
-    acceptanceStartsWithCommand(lines) ||
-    recordedRepro(lines) ||
-    noAutomatedRepro(lines);
-  if (!bugFixOk) {
-    throw new HttpError(
-      400,
-      'a bug-fix pull request needs ACCEPTANCE to start with a failing command, ' +
-        'or a waiver (repro: recorded plus a link, or no-automated-repro plus a reason)',
-    );
-  }
-  return input;
-}
+export {
+  assertPullRequestBrief,
+  PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+  PULL_REQUEST_CLASSES,
+  PULL_REQUEST_PLAYBOOKS,
+  shouldValidatePrMetadata,
+  validatePullRequestBrief,
+};
 
 export function validateRunnerResultInput(body) {
   if (!['succeeded', 'failed'].includes(body.status))
@@ -2480,6 +2326,7 @@ export function renderJob(
     timeoutSeconds,
     childScope = false,
     playbooks = false,
+    validatePrMetadata = false,
   },
 ) {
   if (
@@ -2525,8 +2372,12 @@ export function renderJob(
     // SF Phase 3 (S301). Absent unless softwareFactory.enabled && softwareFactory.playbooks
     // are both on, so jobs started with the flag off keep today's prompt unchanged.
     ...(playbooks === true ? [{ name: 'SF_PLAYBOOKS', value: 'true' }] : []),
+    // Opt-in PR brief metadata validation. Absent unless RUNNER_VALIDATE_PR_METADATA=true.
+    ...(validatePrMetadata === true
+      ? [{ name: 'RUNNER_VALIDATE_PR_METADATA', value: 'true' }]
+      : []),
   ];
-  const names = new Set(env.map((e) => e.name));
+  const names = new Set([...env.map((e) => e.name), 'RUNNER_VALIDATE_PR_METADATA']);
   for (const c of job.spec.template.spec.containers) {
     c.env = [...(Array.isArray(c.env) ? c.env.filter((e) => !names.has(e?.name)) : []), ...env];
   }
@@ -3174,7 +3025,13 @@ export class Runners {
         },
       };
     }
-    if (this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks) {
+    if (this.cfg.validatePrMetadata === true) {
+      if (shouldValidatePrMetadata(input, principal)) {
+        assertPullRequestBrief(input, { strict: true });
+      } else if (this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks) {
+        assertPullRequestBrief(input);
+      }
+    } else if (this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks) {
       assertPullRequestBrief(input);
     }
     if (
@@ -4016,6 +3873,86 @@ export class Runners {
     };
   }
 
+  /**
+   * Verify that a server-marked review continuation (`reviewContinuation: true`)
+   * names a real `reviews` row bound to the same tenant slug, repository, pull
+   * request, existing head branch/SHA, and (when present) originating runner card
+   * and parent run lineage. A caller-supplied `reviewId` without the server-side
+   * `reviewContinuation: true` option is never exempt.
+   */
+  async isVerifiedReviewContinuation(input, { slug, reviewContinuation = false } = {}) {
+    if (reviewContinuation !== true) return false;
+    if (!input || input.pullRequest === false || input.task?.kind !== 'llm') return false;
+    const reviewId = typeof input.reviewId === 'string' ? input.reviewId.trim() : '';
+    if (!reviewId || typeof this.pool?.query !== 'function') return false;
+    const existingHead = input.task?.existingHead;
+    if (!existingHead || typeof existingHead !== 'object') return false;
+    const existingPrNumber = Number(existingHead.prNumber ?? existingHead.number);
+    const existingBranch =
+      typeof existingHead.branch === 'string' ? existingHead.branch.trim() : '';
+    if (!Number.isInteger(existingPrNumber) || existingPrNumber <= 0 || !existingBranch) {
+      return false;
+    }
+    if (
+      typeof input.branch === 'string' &&
+      input.branch.trim() &&
+      input.branch.trim() !== existingBranch
+    ) {
+      return false;
+    }
+    const existingHeadSha =
+      typeof existingHead.headSha === 'string' ? existingHead.headSha.trim() : '';
+    if (existingHeadSha && !/^[0-9a-f]{7,40}$/i.test(existingHeadSha)) return false;
+
+    const reviewRes = await this.pool.query(
+      `SELECT id, runner_id AS "runnerId", slug, repo, pr_number AS "prNumber", head_sha AS "headSha"
+       FROM reviews WHERE id = $1`,
+      [reviewId],
+    );
+    const review = reviewRes.rows?.[0];
+    if (!review) return false;
+    if (review.slug !== slug || review.repo !== input.repo) return false;
+    if (Number(review.prNumber) !== existingPrNumber) return false;
+    if (review.headSha && !existingHeadSha) return false;
+
+    const expectedCardId = input.cardId || null;
+    if (!review.runnerId && expectedCardId) return false;
+    if (review.runnerId) {
+      const originRes = await this.pool.query(
+        `SELECT id, slug, repo, card_id AS "cardId", pr FROM runners WHERE id = $1`,
+        [review.runnerId],
+      );
+      const origin = originRes.rows?.[0];
+      if (!origin || origin.slug !== slug || origin.repo !== input.repo) return false;
+      if ((origin.cardId || null) !== expectedCardId) return false;
+      let originPr = origin.pr;
+      if (typeof originPr === 'string') {
+        try {
+          originPr = JSON.parse(originPr);
+        } catch {
+          originPr = null;
+        }
+      }
+      if (originPr?.number != null && Number(originPr.number) !== existingPrNumber) {
+        return false;
+      }
+    }
+
+    const parentRunId = typeof input.parentRunId === 'string' ? input.parentRunId.trim() : '';
+    if (parentRunId && parentRunId !== review.runnerId) {
+      const parentRes = await this.pool.query(
+        `SELECT id, slug, repo, card_id AS "cardId", review_id AS "reviewId" FROM runners WHERE id = $1`,
+        [parentRunId],
+      );
+      const parent = parentRes.rows?.[0];
+      if (!parent || parent.slug !== slug || parent.repo !== input.repo) return false;
+      if ((parent.cardId || null) !== expectedCardId) return false;
+      if (parent.reviewId !== review.id) return false;
+    }
+
+    return true;
+  }
+
   async create(
     input,
     principal,
@@ -4025,6 +3962,7 @@ export class Runners {
       acceptedAt = null,
       expectedOwner = '',
       notificationOrigin = null,
+      reviewContinuation = false,
     } = {},
   ) {
     this.requireEnabled();
@@ -4056,6 +3994,21 @@ export class Runners {
         `repo ${input.repo} has no runner policy binding principal ${principalKind}; ` +
           'coding dispatch refused before a job was started',
       );
+    }
+    const validatePrMetadata = this.cfg.validatePrMetadata === true;
+    const verifiedReviewContinuation =
+      validatePrMetadata &&
+      (await this.isVerifiedReviewContinuation(input, {
+        slug,
+        reviewContinuation,
+      }));
+    const enforcePrMetadata =
+      validatePrMetadata &&
+      shouldValidatePrMetadata(input, principal, {
+        reviewContinuation: verifiedReviewContinuation,
+      });
+    if (enforcePrMetadata) {
+      assertPullRequestBrief(input, { strict: true });
     }
     // S012: at most runners.maxActiveCoding queued or running coding runs on this hub. Every coding
     // Job runs in the one runners namespace, so llm rows of every slug count.
@@ -4175,7 +4128,25 @@ export class Runners {
           slug,
           hubAgentAudit: input.hubAgentAudit || '',
         });
+        // Strip any caller-supplied continuation/exemption markers even when the flag is off so
+        // untrusted rows cannot gain an exemption if RUNNER_VALIDATE_PR_METADATA is enabled later;
+        // stamp reviewContinuation only when verified server-side under validatePrMetadata.
         let task = fetched.task;
+        if (
+          task &&
+          typeof task === 'object' &&
+          ('reviewContinuation' in task || 'prMetadataExempt' in task)
+        ) {
+          const {
+            reviewContinuation: _ignoredReviewContinuation,
+            prMetadataExempt: _ignoredPrMetadataExempt,
+            ...cleanTask
+          } = task;
+          task = cleanTask;
+        }
+        if (verifiedReviewContinuation && task && typeof task === 'object') {
+          task = { ...task, reviewContinuation: true };
+        }
         if (this.cfg.auditRecord === true && task?.kind === 'llm') {
           task = { ...task, runId: randomUUID() };
         }
@@ -4398,6 +4369,7 @@ export class Runners {
       timeoutSeconds: timeoutSeconds || this.cfg.timeoutSeconds,
       childScope: this.cfg.childScope === true,
       playbooks: Boolean(this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks),
+      validatePrMetadata: enforcePrMetadata,
     });
     if (input.task?.runId) {
       try {
@@ -5856,6 +5828,16 @@ export class Runners {
       }),
     });
     this.reporter?.fire({ ...r, status: 'running' }, 'running');
+    const validatePrMetadata = this.cfg.validatePrMetadata === true;
+    const verifiedReviewContinuation =
+      validatePrMetadata &&
+      r.task?.reviewContinuation === true &&
+      typeof r.reviewId === 'string' &&
+      r.reviewId.trim().length > 0;
+    const claimTask =
+      !validatePrMetadata && r.task && typeof r.task === 'object' && 'reviewContinuation' in r.task
+        ? (({ reviewContinuation: _ignored, ...rest }) => rest)(r.task)
+        : r.task;
     return {
       id,
       repo: r.repo,
@@ -5863,10 +5845,16 @@ export class Runners {
       branch: r.branch,
       title: r.title,
       body: r.body,
-      task: r.task,
+      task: claimTask,
       draft: Boolean(r.task?.draft),
       // false only for a direct push to site-preview/<slug>. Absent or true opens a pull request, as before.
       pullRequest: r.pullRequest !== false,
+      ...(verifiedReviewContinuation
+        ? {
+            reviewId: r.reviewId,
+            prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+          }
+        : {}),
       commitMessage: r.title,
       author: { ...runnerAuthorOf(this.cfg) },
       github: { token: gh.token, expiresAt: gh.expiresAt },
