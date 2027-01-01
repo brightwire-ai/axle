@@ -6,7 +6,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { makeHandoff, requesterRoute, requesterSessionEntry } from './async-session-reply.mjs';
+import {
+  makeHandoff,
+  requesterRoute,
+  requesterSessionEntry,
+  resolveRequesterEntry,
+} from './async-session-reply.mjs';
 
 const upstream = process.env.OPENCLAW_DIST;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -81,12 +86,14 @@ test('pinned upstream patch, imports, admission order and native SQLite restart 
       }
     }
     const src = fs.readFileSync(sessionPath, 'utf8');
+    assert.match(src, /loadGatewaySessionEntryReadOnlyInWorker as \w+|as axleLoadSessionEntry/);
     const begin = src.indexOf('if (timeoutSeconds === 0 && replyContext.replyMode');
     const end = src.indexOf('const { start,', begin);
     assert.ok(begin >= 0 && end > begin, 'admission block bounds');
     const admission = src.slice(begin, end);
     const events = [];
     let admitted;
+    const readerCalls = [];
     const scope = {
       timeoutSeconds: 0,
       replyContext: { replyMode: 'peer' },
@@ -95,6 +102,7 @@ test('pinned upstream patch, imports, admission order and native SQLite restart 
       targetAgentId: 'marketing',
       mode: undefined,
       cfg: {},
+      readRuntimeConfig: () => ({}),
       requesterSession: {
         canonicalKey: 'agent:main:original-thread',
         store: {
@@ -123,8 +131,16 @@ test('pinned upstream patch, imports, admission order and native SQLite restart 
       }),
       axleRequesterRoute: requesterRoute,
       axleRequesterSessionEntry: requesterSessionEntry,
+      axleResolveRequesterEntry: resolveRequesterEntry,
+      axleLoadSessionEntry: async (params) => {
+        readerCalls.push(params);
+        return { canonicalKey: params.key, entry: undefined };
+      },
       onAdmissionComplete: () => {},
-      axleCaptureQueueContext: () => ({}),
+      axleCaptureQueueContext: () => ({
+        environment: {},
+        admission: { assertCurrent() {} },
+      }),
       axleMakeHandoff: makeHandoff,
       axleEnqueueDelivery: async (row) => {
         events.push('persisted');
@@ -143,15 +159,81 @@ test('pinned upstream patch, imports, admission order and native SQLite restart 
     assert.equal(admitted.sessionKey, scope.requesterSession.canonicalKey);
     assert.equal(admitted.axleAsyncReply.requesterSessionId, 'requester');
     assert.equal(admitted.route.threadId, 'original');
+    assert.equal(readerCalls.length, 0, 'canonical snapshot must not re-read the store');
+    const firstAdmitted = admitted;
+
+    // Channel-session fixture: persisted store is keyed by the canonical
+    // channel key. An admission snapshot that omits that key is recovered by
+    // the native worker reader, which is the drain's session reader.
+    const channelKey = 'agent:main:msteams:channel:19:example@thread.tacv2';
+    const channelEntry = {
+      sessionId: 'requester',
+      chatType: 'channel',
+      delivery: {
+        kind: 'external',
+        context: { channel: 'msteams', to: '19:example@thread.tacv2', threadId: 'original' },
+      },
+    };
+    const channelReaderCalls = [];
+    const channelScope = {
+      ...scope,
+      requesterSession: { canonicalKey: channelKey, store: {} },
+      axleLoadSessionEntry: async (params) => {
+        channelReaderCalls.push(params.key);
+        assert.equal(params.key, channelKey);
+        return {
+          canonicalKey: channelKey,
+          store: { [channelKey]: channelEntry },
+          entry: channelEntry,
+        };
+      },
+    };
+    const channelResult = await vm.runInNewContext(
+      `(async () => { ${admission} })`,
+      channelScope,
+    )();
+    assert.equal(channelResult.status, 'accepted');
+    assert.equal(admitted.axleAsyncReply.requesterSessionId, 'requester');
+    assert.deepEqual(channelReaderCalls, [channelKey]);
+
     // Missing canonical requester entry in store must still fail closed.
+    const missingEvents = [];
     const missingScope = {
       ...scope,
       requesterSession: { canonicalKey: 'agent:main:missing', store: {} },
+      axleEnqueueDelivery: async () => {
+        missingEvents.push('persisted');
+        return 'queue-id';
+      },
     };
     await assert.rejects(
       vm.runInNewContext(`(async () => { ${admission} })`, missingScope)(),
-      /existing requester/,
+      /existing requester session \(no session entry for the requester canonical key\)/,
     );
+    assert.deepEqual(missingEvents, []);
+
+    // A reader result for another key is ignored and nothing is queued.
+    const otherKeyEvents = [];
+    const otherKeyScope = {
+      ...scope,
+      requesterSession: { canonicalKey: channelKey, store: {} },
+      axleLoadSessionEntry: async (params) => {
+        assert.equal(params.key, channelKey);
+        return {
+          canonicalKey: 'agent:main:other',
+          entry: { sessionId: 'other-session' },
+        };
+      },
+      axleEnqueueDelivery: async () => {
+        otherKeyEvents.push('persisted');
+        return 'queue-id';
+      },
+    };
+    await assert.rejects(
+      vm.runInNewContext(`(async () => { ${admission} })`, otherKeyScope)(),
+      /no session entry for the requester canonical key/,
+    );
+    assert.deepEqual(otherKeyEvents, []);
     // Exercise the upstream's real serializer/inflater across a closed SQLite
     // connection: custom custody fields and pre-dispatch claims must survive.
     const dbSource = fs.readFileSync(
@@ -183,7 +265,7 @@ test('pinned upstream patch, imports, admission order and native SQLite restart 
     const bound = native.bindDeliveryQueueEntry({
       queueName: 'session',
       entry: {
-        ...admitted,
+        ...firstAdmitted,
         id: 'queue-id',
         enqueuedAt: 100,
         retryCount: 0,

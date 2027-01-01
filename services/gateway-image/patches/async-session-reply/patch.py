@@ -39,10 +39,21 @@ old = "\t\t\t\t\t\tconst { start, completion, registryCompletion, watchField } =
 new = """\t\t\t\t\t\t/* axle durable async peer admission */
 \t\t\t\t\t\tif (timeoutSeconds === 0 && replyContext.replyMode === "peer" && !expectedSessionId &&
 \t\t\t\t\t\t\trequesterAgentId !== targetAgentId && (mode === undefined || mode === "followup")) {
-\t\t\t\t\t\t\tconst requesterEntry = axleRequesterSessionEntry(requesterSession);
+\t\t\t\t\t\t\tlet requesterEntry = axleRequesterSessionEntry(requesterSession);
+\t\t\t\t\t\t\tconst queueContext = axleCaptureQueueContext();
+\t\t\t\t\t\t\t// Snapshot miss: re-read by canonical key with the same worker reader
+\t\t\t\t\t\t\t// the drain uses. Never substitute a non-canonical key or a stale .entry.
+\t\t\t\t\t\t\tif ((!requesterEntry || typeof requesterEntry.sessionId !== "string" || !requesterEntry.sessionId) &&
+\t\t\t\t\t\t\t\ttypeof requesterSession.canonicalKey === "string" && requesterSession.canonicalKey) {
+\t\t\t\t\t\t\t\tconst loaded = await axleLoadSessionEntry({
+\t\t\t\t\t\t\t\t\tcfg, key: requesterSession.canonicalKey, env: queueContext.environment,
+\t\t\t\t\t\t\t\t\tassertActive: () => queueContext.admission.assertCurrent(),
+\t\t\t\t\t\t\t\t\texcludeInternalEffects: true
+\t\t\t\t\t\t\t\t});
+\t\t\t\t\t\t\t\trequesterEntry = axleResolveRequesterEntry(requesterEntry, loaded, requesterSession.canonicalKey);
+\t\t\t\t\t\t\t}
 \t\t\t\t\t\t\tconst route = axleRequesterRoute(getGatewayToolCallerIdentity(), requesterChannel,
 \t\t\t\t\t\t\t\taxleDeliveryContextFromSession(requesterEntry));
-\t\t\t\t\t\t\tconst queueContext = axleCaptureQueueContext();
 \t\t\t\t\t\t\tconst queued = axleMakeHandoff({ runId, sendParams,
 \t\t\t\t\t\t\t\trequesterSessionKey: requesterSession.canonicalKey, requesterAgentId,
 \t\t\t\t\t\t\t\trequesterSessionId: requesterEntry?.sessionId,
@@ -58,11 +69,12 @@ new = """\t\t\t\t\t\t/* axle durable async peer admission */
 \t\t\t\t\t\t}
 """ + old
 replace_once(sessions, old, new, "/* axle durable async peer admission */", args.mode)
-imports = f'''import {{ makeHandoff as axleMakeHandoff, requesterRoute as axleRequesterRoute, requesterSessionEntry as axleRequesterSessionEntry }} from "./{module}";
+imports = f'''import {{ makeHandoff as axleMakeHandoff, requesterRoute as axleRequesterRoute, requesterSessionEntry as axleRequesterSessionEntry, resolveRequesterEntry as axleResolveRequesterEntry }} from "./{module}";
 import {{ a as axleEnqueueDelivery }} from "./{storage}";
 import {{ r as axleCaptureQueueContext }} from "./{context}";
 import {{ n as axleScheduleDelivery }} from "./{schedule}";
 import {{ t as axleDeliveryContextFromSession }} from "./{routes}";
+import {{ {store_reader_alias} as axleLoadSessionEntry }} from "./{store_reader}";
 '''
 replace_once(sessions, 'import { h as finiteSecondsToTimerSafeMilliseconds }', imports + 'import { h as finiteSecondsToTimerSafeMilliseconds }', 'makeHandoff as axleMakeHandoff', args.mode)
 

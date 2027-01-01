@@ -27,6 +27,23 @@ export function requesterSessionEntry(session) {
   return session.entry;
 }
 
+function sessionIdOf(entry) {
+  const id = entry?.sessionId;
+  return typeof id === 'string' && id.length > 0 ? id : undefined;
+}
+
+// Admission may re-read the requester through the native worker reader when
+// the snapshot has no sessionId. Use that entry only for the same canonical
+// key, and only when sessionId is a non-empty string.
+export function resolveRequesterEntry(snapshotEntry, loaded, canonicalKey) {
+  if (sessionIdOf(snapshotEntry)) return snapshotEntry;
+  if (!loaded || typeof loaded !== 'object') return undefined;
+  if (typeof canonicalKey !== 'string' || !canonicalKey) return undefined;
+  if (typeof loaded.canonicalKey === 'string' && loaded.canonicalKey !== canonicalKey)
+    return undefined;
+  return sessionIdOf(loaded.entry) ? loaded.entry : undefined;
+}
+
 export function requesterRoute(origin, channel, stored) {
   const currentChannel = origin?.turnSourceChannel ?? channel;
   if (origin?.turnSourceLocal || currentChannel === 'webchat' || currentChannel === 'internal')
@@ -53,7 +70,9 @@ export function visible(text) {
 
 export function makeHandoff(p, now = Date.now()) {
   if (!p.requesterSessionId)
-    throw new Error('Async handoff requires an existing requester session');
+    throw new Error(
+      'Async handoff requires an existing requester session (no session entry for the requester canonical key)',
+    );
   if (!p.route?.channel || (p.route.channel !== 'webchat' && !p.route.to)) {
     throw new Error(
       'Async handoff has no original requester delivery target; nothing was dispatched',
