@@ -115,6 +115,7 @@ class AuthGateway extends FakeGateway {
     this.logouts = [];
     this.statusCalls = [];
     this.pendingNext = null;
+    this.pendingRelease = false;
   }
 
   handle(ws, f) {
@@ -187,6 +188,7 @@ class AuthGateway extends FakeGateway {
     }
     if (item.hold) {
       this.pendingNext = { ws, id };
+      if (this.pendingRelease) this.release();
       return undefined;
     }
     if (item.drop) {
@@ -204,7 +206,14 @@ class AuthGateway extends FakeGateway {
   release() {
     const p = this.pendingNext;
     this.pendingNext = null;
-    if (p) this.serve(p.ws, p.id);
+    if (p) {
+      this.pendingRelease = false;
+      this.serve(p.ws, p.id);
+      return;
+    }
+    // A release that arrives before wizard.next holds must still complete the
+    // later hold. Otherwise a loaded suite waits out the login timeout.
+    this.pendingRelease = true;
   }
 }
 
@@ -326,7 +335,12 @@ function setup({
     rpc,
     reporter,
     sleep: async () => {},
-    handlerOptions: { heartbeatMs: 20, annotationPollMs: 20, ...handlerOptions },
+    handlerOptions: {
+      heartbeatMs: 20,
+      annotationPollMs: 20,
+      loginTimeoutMs: 5_000,
+      ...handlerOptions,
+    },
   });
   return { rpc, reporter, kube, lane, api };
 }
@@ -335,6 +349,18 @@ function assertNoSecrets(lines) {
   const text = lines.join('\n');
   for (const s of [CODE, VERIFY_URL, 'accounts.x.ai', EMAIL, TOKEN])
     assert.ok(!text.includes(s), `log leaked ${s}`);
+}
+
+async function waitFor(predicate, label, timeoutMs = 2_000) {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${label}`);
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
+async function waitForHold(gw) {
+  await waitFor(() => gw.pendingNext, 'wizard hold');
 }
 
 test('manifest and helpers', () => {
@@ -487,7 +513,7 @@ test('hub cancel clears the lane annotation: wizard.cancel, no further progress,
     throw e;
   };
   const run = lane.pollOnce();
-  await new Promise((r) => setTimeout(r, 40));
+  await waitForHold(gw);
   assert.ok(api.progress.some((x) => x.progress.stage === 'device-code'));
   const posted = api.progress.length;
   delete kube.cm.metadata.annotations['axle.dev/model-auth-directive'];
@@ -512,7 +538,7 @@ test('hub cancel clears the lane annotation: wizard.cancel, no further progress,
   const gw2 = new AuthGateway({ script: [deviceStep(), { hold: true }] });
   const s2 = setup({ gw: gw2 });
   const run2 = s2.lane.pollOnce();
-  await new Promise((r) => setTimeout(r, 40));
+  await waitForHold(gw2);
   s2.kube.cm.metadata.annotations['axle.dev/model-auth-directive'] = directive(
     'model-auth-refresh',
     {},
@@ -539,7 +565,7 @@ test('gateway-side cancel (wizard reports cancelled) fails the directive as canc
   const gw = new AuthGateway({ script: [deviceStep(), { hold: true }] });
   const { lane, api } = setup({ gw });
   const run = lane.pollOnce();
-  await new Promise((r) => setTimeout(r, 50));
+  await waitForHold(gw);
   gw.login.status = 'cancelled';
   gw.release();
   await run;
@@ -1056,7 +1082,7 @@ test('lanes are independent: a serial directive completes while a sign-in waits 
     handlers: { 'run-diagnostic': async () => ({ ok: true }) },
   });
   const login = lane.pollOnce();
-  await new Promise((r) => setTimeout(r, 30));
+  await waitForHold(gw);
   assert.equal(lane.current?.type, 'model-auth-login');
   await serial.pollOnce();
   assert.equal(api.results.find((r) => r.id === 'serial-0001-aaaa')?.status, 'done');
@@ -1072,6 +1098,18 @@ test('lanes are independent: a serial directive completes while a sign-in waits 
     kube.cm.metadata.annotations['axle.dev/directive-result'] &&
       kube.cm.metadata.annotations['axle.dev/model-auth-directive-result'],
   );
+});
+
+test('release before the wizard hold still completes the waiting sign-in', async () => {
+  const gw = new AuthGateway({ script: [deviceStep(), { hold: true }] });
+  const { lane, api } = setup({ gw });
+  const login = lane.pollOnce();
+  // Full-suite load can delay the fake socket past a fixed sleep. Releasing
+  // before the hold is recorded must not leave wizard.next waiting until the
+  // login timeout.
+  gw.release();
+  await login;
+  assert.equal(api.results[0].status, 'done');
 });
 
 test('GatewayRpc long-lived session forwards event frames and keeps request correlation', async () => {
@@ -1094,7 +1132,7 @@ test('GatewayRpc long-lived session forwards event frames and keeps request corr
         call('agents.list', {}),
         call('models.authStatus', { agentId: 'main' }),
       ]);
-      await new Promise((r) => setTimeout(r, 10));
+      await waitFor(() => events.includes('tick'), 'gateway event');
       return { a: a.defaultId, b: b.providers[0].provider };
     },
     { scopes: ['operator.admin'], lifetimeMs: 5000, onEvent: (f) => events.push(f.event) },
