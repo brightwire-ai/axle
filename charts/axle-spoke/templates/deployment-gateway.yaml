@@ -336,8 +336,9 @@ spec:
                   os.makedirs(os.path.join(state, d), mode=0o750, exist_ok=True)
               # OpenClaw 2026.10.35 rejects any temp workspace ancestor that is group- or
               # world-writable without the sticky bit (assertSafeTempAncestors, issue #2135).
-              # On Kubernetes, /tmp is an emptyDir (0777, no +t, root-owned), so OpenClaw
-              # falls back to $OPENCLAW_STATE_DIR/tmp (<state>/runtime/tmp). Kubelet fsGroup
+              # The kube emptyDir at /tmp is 0777, no +t, root-owned, so the gateway and
+              # agent-db-migrate mount this private runtime/tmp at /tmp and set TMPDIR to
+              # the same directory. Other containers keep the emptyDir. Kubelet fsGroup
               # sets g+ws (2775/2770) on PVC directories before initContainers run, and
               # os.makedirs(..., exist_ok=True) leaves existing modes intact. Tighten runtime
               # (0750), runtime/tmp (0700), and any pre-existing openclaw-<uid> dir (0700)
@@ -1379,8 +1380,12 @@ spec:
               mountPath: {{ $state }}/tenant-skills
               subPath: tenant-skills
               readOnly: true
-            - name: tmp
+            # openclaw doctor prefers /tmp/openclaw. The emptyDir is 0777 without
+            # the sticky bit, so mount the private runtime temp compose-config
+            # already tightened to 0700.
+            - name: state
               mountPath: /tmp
+              subPath: runtime/tmp
         {{- end }}
         {{- if .Values.sidecar.enabled }}
         # Runtime sidecar (PRD 10.4, services/sidecar): directives from the
@@ -2036,8 +2041,14 @@ spec:
               subPath: tokens
               readOnly: true
             {{- end }}
-            - name: tmp
+            # OpenClaw prefers /tmp/openclaw and walks ancestors. The emptyDir is
+            # group/world-writable without sticky protection, which made a healthy
+            # startup log the same safe fallback hundreds of times. Mount the
+            # private 0700 runtime temp here; compose-config creates and tightens
+            # it before this container starts. Other containers keep the emptyDir.
+            - name: state
               mountPath: /tmp
+              subPath: runtime/tmp
             {{- if .Values.sidecar.enabled }}
             - name: boot-sync
               mountPath: /axle/boot-sync
