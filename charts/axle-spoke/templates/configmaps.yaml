@@ -435,6 +435,11 @@
      came from (compactionMaxHistoryShare, cronMaxConcurrentRuns, reload.debounceMs/deferralTimeoutMs)
      stay in values.yaml for the sidecar's restart directive and future runtime support. */}}
 {{- $config = mergeOverwrite $config (deepCopy $g.baseConfigOverrides) }}
+{{- /* Effective global tools.deny is $config.tools.deny after this merge. Helm replaces
+     lists, so a fleet deny list is the list the gateway sees. When
+     gateway.enforceGlobalToolDeny is true, compose-config appends each of those
+     entries onto every persona tools.deny. Default off leaves persona lists and
+     this rendered config as they were. */}}
 {{- /* OpenClaw 2026.9.5 has no plugins.entries.codex in this chart. Startup still
      npm-installs @openclaw/codex when a configured harness runtime is "codex":
      an implicit openai route (collectConfiguredAgentHarnessRuntimes), an

@@ -80,6 +80,9 @@ export function loadConfig(env = process.env) {
     controlApiToken: env.AXLE_CONTROL_API_TOKEN || '',
     gatewayUrl: (env.AXLE_GATEWAY_URL || 'http://127.0.0.1:3737').replace(/\/$/, ''),
     gatewayToken: env.AXLE_GATEWAY_TOKEN || '',
+    // Desired gateway image reference from the chart (digest-pinned). Telemetry
+    // reports this beside the pod spec digest and the runtime imageID digest.
+    gatewayImageRef: env.AXLE_GATEWAY_IMAGE_REF || '',
     listenPort: intOr(env, 'AXLE_LISTEN_PORT', 9090),
     directivesConfigMap: env.AXLE_DIRECTIVES_CONFIGMAP || 'axle-directives',
     directiveAnnotation: env.AXLE_DIRECTIVE_ANNOTATION || 'axle.dev/directive',

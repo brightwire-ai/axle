@@ -801,6 +801,11 @@ gateway:
         limits: { cpu: 200m, memory: 128Mi }
   # Extra base-owned config merged last into openclaw.json (fleet operator use).
   baseConfigOverrides: {}
+  # When true, compose-config appends the effective global tools.deny (after
+  # baseConfigOverrides) onto every persona tools.deny. Default off keeps persona
+  # lists as the pack wrote them. A persona that allows a globally denied tool
+  # no longer receives it once this is on, because deny wins over allow.
+  enforceGlobalToolDeny: false
   extraEnv: []
   # Gateway container HTTP probes. The startup probe window is startupPeriodSeconds * startupFailureThreshold
   # (default 5s * 60 = 300s). Give a gateway with many agents or large state a window that covers its slowest
