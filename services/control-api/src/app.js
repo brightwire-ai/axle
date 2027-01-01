@@ -8390,7 +8390,12 @@ export function createHandler({
   const hookRouter = new Router();
   for (const [pattern, fn] of Object.entries(hooks)) hookRouter.add('POST', pattern, fn);
   return async function handle(req, res) {
-    const url = new URL(req.url, 'http://localhost');
+    let url;
+    try {
+      url = new URL(req.url, 'http://localhost');
+    } catch {
+      return sendJson(res, 400, { error: 'bad request target' });
+    }
     const started = Date.now();
     let principal;
     try {
