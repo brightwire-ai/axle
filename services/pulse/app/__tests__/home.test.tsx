@@ -28,7 +28,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/config', () => ({
   getConfig: () => ({
     mode: state.mode,
-    tenant: { slug: 'brightwire', displayName: 'Brightwire', profile: 'standard' },
+    tenant: { slug: 'example-tenant', displayName: 'Example Tenant', profile: 'standard' },
     features: {},
     modules: state.modules,
     serviceUrls: state.serviceUrls,
@@ -47,7 +47,7 @@ vi.mock('@/lib/spoke/today', async (orig) => {
       state.spokeLoads.push(opts);
       return {
         now: Date.parse('2026-10-06T12:34:00Z'),
-        tenantName: 'Brightwire',
+        tenantName: 'Example Tenant',
         features: { dashboards: false, website: false },
         waiting: {
           requests: {
