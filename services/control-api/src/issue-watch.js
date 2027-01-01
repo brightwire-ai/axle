@@ -34,6 +34,8 @@ export const ISSUE_WATCH_DEFAULT_COALESCE_SECONDS = 600;
 export const ISSUE_WATCH_MIN_COALESCE_SECONDS = 60;
 export const ISSUE_WATCH_DEFAULT_MAX_WAKES_PER_DAY = 6;
 export const ISSUE_WATCH_MAX_WAKES_CEILING = 50;
+export const ISSUE_WATCH_DEFAULT_DISCOVERY_MAX_PAGES = 20;
+export const ISSUE_WATCH_MAX_DISCOVERY_PAGES = 100;
 
 const CREATOR_KINDS = new Set(['hub-agent', 'human', 'assistant', 'spoke', 'discovered']);
 
@@ -798,6 +800,13 @@ export class IssueWatcher {
         ),
       ),
       discoveryEnabled: config.discoveryEnabled !== false,
+      discoveryMaxPages: Math.max(
+        1,
+        Math.min(
+          ISSUE_WATCH_MAX_DISCOVERY_PAGES,
+          Number(config.discoveryMaxPages) || ISSUE_WATCH_DEFAULT_DISCOVERY_MAX_PAGES,
+        ),
+      ),
       optOutRepos: (config.optOutRepos || []).map(normalizeRepo).filter(Boolean),
       prWakesEnabled: config.prWakesEnabled === true,
       prAllowlist:
@@ -977,37 +986,57 @@ export class IssueWatcher {
     let discovered = 0;
     for (const repo of this.discoveryRepos()) {
       for (const filter of [{ from: caller }, { affects: caller }]) {
-        try {
-          const listed = await this.repos.issues({
-            repo,
-            state: 'open',
-            perPage: 50,
-            page: 1,
-            actor: 'control-api:issue-watch',
-            ...filter,
-          });
-          for (const issue of listed?.issues || []) {
-            if (!issue?.number || issue.pullRequest) continue;
-            const res = await this.store.upsert(
-              {
+        let cursor = null;
+        const seenCursors = new Set();
+        for (let step = 0; step < this.cfg.discoveryMaxPages; step++) {
+          try {
+            const listed = await this.repos.issues({
+              repo,
+              state: 'open',
+              perPage: 50,
+              ...(cursor ? { cursor } : { page: 1 }),
+              actor: 'control-api:issue-watch',
+              ...filter,
+            });
+            for (const issue of listed?.issues || []) {
+              if (!issue?.number || issue.pullRequest) continue;
+              const res = await this.store.upsert(
+                {
+                  repo,
+                  issueNumber: issue.number,
+                  caller,
+                  creatorKind: 'discovered',
+                  state: issue.state === 'closed' ? 'closed' : 'open',
+                  seenLabels: issue.labels || [],
+                },
+                { now: this.now() },
+              );
+              if (res.inserted) discovered++;
+            }
+            const nextCursor =
+              typeof listed?.nextCursor === 'string' && listed.nextCursor.trim()
+                ? listed.nextCursor.trim()
+                : null;
+            if (!listed?.hasNext || !nextCursor) break;
+            if (seenCursors.has(nextCursor)) {
+              log.warn('issue watch discovery stopped on repeated cursor', {
                 repo,
-                issueNumber: issue.number,
                 caller,
-                creatorKind: 'discovered',
-                state: issue.state === 'closed' ? 'closed' : 'open',
-                seenLabels: issue.labels || [],
-              },
-              { now: this.now() },
-            );
-            if (res.inserted) discovered++;
+                filter,
+              });
+              break;
+            }
+            seenCursors.add(nextCursor);
+            cursor = nextCursor;
+          } catch (err) {
+            log.warn('issue watch discovery failed', {
+              repo,
+              caller,
+              filter,
+              error: err.message,
+            });
+            break;
           }
-        } catch (err) {
-          log.warn('issue watch discovery failed', {
-            repo,
-            caller,
-            filter,
-            error: err.message,
-          });
         }
       }
     }

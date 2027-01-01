@@ -13,7 +13,7 @@ or the product agent.
 | Tool | Who | What it does |
 |---|---|---|
 | `repos_issue_create` | Hub admin assistant, hub agent, on every edge | Files an issue. Hub filings (`hub`) apply `from:hub` (and `affects:hub` when `affects` is `hub`). Non-hub deployments and spokes apply the neutral label `src:hub` and record the caller (and any non-hub `affects` deployment id) privately in `issue_caller_links`. |
-| `repos_issues` | The same, read | Open platform issues. `query.from` and `query.affects` are deployment ids (matching both neutral linked `src:hub` issues and legacy `from:`/`affects:` labels). Omit them and the list is unchanged. |
+| `repos_issues` | The same, read | Open platform issues. `query.from` and `query.affects` are deployment ids (matching both neutral linked `src:hub` issues and unmigrated legacy `from:`/`affects:` labels). Filtered queries return an opaque `nextCursor` (or `null`) and `truncated` flag; pass `query.cursor` back with the same filters to continue past 500 candidates without duplicates. Omit `from`/`affects` and the list is unchanged. |
 | `repos_issue` | The same, read | One issue. A closed issue is returned only when this caller filed or is affected by it (`src:hub` with a private link in `issue_caller_links`, or a legacy `from:<caller>`/`affects:<caller>` label on an unmigrated issue). |
 | `repos_issue_comments` | The same, read | Comments on one issue (paginated, secret-redacted). Customer edges delegate platform-repo reads through the platform hub. |
 | `repos_issue_comment` | The same, write | One public-safe status comment on an issue linked to this caller (`src:hub` with a private link in `issue_caller_links`, or legacy `from:<this caller>`/`affects:<this caller>` on an unmigrated issue). |
@@ -74,6 +74,16 @@ On `repos_issues`, pass query values as strings:
 - `affects` `tenant-d` lists open issues waiting on that deployment (neutral `src:hub` issues linked
   in `issue_caller_links` and unmigrated legacy `affects:tenant-d` issues).
 - Both together keep issues matching both relations.
+- Filtered queries scan at most 5 GitHub pages (100 items each) per stream per request and return
+  an opaque `nextCursor` (or `null`) alongside `hasNext` and `truncated`. Pass `cursor` back with
+  the same filters (and without `page > 1`) to resume where the previous scan stopped without
+  rescanning earlier pages or duplicating/losing matches. Invalid cursors, filter mismatches, and
+  cursors combined with `page > 1` are rejected with HTTP `400`. When GitHub's 100-page limit is
+  reached, the response sets `truncated: true`, `hasNext: false`, and `nextCursor: null` rather than
+  repeating page 100. A cursor only encodes scan position and never grants access; every issue is
+  still checked through `callerRelations`. `IssueWatcher.discover()` follows `nextCursor` across
+  pages up to `discoveryMaxPages` (default 20) and stops if a hub returns no cursor or repeats a
+  cursor.
 
 Set `affects` at create time. It is a deployment id, not a label string. `from:*`, `affects:*`, and
 `src:hub` in the `labels` array are refused. The platform hub accepts `affects` only for a known
@@ -104,8 +114,18 @@ GitHub repositories.
   linked legacy label is removed, the issue is marked migrated in `issue_caller_migrations`; from
   that point forward, legacy labels no longer grant access on that issue (so re-adding a legacy
   label later cannot grant access).
-- **Store read failures:** If reading `issue_caller_links` fails during authorization, the neutral
-  `src:hub` path fails closed while unmigrated legacy label checks continue to work.
+- **Store read failures:** Control API fails closed on any `issue_caller_links` read failure or
+  lazy-seeding/migration write failure during authorization: it refuses access through both
+  `src:hub` links and non-hub legacy `from:`/`affects:` labels, and does not treat the issue as
+  unmigrated. Non-hub legacy labels are honored only when the store affirmatively confirms the
+  issue is not migrated. Generic `from:hub` and `affects:hub` checks remain unchanged. On filtered
+  `repos_issues` queries (`from` / `affects`), any store failure fails closed with HTTP `503`
+  instead of falling back to legacy label listing; unfiltered issue lists remain unchanged.
+- **No store wired:** Production `server.js` always wires `PgIssueCallerLinkStore`. When no link
+  store is wired at all (for example, minimal unit tests), legacy non-hub label access is preserved
+  only on issues that do not carry `src:hub`. If an issue carries `src:hub` and no store is wired,
+  non-hub access is refused entirely because migration state cannot be verified (`src:hub` alone
+  never grants access).
 
 ### Migrating existing legacy-labeled issues
 

@@ -5,12 +5,16 @@
 // label mutation refusal, and PgIssueCallerLinkStore against schema.sql via PGlite.
 
 import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { buildRouter } from '../src/app.js';
 import { MemIssueCallerLinkStore, PgIssueCallerLinkStore } from '../src/issue-caller-links.js';
 import { IssueWatcher, MemIssueWatchStore } from '../src/issue-watch.js';
+import { PlatformHubClient } from '../src/platform-repos.js';
 import { NEUTRAL_CALLER_LABEL, Repos } from '../src/repos.js';
+import { SpokeIssueFiling } from '../src/spoke-issue.js';
 import { FakeAudit } from './fakes.js';
 
 const REPO = 'brightwire-ai/axle';
@@ -632,7 +636,7 @@ test('list filters and issueWatcher.discover merge legacy and neutral linked iss
   assert.deepEqual(watchedNums, [31, 32, 34]);
 });
 
-test('link write failure falls back to legacy labels; store read failure fails closed on src:hub only', async () => {
+test('link write failure falls back to legacy labels; store read failure fails closed for non-hub access', async () => {
   const failingWriteStore = {
     async link() {
       throw new Error('db write down');
@@ -673,7 +677,8 @@ test('link write failure falls back to legacy labels; store read failure fails c
   assert.equal(delegated.labels.includes('from:acme'), true);
   assert.equal(delegated.labels.includes('affects:alpha'), true);
 
-  // Store read failure during auth: legacy still grants, src:hub-only denies fail-closed.
+  // Store read failure during auth fails closed for both legacy non-hub and src:hub,
+  // while generic from:hub / affects:hub remain authorized.
   const failingReadStore = {
     async isMigrated() {
       throw new Error('db read down');
@@ -685,27 +690,30 @@ test('link write failure falls back to legacy labels; store read failure fails c
   const gh = makeGitHub({
     40: { state: 'closed', labels: ['from:acme'] },
     41: { state: 'closed', labels: [NEUTRAL_CALLER_LABEL] },
+    42: { state: 'closed', labels: ['from:hub', 'affects:hub', 'from:acme'] },
   });
   const readTest = makeRepos({ github: gh, links: failingReadStore });
-  const legacyRead = await readTest.repos.issue({
+  for (const num of [40, 41, 42]) {
+    await assert.rejects(
+      () =>
+        readTest.repos.issue({
+          repo: 'axle',
+          number: num,
+          owner: 'acme',
+          actor: 'platform-edge:acme',
+          forcePlatform: true,
+        }),
+      (e) => e.status === 403,
+    );
+  }
+  const hubRead = await readTest.repos.issue({
     repo: 'axle',
-    number: 40,
-    owner: 'acme',
-    actor: 'platform-edge:acme',
+    number: 42,
+    owner: 'hub',
+    actor: 'hub-agent:main',
     forcePlatform: true,
   });
-  assert.equal(legacyRead.number, 40);
-  await assert.rejects(
-    () =>
-      readTest.repos.issue({
-        repo: 'axle',
-        number: 41,
-        owner: 'acme',
-        actor: 'platform-edge:acme',
-        forcePlatform: true,
-      }),
-    (e) => e.status === 403,
-  );
+  assert.equal(hubRead.number, 42);
 });
 
 test('spokes cannot add or remove src:hub and callers cannot pass src:hub at filing', async () => {
@@ -799,4 +807,816 @@ test('PgIssueCallerLinkStore works against schema.sql via PGlite', async () => {
   } finally {
     await db.close();
   }
+});
+
+test('fail closed: migrated issue with re-added legacy label, lazy-seed failure, unmigrated affirmative allow, no-store semantics, and filtered 503', async () => {
+  // 1. Migrated issue with re-added legacy label during store read failure denies all closed reads and comments.
+  const gh = makeGitHub({
+    201: { state: 'closed', labels: ['bug', NEUTRAL_CALLER_LABEL, 'from:acme', 'from:hub'] },
+    202: { state: 'closed', labels: ['bug', 'from:acme'] },
+    203: { state: 'closed', labels: ['bug', NEUTRAL_CALLER_LABEL] },
+  });
+  const mem = new MemIssueCallerLinkStore();
+  await mem.link({
+    repo: REPO,
+    issueNumber: 201,
+    caller: 'beta',
+    relation: 'from',
+    source: 'filed',
+  });
+  await mem.markMigrated(REPO, 201);
+
+  let down = true;
+  const flakyStore = {
+    async isMigrated(repo, num) {
+      if (down) throw new Error('db down');
+      return mem.isMigrated(repo, num);
+    },
+    async linksForIssue(repo, num, opts) {
+      if (down) throw new Error('db down');
+      return mem.linksForIssue(repo, num, opts);
+    },
+    async link(input) {
+      if (down) throw new Error('db down');
+      return mem.link(input);
+    },
+    async markMigrated(repo, num) {
+      if (down) throw new Error('db down');
+      return mem.markMigrated(repo, num);
+    },
+    async issuesForCaller(repo, caller, opts) {
+      if (down) throw new Error('db down');
+      return mem.issuesForCaller(repo, caller, opts);
+    },
+  };
+  const { repos } = makeRepos({ github: gh, links: flakyStore });
+
+  for (const fn of [
+    () =>
+      repos.issue({
+        repo: 'axle',
+        number: 201,
+        owner: 'acme',
+        actor: 'platform-edge:acme',
+        forcePlatform: true,
+      }),
+    () =>
+      repos.issueComments({
+        repo: 'axle',
+        number: 201,
+        owner: 'acme',
+        actor: 'platform-edge:acme',
+        forcePlatform: true,
+      }),
+    () =>
+      repos.issueEvents({
+        repo: 'axle',
+        number: 201,
+        owner: 'acme',
+        actor: 'platform-edge:acme',
+        forcePlatform: true,
+      }),
+    () => repos.spokeVisibleIssue(REPO, 201, 'acme'),
+    () =>
+      repos.acceptDelegatedComment({
+        repo: 'axle',
+        number: 201,
+        body: 'attempt',
+        caller: 'acme',
+        actor: 'platform-edge:acme',
+        edge: 'acme',
+      }),
+  ]) {
+    await assert.rejects(fn, (e) => e.status === 403);
+  }
+  // Generic from:hub still succeeds on #201 while store is down.
+  assert.equal(
+    (
+      await repos.issue({
+        repo: 'axle',
+        number: 201,
+        owner: 'hub',
+        actor: 'hub-agent:main',
+        forcePlatform: true,
+      })
+    ).number,
+    201,
+  );
+
+  // Store recovers: #202 is affirmatively unmigrated -> legacy label grants access; #201 remains locked out for acme.
+  down = false;
+  assert.equal(
+    (
+      await repos.issue({
+        repo: 'axle',
+        number: 202,
+        owner: 'acme',
+        actor: 'platform-edge:acme',
+        forcePlatform: true,
+      })
+    ).number,
+    202,
+  );
+  await assert.rejects(
+    () =>
+      repos.issue({
+        repo: 'axle',
+        number: 201,
+        owner: 'acme',
+        actor: 'platform-edge:acme',
+        forcePlatform: true,
+      }),
+    (e) => e.status === 403,
+  );
+
+  // 2. Lazy-seeding write failure denies non-hub access even when reads succeed.
+  const writeFailStore = {
+    async isMigrated() {
+      return false;
+    },
+    async linksForIssue() {
+      return [];
+    },
+    async link() {
+      throw new Error('readonly replica');
+    },
+    async markMigrated() {
+      throw new Error('readonly replica');
+    },
+  };
+  const writeFail = makeRepos({ github: gh, links: writeFailStore });
+  await assert.rejects(
+    () =>
+      writeFail.repos.issue({
+        repo: 'axle',
+        number: 202,
+        owner: 'acme',
+        actor: 'platform-edge:acme',
+        forcePlatform: true,
+      }),
+    (e) => e.status === 403,
+  );
+
+  // 3. No store wired: legacy without src:hub allowed; src:hub alone or with legacy denied for non-hub; hub allowed.
+  const noStoreGh = makeGitHub({
+    301: { state: 'closed', labels: ['from:acme'] },
+    302: { state: 'closed', labels: [NEUTRAL_CALLER_LABEL] },
+    303: { state: 'closed', labels: [NEUTRAL_CALLER_LABEL, 'from:acme', 'from:hub'] },
+    304: { state: 'open', labels: ['from:acme'] },
+    305: { state: 'open', labels: [NEUTRAL_CALLER_LABEL, 'from:acme'] },
+  });
+  const noStoreRepos = new Repos({
+    github: noStoreGh,
+    audit: new FakeAudit(),
+    issueCallerLinks: null,
+    config: {
+      org: 'brightwire-ai',
+      allowlist: ['axle'],
+      issueAllowlist: [REPO],
+      issueFrom: 'hub',
+      hubSlug: 'hub',
+      platformCallers: { 101: 'acme' },
+      issueCommentCallers: ['hub', 'acme'],
+    },
+  });
+  assert.equal(
+    (
+      await noStoreRepos.issue({
+        repo: 'axle',
+        number: 301,
+        owner: 'acme',
+        actor: 'platform-edge:acme',
+        forcePlatform: true,
+      })
+    ).number,
+    301,
+  );
+  for (const num of [302, 303]) {
+    await assert.rejects(
+      () =>
+        noStoreRepos.issue({
+          repo: 'axle',
+          number: num,
+          owner: 'acme',
+          actor: 'platform-edge:acme',
+          forcePlatform: true,
+        }),
+      (e) => e.status === 403,
+    );
+  }
+  assert.equal(
+    (
+      await noStoreRepos.issue({
+        repo: 'axle',
+        number: 303,
+        owner: 'hub',
+        actor: 'hub-agent:main',
+        forcePlatform: true,
+      })
+    ).number,
+    303,
+  );
+  const noStoreFiltered = await noStoreRepos.issues({
+    repo: 'axle',
+    from: 'acme',
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.deepEqual(
+    noStoreFiltered.issues.map((i) => i.number),
+    [304],
+  );
+
+  // 4. Filtered repos.issues() fails closed with 503 when issuesForCaller fails OR mid-scan callerRelations fails; unfiltered succeeds.
+  const listGh = makeGitHub({
+    401: { state: 'open', labels: ['from:acme'] },
+    402: { state: 'open', labels: ['bug'] },
+  });
+  const listDown = makeRepos({
+    github: listGh,
+    links: {
+      async issuesForCaller() {
+        throw new Error('db down');
+      },
+      async isMigrated() {
+        throw new Error('db down');
+      },
+      async linksForIssue() {
+        throw new Error('db down');
+      },
+    },
+  });
+  await assert.rejects(
+    () =>
+      listDown.repos.issues({
+        repo: 'axle',
+        from: 'acme',
+        actor: 'hub-agent:main',
+        forcePlatform: true,
+      }),
+    (e) => e.status === 503,
+  );
+  const unfiltered = await listDown.repos.issues({
+    repo: 'axle',
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.deepEqual(
+    unfiltered.issues.map((i) => i.number),
+    [402, 401],
+  );
+
+  const midScanFail = makeRepos({
+    github: listGh,
+    links: {
+      async issuesForCaller() {
+        return [];
+      },
+      async isMigrated() {
+        throw new Error('connection reset mid-scan');
+      },
+      async linksForIssue() {
+        throw new Error('connection reset mid-scan');
+      },
+    },
+  });
+  await assert.rejects(
+    () =>
+      midScanFail.repos.issues({
+        repo: 'axle',
+        from: 'acme',
+        actor: 'hub-agent:main',
+        forcePlatform: true,
+      }),
+    (e) => e.status === 503,
+  );
+});
+
+test('cursor pagination retrieves >500 matching and sparse issues exactly once without rescanning pages', async () => {
+  // 1. 560 matching issues mixing neutral, legacy, and dual-labeled issues with non-aligned perPage=37.
+  const issues = {};
+  const links = new MemIssueCallerLinkStore();
+  const expected = [];
+  for (let n = 1; n <= 560; n++) {
+    expected.push(n);
+    if (n % 3 === 0) {
+      issues[n] = { state: 'open', labels: [NEUTRAL_CALLER_LABEL] };
+      await links.link({
+        repo: REPO,
+        issueNumber: n,
+        caller: 'acme',
+        relation: 'from',
+        source: 'filed',
+      });
+      await links.markMigrated(REPO, n);
+    } else if (n % 3 === 1) {
+      issues[n] = { state: 'open', labels: ['from:acme'] };
+    } else {
+      issues[n] = { state: 'open', labels: [NEUTRAL_CALLER_LABEL, 'from:acme'] };
+    }
+  }
+  expected.sort((a, b) => b - a);
+  const gh = makeGitHub(issues);
+  const { repos } = makeRepos({ github: gh, links });
+
+  const collected = [];
+  let cursor = null;
+  let pages = 0;
+  let last = null;
+  while (true) {
+    const res = await repos.issues({
+      repo: 'axle',
+      from: 'acme',
+      perPage: 37,
+      ...(cursor ? { cursor } : { page: 1 }),
+      actor: 'hub-agent:main',
+      forcePlatform: true,
+    });
+    pages += 1;
+    last = res;
+    collected.push(...res.issues.map((i) => i.number));
+    if (!res.hasNext) break;
+    assert.ok(typeof res.nextCursor === 'string' && res.nextCursor.length > 0);
+    cursor = res.nextCursor;
+    assert.ok(pages < 40, 'pagination must terminate cleanly');
+  }
+  assert.equal(last.hasNext, false);
+  assert.equal(last.nextCursor, null);
+  assert.equal(last.truncated, false);
+  assert.deepEqual(collected, expected);
+  assert.equal(new Set(collected).size, 560);
+
+  // Verify cursor advances monotonically across pages and never restarts from an earlier page.
+  const neutralPages = gh.calls
+    .filter((c) => c.name === 'listIssues' && c.labels?.includes(NEUTRAL_CALLER_LABEL))
+    .map((c) => c.page);
+  assert.ok(Math.max(...neutralPages) >= 4);
+  for (let i = 1; i < neutralPages.length; i++) {
+    assert.ok(
+      neutralPages[i] >= neutralPages[i - 1],
+      `neutral page went backwards: ${neutralPages.join(',')}`,
+    );
+  }
+
+  // 2. Sparse >500 non-matching src:hub issues before a match on GitHub page 7.
+  const sparse = {};
+  const sparseLinks = new MemIssueCallerLinkStore();
+  for (let n = 1; n <= 650; n++) {
+    sparse[n] = { state: 'open', labels: [NEUTRAL_CALLER_LABEL] };
+    await sparseLinks.link({
+      repo: REPO,
+      issueNumber: n,
+      caller: n === 10 ? 'acme' : 'beta',
+      relation: 'from',
+      source: 'filed',
+    });
+    await sparseLinks.markMigrated(REPO, n);
+  }
+  const sparseGh = makeGitHub(sparse);
+  const sparseRepos = makeRepos({ github: sparseGh, links: sparseLinks }).repos;
+  const first = await sparseRepos.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 10,
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.deepEqual(first.issues, []);
+  assert.equal(first.hasNext, true);
+  assert.ok(first.nextCursor);
+  const firstNeutralPages = sparseGh.calls
+    .filter((c) => c.name === 'listIssues' && c.labels?.includes(NEUTRAL_CALLER_LABEL))
+    .map((c) => c.page);
+  assert.deepEqual(firstNeutralPages, [1, 2, 3, 4, 5]);
+
+  sparseGh.calls.length = 0;
+  const second = await sparseRepos.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 10,
+    cursor: first.nextCursor,
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.deepEqual(
+    second.issues.map((i) => i.number),
+    [10],
+  );
+  assert.equal(second.hasNext, false);
+  assert.equal(second.nextCursor, null);
+  assert.equal(second.truncated, false);
+  const secondNeutralPages = sparseGh.calls
+    .filter((c) => c.name === 'listIssues' && c.labels?.includes(NEUTRAL_CALLER_LABEL))
+    .map((c) => c.page);
+  assert.deepEqual(secondNeutralPages, [6, 7]);
+});
+
+test('cursor stops explicitly at GitHub 100-page cap without repeating page 100', async () => {
+  const seenPages = [];
+  const gh = {
+    calls: [],
+    async listIssues(_repo, query = {}) {
+      const p = Number(query.page) || 1;
+      const per = Number(query.perPage) || 100;
+      seenPages.push(p);
+      assert.ok(p <= 100, `must not request page > 100 (got ${p})`);
+      if (Array.isArray(query.labels) && query.labels.includes('from:acme')) {
+        return Array.from({ length: per }, (_, i) => ({
+          number: 20_000 - (p - 1) * per - i,
+          title: 't',
+          body: 'b',
+          state: 'open',
+          pullRequest: false,
+          labels: ['from:acme'],
+        }));
+      }
+      return [];
+    },
+  };
+  const links = new MemIssueCallerLinkStore();
+  const { repos } = makeRepos({ github: gh, links });
+
+  // Jump near page 96 using a valid filter-bound cursor to exercise the 100-page boundary cleanly.
+  const filterHash = createHash('sha256')
+    .update(
+      JSON.stringify({
+        repo: REPO,
+        state: 'open',
+        restricted: true,
+        from: 'acme',
+        affects: '',
+        label: '',
+      }),
+    )
+    .digest('hex')
+    .slice(0, 24);
+  let cursor = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      f: filterHash,
+      lp: 96,
+      lo: 0,
+      ld: 0,
+      lc: 0,
+      np: 0,
+      no: 0,
+      nd: 1,
+      nc: 0,
+    }),
+    'utf8',
+  ).toString('base64url');
+
+  const res = await repos.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 100,
+    cursor,
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.equal(res.count, 100);
+  assert.equal(res.hasNext, true);
+  assert.ok(res.nextCursor);
+
+  let last = res;
+  for (let i = 0; i < 6 && last.hasNext; i++) {
+    cursor = last.nextCursor;
+    last = await repos.issues({
+      repo: 'axle',
+      from: 'acme',
+      perPage: 100,
+      cursor,
+      actor: 'hub-agent:main',
+      forcePlatform: true,
+    });
+  }
+  assert.equal(last.hasNext, false);
+  assert.equal(last.nextCursor, null);
+  assert.equal(last.truncated, true);
+  assert.equal(seenPages.filter((p) => p === 100).length, 1);
+  assert.equal(seenPages.includes(101), false);
+});
+
+test('invalid cursors are rejected with 400 and cursors never grant access after revocation', async () => {
+  const gh = makeGitHub({
+    501: { state: 'open', labels: [NEUTRAL_CALLER_LABEL] },
+    502: { state: 'open', labels: [NEUTRAL_CALLER_LABEL] },
+    503: { state: 'open', labels: [NEUTRAL_CALLER_LABEL] },
+  });
+  const links = new MemIssueCallerLinkStore();
+  for (const n of [501, 502, 503]) {
+    await links.link({
+      repo: REPO,
+      issueNumber: n,
+      caller: 'acme',
+      relation: 'from',
+      source: 'filed',
+    });
+    await links.markMigrated(REPO, n);
+  }
+  const { repos } = makeRepos({ github: gh, links });
+  const first = await repos.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 1,
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.equal(first.hasNext, true);
+  const validCursor = first.nextCursor;
+
+  const filterHash = createHash('sha256')
+    .update(
+      JSON.stringify({
+        repo: REPO,
+        state: 'open',
+        restricted: true,
+        from: 'acme',
+        affects: '',
+        label: '',
+      }),
+    )
+    .digest('hex')
+    .slice(0, 24);
+  const enc = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+  const badCursors = [
+    'not-valid-base64!',
+    'a'.repeat(513),
+    enc({ v: 1, f: filterHash, lp: 101, lo: 0, ld: 0, lc: 0, np: 0, no: 0, nd: 1, nc: 0 }),
+    enc({ v: 1, f: filterHash, lp: 0, lo: 0, ld: 0, lc: 0, np: 0, no: 0, nd: 1, nc: 0 }),
+    enc({ v: 1, f: filterHash, lp: 1, lo: -1, ld: 0, lc: 0, np: 0, no: 0, nd: 1, nc: 0 }),
+    enc({ v: 1, f: filterHash, lp: 1, lo: 100, ld: 0, lc: 0, np: 0, no: 0, nd: 1, nc: 0 }),
+    enc({ v: 1, f: filterHash, lp: 0, lo: 0, ld: 1, lc: 0, np: 0, no: 0, nd: 1, nc: 0 }),
+    enc({ v: 1, f: filterHash, lp: 1, lo: 0, ld: 0, lc: 0, np: 0, no: 0, nd: 1, nc: 0, extra: 1 }),
+    enc({ v: 2, f: filterHash, lp: 1, lo: 0, ld: 0, lc: 0, np: 0, no: 0, nd: 1, nc: 0 }),
+    `${validCursor}=`,
+  ];
+  for (const bad of badCursors) {
+    await assert.rejects(
+      () =>
+        repos.issues({
+          repo: 'axle',
+          from: 'acme',
+          cursor: bad,
+          actor: 'hub-agent:main',
+          forcePlatform: true,
+        }),
+      (e) => e.status === 400,
+    );
+  }
+  // Filter mismatch.
+  await assert.rejects(
+    () =>
+      repos.issues({
+        repo: 'axle',
+        from: 'beta',
+        cursor: validCursor,
+        actor: 'hub-agent:main',
+        forcePlatform: true,
+      }),
+    (e) => e.status === 400,
+  );
+  // Combining cursor with page > 1.
+  await assert.rejects(
+    () =>
+      repos.issues({
+        repo: 'axle',
+        from: 'acme',
+        page: 2,
+        cursor: validCursor,
+        actor: 'hub-agent:main',
+        forcePlatform: true,
+      }),
+    (e) => e.status === 400,
+  );
+  // Unfiltered list rejects cursor.
+  await assert.rejects(
+    () =>
+      repos.issues({
+        repo: 'axle',
+        cursor: validCursor,
+        actor: 'hub-agent:main',
+        forcePlatform: true,
+      }),
+    (e) => e.status === 400,
+  );
+
+  // Revoke link / replace with another caller after cursor was issued: cursor must not grant access.
+  links._links.delete(`${REPO.toLowerCase()}#502:from:acme`);
+  gh.issues.get(502).labels = [NEUTRAL_CALLER_LABEL, 'from:acme']; // migrated lockout also applies
+  const next = await repos.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 10,
+    cursor: validCursor,
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.deepEqual(
+    next.issues.map((i) => i.number),
+    [501],
+  );
+});
+
+test('delegated cursor forwarding across HTTP routes, PlatformHubClient, and spoke route preserves 400/503', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const gh = makeGitHub({
+    601: { state: 'open', labels: [NEUTRAL_CALLER_LABEL] },
+    602: { state: 'open', labels: [NEUTRAL_CALLER_LABEL] },
+    603: { state: 'open', labels: [NEUTRAL_CALLER_LABEL] },
+  });
+  const links = new MemIssueCallerLinkStore();
+  for (const n of [601, 602, 603]) {
+    await links.link({
+      repo: REPO,
+      issueNumber: n,
+      caller: 'acme',
+      relation: 'from',
+      source: 'filed',
+    });
+    await links.markMigrated(REPO, n);
+  }
+  const hub = makeRepos({ github: gh, links });
+  const spokeIssues = new SpokeIssueFiling({
+    repos: hub.repos,
+    requests: {},
+    tenants: { async mustExist() {} },
+    config: { enabled: true, repo: REPO },
+  });
+  const router = buildRouter({
+    repos: hub.repos,
+    spokeIssue: spokeIssues,
+    tokens: { async authenticate() {} },
+    config: {},
+  });
+  const edgePrincipal = { kind: 'platform-edge', caller: 'acme' };
+  const hubAdmin = { kind: 'hub-agent', slug: 'hub', persona: 'main', scopes: ['repos:read'] };
+  const tenant = { kind: 'tenant', slug: 'acme', persona: 'main', scopes: ['repos:read'] };
+  const invoke = async (method, rawUrl, principal) => {
+    const u = new URL(rawUrl);
+    const hit = router.match(method, u.pathname);
+    assert.ok(hit?.route, `route not found: ${method} ${u.pathname}`);
+    try {
+      let body = null;
+      for (const fn of hit.route.handlers) {
+        body = await fn({ principal, params: hit.params, query: u.searchParams });
+      }
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err.message }), {
+        status: err.status || 500,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+  };
+  const platformHub = new PlatformHubClient({
+    baseUrl: 'https://hub.example.test/api',
+    appId: '101',
+    privateKeyPem,
+    fetchImpl: (url, init) => invoke(init?.method || 'GET', url, edgePrincipal),
+  });
+  const edgeRepos = new Repos({
+    github: { appId: '101', privateKeyPem },
+    audit: new FakeAudit(),
+    platformHub,
+    config: {
+      org: 'edge-org',
+      allowlist: [],
+      issueAllowlist: [REPO],
+      issueFrom: 'acme',
+      hubSlug: 'acme',
+    },
+  });
+
+  const p1 = await edgeRepos.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 2,
+    actor: 'hub-agent:main',
+  });
+  assert.deepEqual(
+    p1.issues.map((i) => i.number),
+    [603, 602],
+  );
+  assert.equal(p1.hasNext, true);
+  assert.ok(p1.nextCursor);
+
+  const p2 = await edgeRepos.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 2,
+    cursor: p1.nextCursor,
+    actor: 'hub-agent:main',
+  });
+  assert.deepEqual(
+    p2.issues.map((i) => i.number),
+    [601],
+  );
+  assert.equal(p2.hasNext, false);
+  assert.equal(p2.nextCursor, null);
+
+  // /api/repos/:repo/issues forwards cursor & rejects invalid cursor with 400.
+  const badRes = await invoke(
+    'GET',
+    `https://hub.example.test/api/repos/axle/issues?from=acme&cursor=bad!`,
+    hubAdmin,
+  );
+  assert.equal(badRes.status, 400);
+
+  // Delegated invalid cursor preserves 400 through PlatformHubClient.
+  await assert.rejects(
+    () =>
+      edgeRepos.issues({
+        repo: 'axle',
+        from: 'acme',
+        cursor: 'bad!',
+        actor: 'hub-agent:main',
+      }),
+    (e) => e.status === 400,
+  );
+
+  // Spoke route rejects unsupported cursor on unfiltered list with 400.
+  const spokeBad = await invoke(
+    'GET',
+    `https://hub.example.test/api/tenants/acme/hub-repo/issues?cursor=${encodeURIComponent(p1.nextCursor)}`,
+    tenant,
+  );
+  assert.equal(spokeBad.status, 400);
+
+  // Delegated store failure preserves 503 through PlatformHubClient.
+  hub.repos.issueCallerLinks = {
+    async issuesForCaller() {
+      throw new Error('pg down');
+    },
+  };
+  await assert.rejects(
+    () =>
+      edgeRepos.issues({
+        repo: 'axle',
+        from: 'acme',
+        actor: 'hub-agent:main',
+      }),
+    (e) => e.status === 503,
+  );
+});
+
+test('IssueWatcher.discover follows nextCursor past 500 candidates and stops on missing/repeated cursors', async () => {
+  const issues = {};
+  const links = new MemIssueCallerLinkStore();
+  for (let n = 1; n <= 560; n++) {
+    issues[n] = { state: 'open', labels: [NEUTRAL_CALLER_LABEL] };
+    await links.link({
+      repo: REPO,
+      issueNumber: n,
+      caller: n === 5 ? 'acme' : 'beta',
+      relation: 'from',
+      source: 'filed',
+    });
+    await links.markMigrated(REPO, n);
+  }
+  const gh = makeGitHub(issues);
+  const { repos } = makeRepos({ github: gh, links, config: { issueFrom: 'acme' } });
+  const watchStore = new MemIssueWatchStore();
+  const watcher = new IssueWatcher({
+    store: watchStore,
+    repos,
+    config: { discoveryMaxPages: 10 },
+  });
+  const count = await watcher.discover();
+  assert.equal(count, 1);
+  assert.equal((await watchStore.getByIssue(REPO, 5))?.issueNumber, 5);
+
+  // Older hub returning hasNext=true with no cursor stops cleanly after 1 call per filter.
+  let noCursorCalls = 0;
+  const oldHubWatcher = new IssueWatcher({
+    store: new MemIssueWatchStore(),
+    repos: {
+      cfg: { issueAllowlist: [REPO], issueFrom: 'acme' },
+      async issues() {
+        noCursorCalls += 1;
+        return { issues: [], hasNext: true };
+      },
+    },
+  });
+  assert.equal(await oldHubWatcher.discover(), 0);
+  assert.equal(noCursorCalls, 2);
+
+  // Repeated cursor stops cleanly without infinite loop.
+  let repeatCalls = 0;
+  const repeatWatcher = new IssueWatcher({
+    store: new MemIssueWatchStore(),
+    repos: {
+      cfg: { issueAllowlist: [REPO], issueFrom: 'acme' },
+      async issues() {
+        repeatCalls += 1;
+        return { issues: [], hasNext: true, nextCursor: 'same-cursor' };
+      },
+    },
+  });
+  assert.equal(await repeatWatcher.discover(), 0);
+  assert.equal(repeatCalls, 4); // 2 calls per filter (from, affects)
 });

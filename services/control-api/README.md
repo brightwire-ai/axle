@@ -95,13 +95,18 @@ unchanged. No PAT and no new secret.
 `repos_issue_comment` (`POST /api/repos/:repo/issues/:number/coordination`, forwarded as
 `POST /api/platform-repos/issues/:number/comments`) is the status comment on an issue linked to this
 caller (`src:hub` with an `issue_caller_links` entry, or legacy `from:<this caller>` / `affects:<this caller>`
-on an unmigrated issue). It is on by default (opt-out) for `hub` and every
+on an unmigrated issue). On any `issue_caller_links` read failure or lazy-seeding write failure,
+authorization fails closed for both `src:hub` and non-hub legacy labels (only generic `from:hub` /
+`affects:hub` continue unchanged), and filtered `repos_issues` queries return HTTP `503` rather
+than falling back to legacy label listing. With no store wired (production `server.js` always wires
+`PgIssueCallerLinkStore`), legacy non-hub labels are honored only on issues without `src:hub`. It is on by default (opt-out) for `hub` and every
 verified caller in `PLATFORM_REPOS_CALLERS`, unless `REPOS_ISSUE_COMMENT_ENABLED` is off, the caller is
 listed in `REPOS_ISSUE_COMMENT_OPT_OUT`, or a non-empty `REPOS_ISSUE_COMMENT_CALLERS` allowlist excludes
 it. The body is redacted, at most 2000 characters, and capped by `REPOS_ISSUE_COMMENT_DAILY_CAP`
 (default 15) per caller per UTC day. Both edges audit `repo.write` op `issue-comment`. Close, reopen,
 relabel, assign, and edit are refused. The general-allowlist comment route is unchanged. Optional
-`affects` on create, and `from` / `affects` on the issue list, are deployment ids. See
+`affects` on create, and `from` / `affects` on the issue list (with opaque `cursor` / `nextCursor`
+continuation and `truncated` flag at GitHub's 100-page cap), are deployment ids. See
 `docs/runbooks/cross-deployment-issue-coordination.md`.
 
 Spoke repository access (`src/spoke-issue.js`, `GET /api/tenants/:slug/hub-repo/*`, `POST/GET /api/tenants/:slug/hub-issue`,
@@ -133,9 +138,10 @@ Automatic issue watching (`src/issue-watch.js`, `issue_watches` table, `GET /api
 `POST /api/issues/watches/:id/mute`, `POST /api/issues/watches/:id/unmute`): opt-out by default
 (`ISSUE_WATCH_ENABLED=true`). Issues filed through `repos_issue_create` or `hub_issue_file` are
 registered automatically with their creator identity (`hub-agent` persona, `human`/`assistant`, or
-`spoke`), and periodic discovery (`ISSUE_WATCH_DISCOVERY_ENABLED=true`) baselines existing open
+`spoke`), and periodic discovery (`ISSUE_WATCH_DISCOVERY_ENABLED=true`) baselines existing
 open issues linked to this caller (neutral `src:hub` issues via `issue_caller_links` and legacy
-`from:<caller>` / `affects:<caller>` issues) without waking on historical comments. Every
+`from:<caller>` / `affects:<caller>` issues), following `nextCursor` across pages up to
+`discoveryMaxPages` (default 20), without waking on historical comments. Every
 `ISSUE_WATCH_INTERVAL_SECONDS` (default 600), Control API polls through `repos` (directly on the
 platform hub, or delegated via `PLATFORM_REPOS_URL` on customer edges), ignores this deployment's
 own comments, and wakes the creator with a metadata-only prompt (bounded `run-turn` on `hub` for

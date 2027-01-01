@@ -40,6 +40,7 @@
 // edge forwards that one comment. Close, reopen, relabel, assign, and edit are refused
 // for every edge caller.
 
+import { createHash } from 'node:crypto';
 import { buildCheckFailureDiagnostic } from './check-annotation-diagnostic.js';
 import {
   AUDITOR_KIND,
@@ -123,7 +124,120 @@ export const AFFECTS_LABEL_RE = /^affects:[a-z][a-z0-9-]{1,30}$/;
 /** Neutral public label applied instead of deployment-identifying `from:`/`affects:` labels. */
 export const NEUTRAL_CALLER_LABEL = 'src:hub';
 const NEUTRAL_LIST_MAX_PAGES = 5;
+const NEUTRAL_FETCH_PER_PAGE = 100;
+const GITHUB_ISSUES_MAX_PAGE = 100;
+const NEUTRAL_CURSOR_MAX_CHARS = 512;
+const NEUTRAL_CURSOR_RE = /^[A-Za-z0-9_-]{1,512}$/;
+const NEUTRAL_CURSOR_KEYS = Object.freeze([
+  'v',
+  'f',
+  'lp',
+  'lo',
+  'ld',
+  'lc',
+  'np',
+  'no',
+  'nd',
+  'nc',
+]);
 const CALLER_ID_RE = /^[a-z][a-z0-9-]{1,30}$/;
+
+function neutralListFilterHash({ repo, state, restricted, from, affects, label }) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        repo: String(repo || '').toLowerCase(),
+        state: String(state || ''),
+        restricted: Boolean(restricted),
+        from: String(from || ''),
+        affects: String(affects || ''),
+        label: String(label || '').toLowerCase(),
+      }),
+    )
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function encodeNeutralListCursor(payload) {
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function isValidCursorStream(page, offset, done, capped) {
+  if ((done !== 0 && done !== 1) || (capped !== 0 && capped !== 1)) return false;
+  if (done === 1 && capped === 1) return false;
+  if (done === 1 || capped === 1) return page === 0 && offset === 0;
+  return (
+    Number.isInteger(page) &&
+    page >= 1 &&
+    page <= GITHUB_ISSUES_MAX_PAGE &&
+    Number.isInteger(offset) &&
+    offset >= 0 &&
+    offset < NEUTRAL_FETCH_PER_PAGE
+  );
+}
+
+function decodeNeutralListCursor(rawCursor) {
+  if (
+    typeof rawCursor !== 'string' ||
+    rawCursor.length === 0 ||
+    rawCursor.length > NEUTRAL_CURSOR_MAX_CHARS ||
+    !NEUTRAL_CURSOR_RE.test(rawCursor)
+  ) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  const buf = Buffer.from(rawCursor, 'base64url');
+  if (buf.toString('base64url') !== rawCursor) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(buf.toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  const keys = Object.keys(parsed);
+  if (
+    keys.length !== NEUTRAL_CURSOR_KEYS.length ||
+    !NEUTRAL_CURSOR_KEYS.every((k) => Object.hasOwn(parsed, k))
+  ) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (parsed.v !== 1 || typeof parsed.f !== 'string' || !/^[0-9a-f]{24}$/.test(parsed.f)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (!isValidCursorStream(parsed.lp, parsed.lo, parsed.ld, parsed.lc)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (!isValidCursorStream(parsed.np, parsed.no, parsed.nd, parsed.nc)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  const legacyTerminal = parsed.ld === 1 || parsed.lc === 1;
+  const neutralTerminal = parsed.nd === 1 || parsed.nc === 1;
+  if (legacyTerminal && neutralTerminal) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  return parsed;
+}
+
+function parseNeutralListCursor(rawCursor, expectedFilterHash) {
+  const parsed = decodeNeutralListCursor(rawCursor);
+  if (parsed.f !== expectedFilterHash) {
+    throw new HttpError(400, 'cursor does not match query filters');
+  }
+  return parsed;
+}
+
+function compareIssuesDesc(a, b) {
+  const aTime = a?.updatedAt ? Date.parse(a.updatedAt) : Number.NaN;
+  const bTime = b?.updatedAt ? Date.parse(b.updatedAt) : Number.NaN;
+  if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+    return bTime - aTime;
+  }
+  return Number(b?.number || 0) - Number(a?.number || 0);
+}
 
 function dedupeLabels(labels) {
   const seen = new Set();
@@ -2655,6 +2769,7 @@ export class Repos {
     state,
     page,
     perPage,
+    cursor = null,
     actor,
     forcePlatform = false,
     from = null,
@@ -2684,15 +2799,34 @@ export class Repos {
         );
       }
     }
+    let rawCursor = '';
+    if (cursor != null && cursor !== '') {
+      if (typeof cursor !== 'string') {
+        throw new HttpError(400, 'invalid cursor');
+      }
+      rawCursor = cursor;
+    }
     const fromId = from != null && from !== '' ? this.callerId(from) : '';
     const affectsId = affects != null && affects !== '' ? this.callerId(affects) : '';
     const wanted = this.coordinationLabels(from, affects);
     const listLabels =
       singleLabel && !wanted.includes(singleLabel) ? [...wanted, singleLabel] : wanted;
+    const pg = validatePage(page);
+    const per = validatePerPage(perPage, 30);
+    if (rawCursor && page != null && page !== '' && pg !== 1) {
+      throw new HttpError(400, 'cannot combine cursor with page > 1');
+    }
     if (this.shouldDelegate(r)) {
-      const pg = validatePage(page);
-      const per = validatePerPage(perPage, 30);
-      const query = { repo: r, state: 'open', page: pg, per_page: per, owner: this.cfg.issueFrom };
+      const query = { repo: r, state: 'open', per_page: per, owner: this.cfg.issueFrom };
+      if (rawCursor) {
+        if (!fromId && !affectsId) {
+          throw new HttpError(400, 'cursor requires a from or affects filter');
+        }
+        decodeNeutralListCursor(rawCursor);
+        query.cursor = rawCursor;
+      } else {
+        query.page = pg;
+      }
       if (fromId) query.from = fromId;
       if (affectsId) query.affects = affectsId;
       if (singleLabel) query.label = singleLabel;
@@ -2708,12 +2842,18 @@ export class Repos {
       return out;
     }
     const st = restricted ? 'open' : validatePullState(state);
-    const pg = validatePage(page);
-    const per = validatePerPage(perPage, 30);
     if ((fromId || affectsId) && this.issueCallerLinks) {
+      const filterHash = neutralListFilterHash({
+        repo: r,
+        state: st,
+        restricted,
+        from: fromId,
+        affects: affectsId,
+        label: singleLabel,
+      });
+      const parsedCursor = rawCursor ? parseNeutralListCursor(rawCursor, filterHash) : null;
       let fromLinkedNums = fromId ? new Set() : null;
       let affectsLinkedNums = affectsId ? new Set() : null;
-      let linkLookupOk = false;
       try {
         if (fromId) {
           fromLinkedNums = new Set(
@@ -2725,105 +2865,251 @@ export class Repos {
             await this.issueCallerLinks.issuesForCaller(r, affectsId, { relation: 'affects' }),
           );
         }
-        linkLookupOk = true;
       } catch (err) {
-        log.warn('issue caller link list lookup failed; falling back to legacy labels only', {
+        log.warn('issue caller link list lookup failed; failing closed', {
           repo: r,
           from: fromId || null,
           affects: affectsId || null,
           error: err.message,
         });
+        throw new HttpError(
+          503,
+          'issue caller link store unavailable; cannot evaluate filtered issue list',
+        );
       }
       const needNeutralFetch = Boolean(
-        linkLookupOk &&
-          ((fromLinkedNums && fromLinkedNums.size > 0) ||
-            (affectsLinkedNums && affectsLinkedNums.size > 0)),
+        (fromLinkedNums && fromLinkedNums.size > 0) ||
+          (affectsLinkedNums && affectsLinkedNums.size > 0),
       );
-      const onlyHubNoLinks =
-        linkLookupOk &&
-        (!fromId || (fromId === 'hub' && fromLinkedNums.size === 0)) &&
-        (!affectsId || (affectsId === 'hub' && affectsLinkedNums.size === 0));
-      if (linkLookupOk && !onlyHubNoLinks) {
-        const fetchPerPage = 100;
-        const fetchPages = async (labels) => {
-          const items = new Map();
-          let truncated = false;
-          for (let p = 1; p <= NEUTRAL_LIST_MAX_PAGES; p++) {
-            const batch = await this.gh(
-              this.github.listIssues(r, { state: st, perPage: fetchPerPage, page: p, labels }),
-            );
-            let added = 0;
-            for (const item of Array.isArray(batch) ? batch : []) {
-              if (!item || item.number == null || items.has(item.number)) continue;
-              items.set(item.number, item);
-              added += 1;
+      const legacyLabelsLower = listLabels.map((lbl) => String(lbl).trim().toLowerCase());
+      const singleLabelLower = singleLabel ? singleLabel.toLowerCase() : '';
+      const streamL = {
+        kind: 'legacy',
+        labels: listLabels,
+        page: parsedCursor ? parsedCursor.lp : 1,
+        offset: parsedCursor ? parsedCursor.lo : 0,
+        done: parsedCursor ? parsedCursor.ld === 1 : false,
+        capped: parsedCursor ? parsedCursor.lc === 1 : false,
+        buf: null,
+        hasMorePages: true,
+        pagesFetched: 0,
+        budgetExhausted: false,
+        peeked: null,
+      };
+      const streamN = {
+        kind: 'neutral',
+        labels: dedupeLabels([NEUTRAL_CALLER_LABEL, ...(singleLabel ? [singleLabel] : [])]),
+        page: parsedCursor ? parsedCursor.np : 1,
+        offset: parsedCursor ? parsedCursor.no : 0,
+        done: parsedCursor
+          ? parsedCursor.nd === 1 || (!needNeutralFetch && parsedCursor.nc === 0)
+          : !needNeutralFetch,
+        capped: parsedCursor ? parsedCursor.nc === 1 : false,
+        buf: null,
+        hasMorePages: true,
+        pagesFetched: 0,
+        budgetExhausted: false,
+        peeked: null,
+      };
+      const peekNext = async (stream, { allowFetch = true } = {}) => {
+        if (stream.peeked || stream.done || stream.capped) return;
+        while (!stream.done && !stream.capped) {
+          if (!stream.buf) {
+            if (!allowFetch) return;
+            if (stream.page > GITHUB_ISSUES_MAX_PAGE) {
+              stream.capped = true;
+              return;
             }
-            if (!Array.isArray(batch) || batch.length < fetchPerPage || added === 0) break;
-            if (p === NEUTRAL_LIST_MAX_PAGES) truncated = true;
+            if (stream.pagesFetched >= NEUTRAL_LIST_MAX_PAGES) {
+              stream.budgetExhausted = true;
+              return;
+            }
+            const batch = await this.gh(
+              this.github.listIssues(r, {
+                state: st,
+                perPage: NEUTRAL_FETCH_PER_PAGE,
+                page: stream.page,
+                labels: stream.labels,
+              }),
+            );
+            stream.pagesFetched += 1;
+            const rows = Array.isArray(batch) ? batch : [];
+            stream.buf = rows;
+            stream.hasMorePages = rows.length === NEUTRAL_FETCH_PER_PAGE;
+            if (rows.length === 0) {
+              stream.done = true;
+              stream.buf = null;
+              return;
+            }
+            if (stream.offset >= rows.length) {
+              if (!stream.hasMorePages) {
+                stream.done = true;
+                stream.buf = null;
+                return;
+              }
+              if (stream.page >= GITHUB_ISSUES_MAX_PAGE) {
+                stream.capped = true;
+                stream.buf = null;
+                return;
+              }
+              stream.page += 1;
+              stream.offset = 0;
+              stream.buf = null;
+              continue;
+            }
           }
-          return { items, truncated };
-        };
-        const legacyRes = await fetchPages(listLabels);
-        const neutralRes = needNeutralFetch
-          ? await fetchPages(
-              dedupeLabels([NEUTRAL_CALLER_LABEL, ...(singleLabel ? [singleLabel] : [])]),
-            )
-          : { items: new Map(), truncated: false };
-        const candidates = new Map([...legacyRes.items, ...neutralRes.items]);
-        const matched = [];
-        for (const issue of candidates.values()) {
-          if (restricted && issue.pullRequest) continue;
+          const candidatePage = stream.page;
+          const candidateOffset = stream.offset;
+          const candidate = stream.buf[candidateOffset];
+          stream.offset += 1;
+          if (stream.offset >= stream.buf.length) {
+            if (!stream.hasMorePages) {
+              stream.done = true;
+              stream.buf = null;
+            } else if (stream.page >= GITHUB_ISSUES_MAX_PAGE) {
+              stream.capped = true;
+              stream.buf = null;
+            } else {
+              stream.page += 1;
+              stream.offset = 0;
+              stream.buf = null;
+            }
+          }
+          if (!candidate || candidate.number == null) continue;
+          if (restricted && candidate.pullRequest) continue;
           const labelSet = new Set(
-            (issue.labels || []).map((lbl) =>
+            (candidate.labels || []).map((lbl) =>
               String(lbl || '')
                 .trim()
                 .toLowerCase(),
             ),
           );
-          if (singleLabel && !labelSet.has(singleLabel.toLowerCase())) continue;
-          if (fromId && !fromLinkedNums.has(issue.number) && !labelSet.has(`from:${fromId}`)) {
+          if (singleLabelLower && !labelSet.has(singleLabelLower)) continue;
+          if (
+            stream.kind === 'neutral' &&
+            legacyLabelsLower.length > 0 &&
+            legacyLabelsLower.every((lbl) => labelSet.has(lbl))
+          ) {
+            continue;
+          }
+          if (fromId && !fromLinkedNums.has(candidate.number) && !labelSet.has(`from:${fromId}`)) {
             continue;
           }
           if (
             affectsId &&
-            !affectsLinkedNums.has(issue.number) &&
+            !affectsLinkedNums.has(candidate.number) &&
             !labelSet.has(`affects:${affectsId}`)
           ) {
             continue;
           }
-          const rel = await this.callerRelations(r, issue.number, issue.labels);
+          const rel = await this.callerRelations(r, candidate.number, candidate.labels);
+          if (rel.storeFailed) {
+            throw new HttpError(
+              503,
+              'issue caller link store unavailable; cannot evaluate filtered issue list',
+            );
+          }
           if (fromId && !rel.from.has(fromId)) continue;
           if (affectsId && !rel.affects.has(affectsId)) continue;
-          matched.push(issue);
+          stream.peeked = {
+            issue: candidate,
+            resumePage: candidatePage,
+            resumeOffset: candidateOffset,
+          };
+          return;
         }
-        matched.sort((a, b) => Number(b.number) - Number(a.number));
-        const start = (pg - 1) * per;
-        const pageItems = matched.slice(start, start + per);
-        let redactions = 0;
-        const issues = pageItems.map((issue) => {
-          const red = this.redactBody(issue.body);
-          redactions += red.total;
-          return { ...issue, body: red.text };
-        });
-        await this.record(actor, r, {
-          op: 'issues',
-          state: st,
-          page: pg,
-          count: issues.length,
-          redactions,
-          ...(listLabels.length ? { labels: listLabels } : {}),
-        });
-        return {
-          repo: r,
-          state: st,
-          page: pg,
-          perPage: per,
-          count: issues.length,
-          hasNext: matched.length > start + per || legacyRes.truncated || neutralRes.truncated,
-          redactions,
-          issues,
-        };
+      };
+      const seenNums = new Set();
+      let skipCount = parsedCursor ? 0 : (pg - 1) * per;
+      const pageItems = [];
+      while (pageItems.length < per) {
+        await peekNext(streamL, { allowFetch: true });
+        await peekNext(streamN, { allowFetch: true });
+        let chosen = null;
+        if (streamL.peeked && streamN.peeked) {
+          chosen =
+            compareIssuesDesc(streamL.peeked.issue, streamN.peeked.issue) <= 0 ? streamL : streamN;
+        } else if (streamL.peeked) {
+          chosen = streamL;
+        } else if (streamN.peeked) {
+          chosen = streamN;
+        } else {
+          break;
+        }
+        const { issue } = chosen.peeked;
+        chosen.peeked = null;
+        if (seenNums.has(issue.number)) continue;
+        seenNums.add(issue.number);
+        if (skipCount > 0) {
+          skipCount -= 1;
+          continue;
+        }
+        pageItems.push(issue);
       }
+      // In-memory-only lookahead so exact end-of-stream is reported without extra GitHub fetches.
+      await peekNext(streamL, { allowFetch: false });
+      await peekNext(streamN, { allowFetch: false });
+      const resumeOf = (s) => {
+        if (s.peeked) {
+          return { page: s.peeked.resumePage, offset: s.peeked.resumeOffset, done: 0, capped: 0 };
+        }
+        if (s.done) return { page: 0, offset: 0, done: 1, capped: 0 };
+        if (s.capped) return { page: 0, offset: 0, done: 0, capped: 1 };
+        return { page: s.page, offset: s.offset, done: 0, capped: 0 };
+      };
+      const lState = resumeOf(streamL);
+      const nState = resumeOf(streamN);
+      const hasNext =
+        (lState.done === 0 && lState.capped === 0) || (nState.done === 0 && nState.capped === 0);
+      const truncated = lState.capped === 1 || nState.capped === 1;
+      const nextCursor = hasNext
+        ? encodeNeutralListCursor({
+            v: 1,
+            f: filterHash,
+            lp: lState.page,
+            lo: lState.offset,
+            ld: lState.done,
+            lc: lState.capped,
+            np: nState.page,
+            no: nState.offset,
+            nd: nState.done,
+            nc: nState.capped,
+          })
+        : null;
+      let redactions = 0;
+      const issues = pageItems.map((issue) => {
+        const red = this.redactBody(issue.body);
+        redactions += red.total;
+        return { ...issue, body: red.text };
+      });
+      await this.record(actor, r, {
+        op: 'issues',
+        state: st,
+        page: pg,
+        count: issues.length,
+        redactions,
+        ...(listLabels.length ? { labels: listLabels } : {}),
+      });
+      return {
+        repo: r,
+        state: st,
+        page: pg,
+        perPage: per,
+        count: issues.length,
+        hasNext,
+        nextCursor,
+        truncated,
+        redactions,
+        issues,
+      };
+    }
+    if (rawCursor) {
+      throw new HttpError(
+        400,
+        fromId || affectsId
+          ? 'cursor is not supported without issue caller link storage'
+          : 'cursor requires a from or affects filter',
+      );
     }
     const list = await this.gh(
       this.github.listIssues(r, { state: st, perPage: per, page: pg, labels: listLabels }),
@@ -2839,6 +3125,20 @@ export class Repos {
       issues = issues.filter((issue) =>
         listLabels.every((lbl) => (issue.labels || []).includes(lbl)),
       );
+    const nonHubFilter = Boolean(
+      (fromId && fromId !== 'hub') || (affectsId && affectsId !== 'hub'),
+    );
+    if (nonHubFilter) {
+      issues = issues.filter(
+        (issue) =>
+          !(issue.labels || []).some(
+            (lbl) =>
+              String(lbl || '')
+                .trim()
+                .toLowerCase() === NEUTRAL_CALLER_LABEL,
+          ),
+      );
+    }
     if (this.issueCallerLinks && (restricted || this.isIssueRepo(r))) {
       for (const issue of issues) {
         if (!issue.pullRequest) {
@@ -2854,13 +3154,18 @@ export class Repos {
       redactions,
       ...(listLabels.length ? { labels: listLabels } : {}),
     });
+    const atPageCap = pg >= GITHUB_ISSUES_MAX_PAGE && list.length === per;
     return {
       repo: r,
       state: st,
       page: pg,
       perPage: per,
       count: issues.length,
-      hasNext: list.length === per,
+      hasNext: nonHubFilter
+        ? pg < GITHUB_ISSUES_MAX_PAGE && list.length === per
+        : list.length === per,
+      nextCursor: null,
+      ...(nonHubFilter ? { truncated: atPageCap } : {}),
       redactions,
       issues,
     };
@@ -3143,7 +3448,16 @@ export class Repos {
     return issue;
   }
 
-  async readSpokeIssues({ slug = null, repo, state, page, perPage, actor, defaultRepo = null }) {
+  async readSpokeIssues({
+    slug = null,
+    repo,
+    state,
+    page,
+    perPage,
+    cursor = null,
+    actor,
+    defaultRepo = null,
+  }) {
     const r = this.resolveSpokeRepo(slug, repo, { op: 'read', defaultRepo });
     if (this.isSpokePlatform(r)) {
       if (state != null && state !== '' && String(state).trim().toLowerCase() !== 'open') {
@@ -3154,9 +3468,13 @@ export class Repos {
         state: 'open',
         page,
         perPage,
+        cursor,
         actor,
         forcePlatform: true,
       });
+    }
+    if (cursor != null && cursor !== '') {
+      throw new HttpError(400, 'cursor is only supported for filtered issue queries');
     }
     const pg = validatePage(page);
     const per = validatePerPage(perPage, 30);
@@ -3199,6 +3517,7 @@ export class Repos {
       perPage: per,
       count: issues.length,
       hasNext: list.length === per,
+      nextCursor: null,
       redactions,
       issues,
     };
@@ -4688,8 +5007,10 @@ export class Repos {
    * Resolve `from` and `affects` caller sets for an issue across neutral (`src:hub` + private
    * links) and legacy (`from:<id>` / `affects:<id>`) labels. Lazily seeds legacy non-hub links
    * while unmigrated, and conservatively marks an issue migrated once `src:hub` is present and
-   * a linked legacy label has been removed. Store lookup errors fail closed on the neutral path
-   * while keeping legacy label authorization intact.
+   * a linked legacy label has been removed. Any store read or write failure fails closed for
+   * non-hub attribution (neither `src:hub` nor legacy non-hub labels grant access), while generic
+   * `from:hub` / `affects:hub` remain unchanged. When no link store is wired, legacy non-hub
+   * labels are honored only on issues without `src:hub`.
    */
   async callerRelations(repo, number, labels) {
     const normalizedLabels = new Set(
@@ -4702,55 +5023,68 @@ export class Repos {
         .filter(Boolean),
     );
     const hasNeutral = normalizedLabels.has(NEUTRAL_CALLER_LABEL);
+    const legacy = extractLegacyCallerLinks(normalizedLabels);
     const from = new Set();
     const affects = new Set();
     if (normalizedLabels.has('from:hub')) from.add('hub');
     if (normalizedLabels.has('affects:hub')) affects.add('hub');
+    if (!hasNeutral && legacy.length === 0) {
+      return { from, affects, migrated: false, storeFailed: false };
+    }
+    if (!this.issueCallerLinks) {
+      if (!hasNeutral) {
+        for (const item of legacy) {
+          if (item.relation === 'from') from.add(item.caller);
+          else if (item.relation === 'affects') affects.add(item.caller);
+        }
+      }
+      return { from, affects, migrated: false, storeFailed: false };
+    }
     let migrated = false;
     let links = [];
     let storeOk = false;
-    if (this.issueCallerLinks) {
-      try {
-        migrated = Boolean(await this.issueCallerLinks.isMigrated(repo, number));
-        links = await this.issueCallerLinks.linksForIssue(repo, number);
-        if (!migrated) {
-          const legacy = extractLegacyCallerLinks(normalizedLabels);
-          for (const item of legacy) {
-            const exists = links.some(
-              (l) => l.caller === item.caller && l.relation === item.relation,
-            );
-            if (!exists) {
-              const saved = await this.issueCallerLinks.link({
-                repo,
-                issueNumber: number,
-                caller: item.caller,
-                relation: item.relation,
-                source: 'legacy',
-              });
-              links.push(saved);
-            }
-          }
-          if (
-            hasNeutral &&
-            links.some(
-              (l) => l.caller !== 'hub' && !normalizedLabels.has(`${l.relation}:${l.caller}`),
-            )
-          ) {
-            await this.issueCallerLinks.markMigrated(repo, number);
-            migrated = true;
+    let allowLegacy = false;
+    try {
+      migrated = Boolean(await this.issueCallerLinks.isMigrated(repo, number));
+      links = await this.issueCallerLinks.linksForIssue(repo, number);
+      if (!migrated) {
+        for (const item of legacy) {
+          const exists = links.some(
+            (l) => l.caller === item.caller && l.relation === item.relation,
+          );
+          if (!exists) {
+            const saved = await this.issueCallerLinks.link({
+              repo,
+              issueNumber: number,
+              caller: item.caller,
+              relation: item.relation,
+              source: 'legacy',
+            });
+            links.push(saved);
           }
         }
-        storeOk = true;
-      } catch (err) {
-        log.warn('issue caller link lookup failed; falling back to legacy labels only', {
-          repo,
-          number,
-          error: err.message,
-        });
-        migrated = false;
-        links = [];
-        storeOk = false;
+        if (
+          hasNeutral &&
+          links.some(
+            (l) => l.caller !== 'hub' && !normalizedLabels.has(`${l.relation}:${l.caller}`),
+          )
+        ) {
+          await this.issueCallerLinks.markMigrated(repo, number);
+          migrated = true;
+        }
       }
+      storeOk = true;
+      allowLegacy = !migrated;
+    } catch (err) {
+      log.warn('issue caller link lookup failed; failing closed for non-hub attribution', {
+        repo,
+        number,
+        error: err.message,
+      });
+      migrated = false;
+      links = [];
+      storeOk = false;
+      allowLegacy = false;
     }
     if (hasNeutral && storeOk) {
       for (const link of links) {
@@ -4758,13 +5092,13 @@ export class Repos {
         else if (link.relation === 'affects') affects.add(link.caller);
       }
     }
-    if (!migrated) {
-      for (const item of extractLegacyCallerLinks(normalizedLabels)) {
+    if (allowLegacy) {
+      for (const item of legacy) {
         if (item.relation === 'from') from.add(item.caller);
         else if (item.relation === 'affects') affects.add(item.caller);
       }
     }
-    return { from, affects, migrated };
+    return { from, affects, migrated: storeOk ? migrated : false, storeFailed: !storeOk };
   }
 
   async callerLinked(repo, number, caller, labels) {

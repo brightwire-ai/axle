@@ -3046,6 +3046,7 @@ export function buildRouter(svc) {
         state: query.get('state'),
         page: query.get('page'),
         perPage: query.get('per_page'),
+        cursor: query.get('cursor'),
         repo: query.get('repo'),
         principal,
       });
@@ -6699,6 +6700,7 @@ export function buildRouter(svc) {
       state: query.get('state'),
       page: query.get('page'),
       perPage: query.get('per_page'),
+      cursor: query.get('cursor'),
       from: query.get('from'),
       affects: query.get('affects'),
       label: query.get('label'),
@@ -6796,6 +6798,7 @@ export function buildRouter(svc) {
       state: query.get('state'),
       page: query.get('page'),
       perPage: query.get('per_page'),
+      cursor: query.get('cursor'),
       actor: actorOf(principal),
     });
   });
@@ -6951,6 +6954,7 @@ export function buildRouter(svc) {
       state: query.get('state'),
       page: query.get('page'),
       perPage: query.get('per_page'),
+      cursor: query.get('cursor'),
       from: query.get('from'),
       affects: query.get('affects'),
       actor: actorOf(principal),

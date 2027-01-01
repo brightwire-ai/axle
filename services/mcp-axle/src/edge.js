@@ -3873,6 +3873,8 @@ const SPOKE_ISSUE_RESULT_KEYS = [
   'total',
   'incomplete',
   'hasNext',
+  'nextCursor',
+  'truncated',
   'items',
   'state',
   'title',
@@ -3938,6 +3940,7 @@ export function spokePlatformUrl(base, slug, name, args) {
   if (name === SPOKE_ISSUES_TOOL) {
     if (args.page != null) query.set('page', String(args.page));
     if (args.perPage != null) query.set('per_page', String(args.perPage));
+    if (args.cursor != null) query.set('cursor', String(args.cursor));
     const qs = query.toString();
     return `${root}/hub-repo/issues${qs ? `?${qs}` : ''}`;
   }
