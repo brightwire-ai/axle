@@ -394,6 +394,9 @@ function hookTurnInfo(event, context) {
     (ev.inputProvenance && typeof ev.inputProvenance === "object"
       ? ev.inputProvenance
       : undefined);
+  const chatIdRaw = ctxIn.chatId || ev.chatId;
+  const chatId =
+    typeof chatIdRaw === "string" && chatIdRaw.trim() ? chatIdRaw.trim() : undefined;
   return {
     turnId,
     runId,
@@ -406,6 +409,7 @@ function hookTurnInfo(event, context) {
     trigger,
     senderId,
     inputProvenance,
+    chatId,
   };
 }
 
@@ -528,10 +532,10 @@ function createBeforeToolCallHandler() {
       const ctxIn = context && typeof context === "object" ? context : {};
 
       const sessionIdRaw =
-        ctxIn.sessionKey ||
-        ev.sessionKey ||
         ctxIn.sessionId ||
+        ctxIn.sessionKey ||
         ev.sessionId ||
+        ev.sessionKey ||
         "default";
       const sessionId = String(sessionIdRaw);
       const agentId = ctxIn.agentId || ev.agentId;

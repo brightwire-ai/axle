@@ -42,9 +42,11 @@ const DEFAULT_TURN_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_TRACKED_TURNS = 512;
 
 // Real OpenClaw dispatch / code execution tools plus internal runTurn().codeMode() sentinel.
+// Note: `exec` with host-set `toolKind: "code_mode_exec"` and unprefixed `wait` are
+// classified as code_mode dynamically in classifyToolCallWithoutSideEffects.
+// `code_execution` is xAI's remote Python sandbox tool and is metered as remote_read.
 const DEFAULT_CODE_MODE_TOOLS = new Set([
   "code_mode",
-  "code_execution",
   "dispatch_action",
 ]);
 
@@ -105,6 +107,7 @@ const DEFAULT_LOCAL_TOOLS = new Set([
 
 const DEFAULT_DISCOVERY_TOOLS = new Set([
   "tool_search",
+  "tool_describe",
   "search_tools",
   "list_tools",
   "tools_list",
@@ -166,6 +169,12 @@ const NON_USER_TRIGGERS = new Set([
   "resume",
   "internal",
   "recovery",
+]);
+
+const INDEPENDENT_TRIGGERS = new Set([
+  "heartbeat",
+  "cron",
+  "event",
 ]);
 
 const SAFE_HTTP_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -387,11 +396,16 @@ function isToolResultError(event, ctxIn) {
  * @param {unknown} toolName
  * @param {unknown} params
  * @param {object} [config]
+ * @param {{ toolKind?: string }} [meta]
  * @returns {{ category: "local" | "discovery" | "remote_read" | "code_mode" | "metered_side_effect" | "side_effect", ledgerKind: string, blockedAction?: "handoff" | "message" | "write" }}
  */
-function classifyToolCallWithoutSideEffects(toolName, params, config) {
+function classifyToolCallWithoutSideEffects(toolName, params, config, meta) {
   const cfg = isPlainObject(config) ? /** @type {Record<string, unknown>} */ (config) : {};
   const { full, base } = splitToolName(toolName);
+  const toolKind =
+    isPlainObject(meta) && isNonBlankString(/** @type {Record<string, unknown>} */ (meta).toolKind)
+      ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (meta).toolKind).trim()
+      : "";
 
   const customCodeMode = toToolSet(cfg.codeModeTools);
   const customLocal = toToolSet(cfg.localTools);
@@ -401,6 +415,13 @@ function classifyToolCallWithoutSideEffects(toolName, params, config) {
   // Tightening: explicit remoteReadTools wins over permissive lists.
   if (setMatches(customRemoteRead, full, base)) {
     return { category: "remote_read", ledgerKind: KIND.REMOTE_READ };
+  }
+
+  // Host-authoritative Code Mode exec shares the `exec` name with plain shell exec;
+  // check toolKind before DEFAULT_METERED_WRITE_TOOLS so Code Mode is a boundary
+  // while nested tool calls inside it are metered individually.
+  if (toolKind === "code_mode_exec" && base === "exec") {
+    return { category: "code_mode", ledgerKind: KIND.LOCAL };
   }
 
   // Shell and spawn/delegation tools are always metered against maxReads before hold
@@ -422,7 +443,11 @@ function classifyToolCallWithoutSideEffects(toolName, params, config) {
     return { category: "discovery", ledgerKind: KIND.DISCOVERY };
   }
 
-  if (DEFAULT_CODE_MODE_TOOLS.has(full) || DEFAULT_CODE_MODE_TOOLS.has(base)) {
+  if (
+    DEFAULT_CODE_MODE_TOOLS.has(full) ||
+    DEFAULT_CODE_MODE_TOOLS.has(base) ||
+    full === "wait"
+  ) {
     return { category: "code_mode", ledgerKind: KIND.LOCAL };
   }
 
@@ -472,11 +497,12 @@ function classifyToolCallWithoutSideEffects(toolName, params, config) {
  * @param {unknown} toolName
  * @param {unknown} params
  * @param {object} [config]
+ * @param {{ toolKind?: string }} [meta]
  * @returns {{ category: "local" | "discovery" | "remote_read" | "code_mode" | "metered_side_effect" | "side_effect", ledgerKind: string, blockedAction?: "handoff" | "message" | "write" }}
  */
-function classifyToolCall(toolName, params, config) {
+function classifyToolCall(toolName, params, config, meta) {
   const cfg = isPlainObject(config) ? /** @type {Record<string, unknown>} */ (config) : {};
-  const classified = classifyToolCallWithoutSideEffects(toolName, params, cfg);
+  const classified = classifyToolCallWithoutSideEffects(toolName, params, cfg, meta);
   const customSideEffects = toToolSet(cfg.sideEffectTools);
   const { full, base } = splitToolName(toolName);
   if (
@@ -861,6 +887,10 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
   /** @type {Map<string, string>} */
   const carriedTurnBySession = new Map();
   /** @type {Map<string, string>} */
+  const carriedScheduledTurnBySession = new Map();
+  /** @type {Map<string, string>} */
+  const lastEndedTurnBySession = new Map();
+  /** @type {Map<string, string>} */
   const sessionByTurn = new Map();
   /** @type {Map<string, string>} */
   const roleByTurn = new Map();
@@ -872,14 +902,16 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
   const cancelledTurns = new Set();
   /** @type {Map<string, string>} */
   const turnIdByRunId = new Map();
-  /** @type {Map<string, { turnId: string, sessionKey: string | undefined, runIds: Set<string>, ended: boolean, endedWithError: boolean, endedAt: number, promptDigest: string | null, messageId: string | null, userMessageSeq: number, provenanceKey: string | null, requesterSender: string | null, lastActivityAt: number }>} */
+  /** @type {Map<string, { turnId: string, sessionKey: string | undefined, lane: "user" | "scheduled", runIds: Set<string>, ended: boolean, endedWithError: boolean, endedAt: number, promptDigest: string | null, messageId: string | null, userMessageSeq: number, provenanceKey: string | null, requesterSender: string | null, lastActivityAt: number }>} */
   const turnMetaByTurn = new Map();
   /** @type {Map<string, string>} */
   const sessionKeyBySessionId = new Map();
+  /** @type {Map<string, string>} */
+  const sessionKeyByConversationId = new Map();
   /** @type {Map<string, { seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null, contentDigest: string | null }>} */
   const userMessageBySession = new Map();
-  /** @type {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null, contentDigest: string | null } | null} */
-  let pendingUnboundMessage = null;
+  /** @type {Array<{ seq: number, messageId: string | null, at: number, senderId: string | null, contentDigest: string | null, conversationId: string | null, channelId: string | null }>} */
+  const unboundMessages = [];
   /** @type {Map<string, { turnId: string, pageKey: string | undefined, discoveryKey: string | undefined, at: number }>} */
   const inFlightRepeatKeys = new Map();
 
@@ -964,6 +996,9 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     if (sessionKey && carriedTurnBySession.has(sessionKey)) {
       return carriedTurnBySession.get(sessionKey);
     }
+    if (sessionKey && carriedScheduledTurnBySession.has(sessionKey)) {
+      return carriedScheduledTurnBySession.get(sessionKey);
+    }
     if (sessionKey) return `session:${sessionKey}`;
     return undefined;
   }
@@ -1044,11 +1079,15 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
 
   /**
    * Ensure metadata exists for a turnId (e.g. direct admitToolCall without beginTurn).
+   * Only refreshes lastActivityAt when opts.touchActivity is true and the turn is not held.
    * @param {string} turnId
    * @param {string | undefined} sessionKey
    * @param {number} now
+   * @param {{ touchActivity?: boolean, lane?: "user" | "scheduled" }} [opts]
    */
-  function ensureTurnMeta(turnId, sessionKey, now) {
+  function ensureTurnMeta(turnId, sessionKey, now, opts) {
+    const touchActivity = Boolean(opts && opts.touchActivity === true);
+    const lane = opts && opts.lane === "scheduled" ? "scheduled" : "user";
     let meta = turnMetaByTurn.get(turnId);
     if (!meta) {
       pruneTurns(now, maxTrackedTurns - 1);
@@ -1056,6 +1095,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       meta = {
         turnId,
         sessionKey,
+        lane,
         runIds: new Set([turnId]),
         ended: false,
         endedWithError: false,
@@ -1070,7 +1110,9 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       turnMetaByTurn.set(turnId, meta);
       turnIdByRunId.set(turnId, turnId);
     } else {
-      meta.lastActivityAt = now;
+      if (touchActivity && !heldTurns.has(turnId)) {
+        meta.lastActivityAt = now;
+      }
       if (sessionKey && !meta.sessionKey) meta.sessionKey = sessionKey;
     }
     return meta;
@@ -1112,6 +1154,12 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       if (carriedTurnBySession.get(sid) === id) {
         carriedTurnBySession.delete(sid);
       }
+      if (carriedScheduledTurnBySession.get(sid) === id) {
+        carriedScheduledTurnBySession.delete(sid);
+      }
+      if (lastEndedTurnBySession.get(sid) === id) {
+        lastEndedTurnBySession.delete(sid);
+      }
     }
 
     for (const [callId, entry] of inFlightRepeatKeys) {
@@ -1138,12 +1186,15 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     }
     activeTurnBySession.clear();
     carriedTurnBySession.clear();
+    carriedScheduledTurnBySession.clear();
+    lastEndedTurnBySession.clear();
     turnIdByRunId.clear();
     turnMetaByTurn.clear();
     inFlightRepeatKeys.clear();
     sessionKeyBySessionId.clear();
+    sessionKeyByConversationId.clear();
     userMessageBySession.clear();
-    pendingUnboundMessage = null;
+    unboundMessages.length = 0;
   }
 
   /**
@@ -1181,6 +1232,17 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     while (sessionKeyBySessionId.size > maxTrackedTurns) {
       sessionKeyBySessionId.delete(sessionKeyBySessionId.keys().next().value);
     }
+    while (sessionKeyByConversationId.size > maxTrackedTurns) {
+      sessionKeyByConversationId.delete(sessionKeyByConversationId.keys().next().value);
+    }
+    for (let i = unboundMessages.length - 1; i >= 0; i -= 1) {
+      if (unboundMessages[i].at < cutoff) {
+        unboundMessages.splice(i, 1);
+      }
+    }
+    while (unboundMessages.length > maxTrackedTurns) {
+      unboundMessages.shift();
+    }
   }
 
   /**
@@ -1206,27 +1268,122 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
   }
 
   /**
-   * Sessions currently holding an active or carried turn.
-   * @returns {Set<string>}
+   * Extract optional conversation identifier from message_received event/context.
+   * @param {any} ev
+   * @param {any} ctxIn
+   * @returns {string | null}
    */
-  function trackedSessionKeys() {
-    const keys = new Set();
-    for (const key of activeTurnBySession.keys()) keys.add(key);
-    for (const key of carriedTurnBySession.keys()) keys.add(key);
-    return keys;
+  function extractConversationId(ev, ctxIn) {
+    const metaConv =
+      ev && isPlainObject(ev.metadata)
+        ? ev.metadata.originatingTo || ev.metadata.to
+        : undefined;
+    const raw = ctxIn.conversationId || ev.conversationId || metaConv;
+    return isNonBlankString(raw) ? raw.trim() : null;
   }
 
   /**
-   * Bind an inbound record that omitted every session identifier only when
-   * exactly one session is tracked, so a hold cannot leak onto another session.
+   * Record a conversationId -> sessionKey alias; store "" sentinel if ambiguous
+   * across multiple distinct sessions.
+   * @param {string | null} conversationId
    * @param {string | undefined} sessionKey
+   */
+  function rememberConversationAlias(conversationId, sessionKey) {
+    if (!conversationId || !sessionKey) return;
+    const conv = conversationId.trim();
+    const sk = sessionKey.trim();
+    if (!conv || !sk) return;
+    if (sessionKeyByConversationId.has(conv)) {
+      const existing = sessionKeyByConversationId.get(conv);
+      if (existing !== "" && existing !== sk) {
+        sessionKeyByConversationId.delete(conv);
+        sessionKeyByConversationId.set(conv, "");
+      }
+      return;
+    }
+    sessionKeyByConversationId.set(conv, sk);
+    while (sessionKeyByConversationId.size > maxTrackedTurns) {
+      sessionKeyByConversationId.delete(sessionKeyByConversationId.keys().next().value);
+    }
+  }
+
+  /**
+   * Check whether a conversationId reliably identifies the given sessionKey.
+   * @param {string} conversationId
+   * @param {string} sessionKey
+   * @param {string | null} chatId
    * @returns {boolean}
    */
-  function canBindUnboundMessage(sessionKey) {
-    if (!pendingUnboundMessage || !sessionKey) return false;
-    const tracked = trackedSessionKeys();
-    if (tracked.size === 0) return true;
-    return tracked.size === 1 && tracked.has(sessionKey);
+  function conversationMatchesSession(conversationId, sessionKey, chatId) {
+    if (!conversationId || !sessionKey) return false;
+    const convRaw = conversationId.trim();
+    const convLower = convRaw.toLowerCase();
+    const sk = sessionKey.trim();
+    const skLower = sk.toLowerCase();
+    if (chatId && chatId.trim().toLowerCase() === convLower) return true;
+    if (sessionKeyByConversationId.has(convRaw)) {
+      const alias = sessionKeyByConversationId.get(convRaw);
+      if (alias) return alias === sk;
+      // Ambiguous multi-session conversation sentinel: fall through to suffix check.
+    }
+    return skLower === convLower || skLower.endsWith(`:${convLower}`);
+  }
+
+  /**
+   * Match and consume the newest unbound session-less message that reliably belongs
+   * to sessionKey. Never releases a held turn without strong correlation.
+   * @param {string | undefined} sessionKey
+   * @param {{ messageId: string | null, promptDigest: string | null, chatId: string | null }} nextInfo
+   * @param {any} prevMeta
+   * @returns {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null, contentDigest: string | null } | undefined}
+   */
+  function consumeMatchingUnboundMessage(sessionKey, nextInfo, prevMeta) {
+    if (!sessionKey || unboundMessages.length === 0) return undefined;
+    for (let i = unboundMessages.length - 1; i >= 0; i -= 1) {
+      const u = unboundMessages[i];
+      if (prevMeta) {
+        if (u.seq <= prevMeta.userMessageSeq || !prevMeta.ended) continue;
+      }
+      if (
+        u.conversationId &&
+        !conversationMatchesSession(u.conversationId, sessionKey, nextInfo.chatId)
+      ) {
+        continue;
+      }
+      const exactMessageIdMatch = Boolean(
+        u.messageId &&
+          nextInfo.messageId &&
+          u.messageId === nextInfo.messageId &&
+          (!prevMeta || nextInfo.messageId !== prevMeta.messageId)
+      );
+      const exactContentMatch = Boolean(
+        u.contentDigest &&
+          nextInfo.promptDigest &&
+          u.contentDigest === nextInfo.promptDigest
+      );
+      const matched = prevMeta
+        ? exactMessageIdMatch ||
+          (exactContentMatch &&
+            (Boolean(u.conversationId) ||
+              !prevMeta.promptDigest ||
+              nextInfo.promptDigest !== prevMeta.promptDigest))
+        : Boolean(u.conversationId) || exactMessageIdMatch || exactContentMatch;
+      if (!matched) continue;
+
+      unboundMessages.splice(i, 1);
+      const bound = {
+        seq: u.seq,
+        messageId: u.messageId,
+        at: u.at,
+        idle: !activeTurnBySession.has(sessionKey),
+        senderId: u.senderId,
+        contentDigest: u.contentDigest,
+      };
+      userMessageBySession.delete(sessionKey);
+      userMessageBySession.set(sessionKey, bound);
+      return bound;
+    }
+    return undefined;
   }
 
   /**
@@ -1258,8 +1415,15 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const messageId = isNonBlankString(messageIdRaw) ? messageIdRaw.trim() : null;
     const senderId = extractSenderId(ev, ctxIn);
     const contentDigest = hashPromptText(ev.content);
+    const conversationId = extractConversationId(ev, ctxIn);
+    const channelId = isNonBlankString(ctxIn.channelId)
+      ? ctxIn.channelId.trim()
+      : isNonBlankString(ev.channelId)
+        ? ev.channelId.trim()
+        : null;
     messageSeqCounter += 1;
     if (sessionKey) {
+      rememberConversationAlias(conversationId, sessionKey);
       const idle = !activeTurnBySession.has(sessionKey);
       const recorded = {
         seq: messageSeqCounter,
@@ -1278,39 +1442,27 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       return;
     }
 
-    const tracked = trackedSessionKeys();
-    if (tracked.size === 1) {
-      const only = tracked.values().next().value;
-      const idle = !activeTurnBySession.has(only);
-      const recorded = {
-        seq: messageSeqCounter,
-        messageId,
-        at: now,
-        idle,
-        senderId,
-        contentDigest,
-      };
-      userMessageBySession.delete(only);
-      userMessageBySession.set(only, recorded);
-      pendingUnboundMessage = null;
-      return;
-    }
-
-    pendingUnboundMessage = {
+    // Never attach a session-less message directly to any tracked session.
+    // Keep it unbound until beginTurn can reliably match it.
+    unboundMessages.push({
       seq: messageSeqCounter,
       messageId,
       at: now,
-      idle: tracked.size === 0,
       senderId,
       contentDigest,
-    };
+      conversationId,
+      channelId,
+    });
+    while (unboundMessages.length > maxTrackedTurns) {
+      unboundMessages.shift();
+    }
   }
 
   /**
    * Begin or continue tracking a turn. Retries, failovers, and continuations carry
-   * the existing ledger and any hold; genuine new user turns or distinct inter_session
-   * deliveries reset cleanly.
-   * @param {{ turnId?: string, runId?: string, sessionKey?: string, sessionId?: string, role?: string, agentId?: string, prompt?: string, messageId?: string, trigger?: string, senderId?: string, inputProvenance?: any, now?: number }} info
+   * the existing ledger and any hold; genuine new user turns or independent
+   * heartbeat/cron/event runs after agent_end start fresh without clearing a user hold.
+   * @param {{ turnId?: string, runId?: string, sessionKey?: string, sessionId?: string, role?: string, agentId?: string, prompt?: string, messageId?: string, trigger?: string, senderId?: string, chatId?: string, inputProvenance?: any, now?: number }} info
    */
   function beginTurn(info) {
     const i = isPlainObject(info) ? info : {};
@@ -1326,6 +1478,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const promptDigest = hashPromptText(i.prompt !== undefined ? i.prompt : i.content);
     const messageId = isNonBlankString(i.messageId) ? i.messageId.trim() : null;
     const senderId = isNonBlankString(i.senderId) ? i.senderId.trim() : null;
+    const chatId = isNonBlankString(i.chatId) ? i.chatId.trim() : null;
     const provenance = i.inputProvenance;
     const provenanceKind =
       isPlainObject(provenance) && isNonBlankString(provenance.kind)
@@ -1333,79 +1486,127 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
         : "";
     const provenanceKey = hashInterSessionProvenance(provenance);
     const sessionId = isNonBlankString(i.sessionId) ? i.sessionId.trim() : undefined;
+
+    // 1. Check same runId first so automatic per-attempt retries after agent_end
+    //    (including success:true) always continue the same ledger and hold.
+    const existingByRun = incomingRunId ? turnIdByRunId.get(incomingRunId) : undefined;
+    if (existingByRun && turnMetaByTurn.has(existingByRun)) {
+      const prevMeta = ensureTurnMeta(existingByRun, sessionKey, now, { touchActivity: true });
+      prevMeta.ended = false;
+      if (sessionKey) {
+        if (carriedTurnBySession.get(sessionKey) === existingByRun) {
+          carriedTurnBySession.delete(sessionKey);
+        }
+        if (carriedScheduledTurnBySession.get(sessionKey) === existingByRun) {
+          carriedScheduledTurnBySession.delete(sessionKey);
+        }
+        activeTurnBySession.set(sessionKey, existingByRun);
+        sessionByTurn.set(existingByRun, sessionKey);
+      }
+      if (!roleByTurn.has(existingByRun)) {
+        const role = resolveRoleForNewTurn(i, i, sessionKey);
+        if (role) roleByTurn.set(existingByRun, role);
+      }
+      return existingByRun;
+    }
+
+    const isIndependentTrigger = Boolean(
+      trigger && INDEPENDENT_TRIGGERS.has(trigger) && provenanceKind !== "inter_session"
+    );
+    const isRetryTrigger = Boolean(trigger && NON_USER_TRIGGERS.has(trigger));
+    const activeId = sessionKey ? activeTurnBySession.get(sessionKey) : undefined;
+    const canMatchUnbound =
+      !isRetryTrigger && !isIndependentTrigger && provenanceKind !== "inter_session";
+
+    // 2. When no turn is active, independent heartbeat/cron/event runs start a fresh
+    //    scheduled-lane turn without clearing or refreshing any held user turn.
+    let turnLane = isIndependentTrigger ? "scheduled" : "user";
     let sessionMsg = lookupSessionMessage(sessionKey, sessionId);
-    if (
-      pendingUnboundMessage &&
-      canBindUnboundMessage(sessionKey) &&
-      (!sessionMsg || pendingUnboundMessage.seq > sessionMsg.seq)
-    ) {
-      sessionMsg = pendingUnboundMessage;
+
+    if (!activeId && isIndependentTrigger) {
+      const prevSched = sessionKey ? carriedScheduledTurnBySession.get(sessionKey) : undefined;
+      if (prevSched) endTurn(prevSched);
+    } else {
+      let prevId;
+      if (activeId) {
+        prevId = activeId;
+      } else if (isRetryTrigger && sessionKey) {
+        const lastEnded = lastEndedTurnBySession.get(sessionKey);
+        const carriedUser = carriedTurnBySession.get(sessionKey);
+        const carriedSched = carriedScheduledTurnBySession.get(sessionKey);
+        const lastEndedMeta = lastEnded ? turnMetaByTurn.get(lastEnded) : undefined;
+        const carriedUserMeta = carriedUser ? turnMetaByTurn.get(carriedUser) : undefined;
+        if (
+          lastEnded &&
+          (heldTurns.has(lastEnded) || (lastEndedMeta && lastEndedMeta.endedWithError))
+        ) {
+          prevId = lastEnded;
+        } else if (
+          carriedUser &&
+          (heldTurns.has(carriedUser) || (carriedUserMeta && carriedUserMeta.endedWithError))
+        ) {
+          prevId = carriedUser;
+        } else {
+          prevId = lastEnded || carriedUser || carriedSched;
+        }
+      } else if (sessionKey) {
+        prevId =
+          carriedTurnBySession.get(sessionKey) ||
+          carriedScheduledTurnBySession.get(sessionKey);
+      }
+
+      if (prevId) {
+        const prevMeta = ensureTurnMeta(prevId, sessionKey, now, { touchActivity: false });
+        if (canMatchUnbound) {
+          const matchedUnbound = consumeMatchingUnboundMessage(
+            sessionKey,
+            { messageId, promptDigest, chatId },
+            prevMeta
+          );
+          if (matchedUnbound && (!sessionMsg || matchedUnbound.seq > sessionMsg.seq)) {
+            sessionMsg = matchedUnbound;
+          }
+        }
+
+        const newTurn = isGenuineNewTurn(
+          prevMeta,
+          { trigger, promptDigest, messageId, provenanceKind, provenanceKey, senderId, sessionKey },
+          sessionMsg
+        );
+
+        if (!newTurn) {
+          // Carry ledger, counters, pinned role, and any hold across the retry/failover.
+          if (incomingRunId) {
+            prevMeta.runIds.add(incomingRunId);
+            turnIdByRunId.set(incomingRunId, prevId);
+          }
+          prevMeta.ended = false;
+          if (!heldTurns.has(prevId)) {
+            prevMeta.lastActivityAt = now;
+          }
+          if (sessionKey) {
+            if (carriedTurnBySession.get(sessionKey) === prevId) {
+              carriedTurnBySession.delete(sessionKey);
+            }
+            if (carriedScheduledTurnBySession.get(sessionKey) === prevId) {
+              carriedScheduledTurnBySession.delete(sessionKey);
+            }
+            activeTurnBySession.set(sessionKey, prevId);
+            sessionByTurn.set(prevId, sessionKey);
+          }
+          return prevId;
+        }
+
+        endTurn(prevId);
+      }
     }
 
-    const prevId =
-      (sessionKey && (activeTurnBySession.get(sessionKey) || carriedTurnBySession.get(sessionKey))) ||
-      (incomingRunId && turnIdByRunId.get(incomingRunId));
-
-    if (prevId) {
-      const prevMeta = ensureTurnMeta(prevId, sessionKey, now);
-      if (incomingRunId && (prevId === incomingRunId || prevMeta.runIds.has(incomingRunId))) {
-        prevMeta.ended = false;
-        prevMeta.lastActivityAt = now;
-        if (sessionKey) {
-          carriedTurnBySession.delete(sessionKey);
-          activeTurnBySession.set(sessionKey, prevId);
-          sessionByTurn.set(prevId, sessionKey);
-        }
-        if (!roleByTurn.has(prevId)) {
-          const role = resolveRoleForNewTurn(i, i, sessionKey);
-          if (role) roleByTurn.set(prevId, role);
-        }
-        return prevId;
-      }
-
-      if (
-        sessionMsg &&
-        pendingUnboundMessage &&
-        sessionMsg.seq === pendingUnboundMessage.seq &&
-        sessionKey
-      ) {
-        userMessageBySession.set(sessionKey, sessionMsg);
-        pendingUnboundMessage = null;
-      }
-
-      const newTurn = isGenuineNewTurn(
-        prevMeta,
-        { trigger, promptDigest, messageId, provenanceKind, provenanceKey, senderId, sessionKey },
-        sessionMsg
+    if (canMatchUnbound && !sessionMsg) {
+      sessionMsg = consumeMatchingUnboundMessage(
+        sessionKey,
+        { messageId, promptDigest, chatId },
+        null
       );
-
-      if (!newTurn) {
-        // Carry ledger, counters, pinned role, and any hold across the retry/failover.
-        if (incomingRunId) {
-          prevMeta.runIds.add(incomingRunId);
-          turnIdByRunId.set(incomingRunId, prevId);
-        }
-        prevMeta.ended = false;
-        prevMeta.lastActivityAt = now;
-        if (sessionKey) {
-          carriedTurnBySession.delete(sessionKey);
-          activeTurnBySession.set(sessionKey, prevId);
-          sessionByTurn.set(prevId, sessionKey);
-        }
-        return prevId;
-      }
-
-      endTurn(prevId);
-    }
-
-    if (
-      sessionMsg &&
-      pendingUnboundMessage &&
-      sessionMsg.seq === pendingUnboundMessage.seq &&
-      sessionKey
-    ) {
-      userMessageBySession.set(sessionKey, sessionMsg);
-      pendingUnboundMessage = null;
     }
 
     const turnId = incomingRunId || `session:${sessionKey}`;
@@ -1413,6 +1614,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const meta = {
       turnId,
       sessionKey,
+      lane: /** @type {"user" | "scheduled"} */ (turnLane),
       runIds: new Set([turnId]),
       ended: false,
       endedWithError: false,
@@ -1429,7 +1631,11 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     if (sessionKey) {
       activeTurnBySession.set(sessionKey, turnId);
       sessionByTurn.set(turnId, sessionKey);
-      carriedTurnBySession.delete(sessionKey);
+      if (turnLane === "scheduled") {
+        carriedScheduledTurnBySession.delete(sessionKey);
+      } else {
+        carriedTurnBySession.delete(sessionKey);
+      }
     }
     const role = resolveRoleForNewTurn(i, i, sessionKey);
     if (role) roleByTurn.set(turnId, role);
@@ -1437,9 +1643,11 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
   }
 
   /**
-   * Handle agent_end: clean turns without a hold or error are freed immediately;
-   * held or errored/aborted runs remain carried on the session so retries cannot
-   * reset the budget or clear the hold.
+   * Handle agent_end: never frees the turn immediately because OpenClaw fires
+   * agent_end (with success:true) between automatic retries on the same runId.
+   * Instead marks the turn ended and carries it in its lane until a genuine new
+   * turn, TTL/cap pruning, gateway_stop, or explicit endTurn() cleans it up.
+   * Never refreshes lastActivityAt on a held turn.
    * @param {any} event
    * @param {any} context
    */
@@ -1448,11 +1656,14 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const ctxIn = isPlainObject(context) ? context : {};
     const now = nowFrom(ev, ctxIn);
     const sessionKey = resolveSessionKey(ev, ctxIn);
-    const explicitRun = (ev.turnId || ctxIn.turnId || ev.runId || ctxIn.runId);
+    const explicitRun = ev.turnId || ctxIn.turnId || ev.runId || ctxIn.runId;
     const turnId = isNonBlankString(explicitRun)
       ? canonicalizeTurnId(explicitRun)
       : sessionKey
-        ? activeTurnBySession.get(sessionKey) || carriedTurnBySession.get(sessionKey)
+        ? activeTurnBySession.get(sessionKey) ||
+          lastEndedTurnBySession.get(sessionKey) ||
+          carriedTurnBySession.get(sessionKey) ||
+          carriedScheduledTurnBySession.get(sessionKey)
         : undefined;
     if (!turnId) return;
 
@@ -1460,22 +1671,24 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       Boolean(ev.error) || ev.aborted === true || ev.success === false;
     const isHeld = heldTurns.has(turnId);
 
-    if (!isErrorOrAbort && !isHeld) {
-      endTurn(turnId);
-      return;
-    }
-
-    const meta = ensureTurnMeta(turnId, sessionKey, now);
+    const meta = ensureTurnMeta(turnId, sessionKey, now, { touchActivity: !isHeld });
     meta.ended = true;
     meta.endedWithError = isErrorOrAbort;
     meta.endedAt = now;
-    meta.lastActivityAt = now;
+    if (!isHeld) {
+      meta.lastActivityAt = now;
+    }
     const sid = sessionKey || sessionByTurn.get(turnId) || meta.sessionKey;
     if (sid) {
       if (activeTurnBySession.get(sid) === turnId) {
         activeTurnBySession.delete(sid);
       }
-      carriedTurnBySession.set(sid, turnId);
+      if (meta.lane === "scheduled") {
+        carriedScheduledTurnBySession.set(sid, turnId);
+      } else {
+        carriedTurnBySession.set(sid, turnId);
+      }
+      lastEndedTurnBySession.set(sid, turnId);
     }
   }
 
@@ -1594,9 +1807,16 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       parentToolCallId ||
       (turnId ? activeInvocationByTurn.get(turnId) : undefined);
 
+    const wasHeld = Boolean(turnId && heldTurns.has(turnId));
+    let meta;
     if (turnId) {
-      ensureTurnMeta(turnId, sessionKey, now);
-      if (sessionKey && !activeTurnBySession.has(sessionKey) && !carriedTurnBySession.has(sessionKey)) {
+      meta = ensureTurnMeta(turnId, sessionKey, now, { touchActivity: false });
+      if (
+        sessionKey &&
+        !activeTurnBySession.has(sessionKey) &&
+        !carriedTurnBySession.has(sessionKey) &&
+        !carriedScheduledTurnBySession.has(sessionKey)
+      ) {
         activeTurnBySession.set(sessionKey, turnId);
         sessionByTurn.set(turnId, sessionKey);
       }
@@ -1605,8 +1825,15 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       }
     }
 
-    const classification = classifyToolCall(toolName, params, cfg);
+    const toolKind =
+      (isNonBlankString(ev.toolKind) && ev.toolKind.trim()) ||
+      (isNonBlankString(ctxIn.toolKind) && ctxIn.toolKind.trim()) ||
+      undefined;
+    const classification = classifyToolCall(toolName, params, cfg, { toolKind });
     const held = turnId ? heldTurns.get(turnId) : undefined;
+
+    /** @type {{ decision: any, turnId: string | undefined, pageKey?: string, discoveryKey?: string }} */
+    let out;
 
     if (classification.category === "metered_side_effect") {
       if (held) {
@@ -1616,28 +1843,27 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
           role: effectiveRole,
           kind: KIND.REMOTE_READ,
         });
-        return {
+        out = {
           decision: { ...denied, blockedAction: classification.blockedAction },
           turnId,
         };
+      } else {
+        const decision = ledger.admit({
+          turnId,
+          role,
+          kind: KIND.REMOTE_READ,
+          nested,
+          invocationId,
+        });
+        recordDecision(turnId, role, decision);
+        out = {
+          decision: decision.allow
+            ? decision
+            : { ...decision, blockedAction: classification.blockedAction },
+          turnId,
+        };
       }
-      const decision = ledger.admit({
-        turnId,
-        role,
-        kind: KIND.REMOTE_READ,
-        nested,
-        invocationId,
-      });
-      recordDecision(turnId, role, decision);
-      return {
-        decision: decision.allow
-          ? decision
-          : { ...decision, blockedAction: classification.blockedAction },
-        turnId,
-      };
-    }
-
-    if (classification.category === "side_effect") {
+    } else if (classification.category === "side_effect") {
       if (held) {
         const effectiveRole = role || held.role || "unknown";
         const denied = ledger.admit({
@@ -1645,24 +1871,23 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
           role: effectiveRole,
           kind: KIND.REMOTE_READ,
         });
-        return {
+        out = {
           decision: { ...denied, blockedAction: classification.blockedAction },
           turnId,
         };
+      } else {
+        // Fail closed on missing/invalid limits for writes, messages, and handoffs too.
+        const check = ledger.admit({
+          turnId,
+          role,
+          kind: KIND.LOCAL,
+        });
+        out = {
+          decision: check.allow ? check : { ...check, blockedAction: classification.blockedAction },
+          turnId,
+        };
       }
-      // Fail closed on missing/invalid limits for writes, messages, and handoffs too.
-      const check = ledger.admit({
-        turnId,
-        role,
-        kind: KIND.LOCAL,
-      });
-      return {
-        decision: check.allow ? check : { ...check, blockedAction: classification.blockedAction },
-        turnId,
-      };
-    }
-
-    if (classification.category === "code_mode") {
+    } else if (classification.category === "code_mode") {
       if (held) {
         const effectiveRole = role || held.role || "unknown";
         const denied = ledger.admit({
@@ -1670,29 +1895,28 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
           role: effectiveRole,
           kind: KIND.REMOTE_READ,
         });
-        return {
+        out = {
           decision: recordDecision(turnId, effectiveRole, denied),
           turnId,
         };
+      } else {
+        const check = ledger.admit({
+          turnId,
+          role,
+          kind: KIND.LOCAL,
+        });
+        if (check.allow && turnId) {
+          const nextInvId =
+            (isNonBlankString(ev.invocationId) && ev.invocationId.trim()) ||
+            (isNonBlankString(ctxIn.invocationId) && ctxIn.invocationId.trim()) ||
+            toolCallId ||
+            undefined;
+          if (nextInvId) activeInvocationByTurn.set(turnId, nextInvId);
+        }
+        out = { decision: check, turnId };
       }
-      const check = ledger.admit({
-        turnId,
-        role,
-        kind: KIND.LOCAL,
-      });
-      if (check.allow && turnId) {
-        const nextInvId =
-          (isNonBlankString(ev.invocationId) && ev.invocationId.trim()) ||
-          (isNonBlankString(ctxIn.invocationId) && ctxIn.invocationId.trim()) ||
-          toolCallId ||
-          undefined;
-        if (nextInvId) activeInvocationByTurn.set(turnId, nextInvId);
-      }
-      return { decision: check, turnId };
-    }
-
-    if (classification.category === "local") {
-      return {
+    } else if (classification.category === "local") {
+      out = {
         decision: ledger.admit({
           turnId,
           role,
@@ -1702,9 +1926,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
         }),
         turnId,
       };
-    }
-
-    if (classification.category === "discovery") {
+    } else if (classification.category === "discovery") {
       const explicitKey = ev.discoveryKey !== undefined ? ev.discoveryKey : ctxIn.discoveryKey;
       const discoveryKey = deriveDiscoveryKey(toolName, params, explicitKey);
       const decision = ledger.admit({
@@ -1718,31 +1940,38 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       if (decision.allow && turnId && toolCallId && isNonBlankString(discoveryKey)) {
         inFlightRepeatKeys.set(toolCallId, { turnId, pageKey: undefined, discoveryKey, at: now });
       }
-      return {
+      out = {
         decision: recordDecision(turnId, role, decision),
         turnId,
         discoveryKey: isNonBlankString(discoveryKey) ? discoveryKey : undefined,
       };
+    } else {
+      const explicitPageKey = ev.pageKey !== undefined ? ev.pageKey : ctxIn.pageKey;
+      const pageKey = derivePageKey(toolName, params, explicitPageKey);
+      const decision = ledger.admit({
+        turnId,
+        role,
+        kind: KIND.REMOTE_READ,
+        pageKey,
+        nested,
+        invocationId,
+      });
+      if (decision.allow && turnId && toolCallId && isNonBlankString(pageKey)) {
+        inFlightRepeatKeys.set(toolCallId, { turnId, pageKey, discoveryKey: undefined, at: now });
+      }
+      out = {
+        decision: recordDecision(turnId, role, decision),
+        turnId,
+        pageKey: isNonBlankString(pageKey) ? pageKey : undefined,
+      };
     }
 
-    const explicitPageKey = ev.pageKey !== undefined ? ev.pageKey : ctxIn.pageKey;
-    const pageKey = derivePageKey(toolName, params, explicitPageKey);
-    const decision = ledger.admit({
-      turnId,
-      role,
-      kind: KIND.REMOTE_READ,
-      pageKey,
-      nested,
-      invocationId,
-    });
-    if (decision.allow && turnId && toolCallId && isNonBlankString(pageKey)) {
-      inFlightRepeatKeys.set(toolCallId, { turnId, pageKey, discoveryKey: undefined, at: now });
+    // Refresh idle activity only on allowed non-held calls or the initial hold transition.
+    // Denied calls on an already-held turn must never extend the hold TTL.
+    if (meta && turnId && !wasHeld && (out.decision.allow || heldTurns.has(turnId))) {
+      meta.lastActivityAt = now;
     }
-    return {
-      decision: recordDecision(turnId, role, decision),
-      turnId,
-      pageKey: isNonBlankString(pageKey) ? pageKey : undefined,
-    };
+    return out;
   }
 
   /**
