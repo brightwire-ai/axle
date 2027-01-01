@@ -91,4 +91,8 @@ got=$(psql -h "$tmp" -p 55439 -d "$db" -tAqc "select body from \"it's\" where id
 put_store lower.sql.gz "$tmp/lower.sql.gz"
 ! run_restore lower.sql.gz >"$tmp/lower.out" 2>&1 || fail "lower-case transaction statement must be refused"
 [ "$(kept)" = original ] || fail "refused dump touched the database: $(cat "$tmp/lower.out")"
+awk 'index($0, "scan.awk") && index($0, "<<'\''AWK'\''") { grab=1; next } grab && $0 == "AWK" { exit } grab { print }' \
+  "${CHART_DIR}/files/chat/restore.sh" > "$tmp/scan.awk"
+PGHOST="$tmp" PGPORT=55439 python3 "${CHART_DIR}/../../modules/planka/chart/tests/restore_precheck_fuzz.py" "$tmp/scan.awk" \
+  || fail "precheck fuzz disagreed with PostgreSQL"
 echo "PASS: $(basename "$0")"

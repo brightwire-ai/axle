@@ -22,12 +22,12 @@ dump="$restore_tmp/restore.dump"
 # comments may contain the same words as transaction statements.
 scan_restore_sql() {
   cat > "$restore_tmp/scan.awk" <<'AWK'
-# Scan restore SQL. Exit 0 when acceptable, 2 for a top-level transaction statement.
-# Client commands are neutralized by the restore guard when psql supports it.
+# Scan restore SQL. Exit 0 when acceptable, 2 for a top-level transaction
+# statement, 3 for a client command, 4 when the scan cannot finish.
 BEGIN {
   sq = 0; dq = 0; es = 0; dollar = ""; block = 0; copy = 0
   if (detect_meta == "") detect_meta = 0
-  scs = 1; atomic = 0; failed = 0
+  scs = 1; atomic = 0; failed = 0; brief = 0
   stmt = ""; raw = ""
 }
 function fail(code) { failed = code; exit code }
@@ -43,20 +43,19 @@ function txn(s) {
   if (s ~ /^PREPARE TRANSACTION( |$)/) return 1
   return 0
 }
-function note_atomic(s) {
-  if (s ~ /(^| )BEGIN ATOMIC$/) atomic++
+function maybe_brief(   s) {
+  if (brief || atomic) return
+  s = norm(stmt)
+  if (s ~ /^(INSERT|SELECT|UPDATE|DELETE|ALTER|DROP|GRANT|REVOKE|COMMENT|TRUNCATE|LOCK|ANALYZE|VACUUM|REINDEX|CLUSTER|REFRESH)( |$)/) brief = 1
 }
 function finish_stmt(   s, r) {
   s = norm(stmt)
   r = norm(raw)
-  stmt = ""; raw = ""
-  if (s == "") return
+  stmt = ""; raw = ""; brief = 0
+  if (s == "" && r == "") return
   if (atomic > 0) {
-    if (s == "END" || s ~ /^END /) {
-      atomic--
-      return
-    }
-    note_atomic(s)
+    if (s == "END" || s ~ /^END /) atomic--
+    else if (s ~ /(^| )BEGIN ATOMIC$/) atomic++
     return
   }
   if (txn(s)) fail(2)
@@ -66,11 +65,13 @@ function finish_stmt(   s, r) {
     else scs = 1
   }
   if (s ~ /^COPY / && s ~ / FROM STDIN( |$)/) copy = 1
-  note_atomic(s)
+  if (s ~ /(^| )BEGIN ATOMIC$/) atomic++
 }
 function chunk_append(text) {
+  if (brief) return
   stmt = stmt text
   raw = raw text
+  maybe_brief()
 }
 {
   line = $0
@@ -83,7 +84,6 @@ function chunk_append(text) {
   i = 1
   while (i <= n) {
     if (block) {
-      # Jump toward the next comment marker.
       rest = substr(line, i)
       a = index(rest, "*/")
       b = index(rest, "/*")
@@ -102,35 +102,57 @@ function chunk_append(text) {
     }
     if (sq) {
       c = substr(line, i, 1)
-      if ((es || !scs) && c == "\\") { raw = raw substr(line, i, 2); i += 2; continue }
-      if (c == "'") {
-        if (substr(line, i + 1, 1) == "'") { raw = raw "''"; i += 2; continue }
-        sq = 0; es = 0; raw = raw c; i++
+      if ((es || !scs) && c == "\\") {
+        if (!brief) raw = raw substr(line, i, 2)
+        i += 2
         continue
       }
-      # Jump to the next quote or escape.
+      if (c == "'") {
+        if (substr(line, i + 1, 1) == "'") {
+          if (!brief) raw = raw "''"
+          i += 2
+          continue
+        }
+        sq = 0; es = 0
+        if (!brief) raw = raw c
+        i++
+        continue
+      }
       rest = substr(line, i)
       q = index(rest, "'")
-      if ((es || !scs)) {
+      if (es || !scs) {
         bs = index(rest, "\\")
         if (bs > 0 && (q == 0 || bs < q)) {
-          raw = raw substr(rest, 1, bs)
-          i += bs
+          # Land on the backslash so the escape consumes it with the next character.
+          if (!brief) raw = raw substr(rest, 1, bs - 1)
+          i += bs - 1
           continue
         }
       }
-      if (q == 0) { raw = raw rest; i = n + 1; continue }
-      raw = raw substr(rest, 1, q - 1)
+      if (q == 0) {
+        if (!brief) raw = raw rest
+        i = n + 1
+        continue
+      }
+      if (!brief) raw = raw substr(rest, 1, q - 1)
       i += q - 1
       continue
     }
     if (dq) {
       rest = substr(line, i)
       q = index(rest, "\"")
-      if (q == 0) { raw = raw rest; i = n + 1; continue }
-      raw = raw substr(rest, 1, q)
+      if (q == 0) {
+        if (!brief) raw = raw rest
+        i = n + 1
+        continue
+      }
+      if (!brief) raw = raw substr(rest, 1, q)
       i += q
-      if (substr(line, i, 1) == "\"") { raw = raw "\""; i++; continue }
+      if (substr(line, i, 1) == "\"") {
+        if (!brief) raw = raw "\""
+        i++
+        continue
+      }
       dq = 0
       continue
     }
@@ -144,12 +166,16 @@ function chunk_append(text) {
       prev2 = (i > 2) ? substr(line, i - 2, 1) : ""
       es = ((prev == "E" || prev == "e") && prev2 !~ /[A-Za-z0-9_]/) ? 1 : 0
       sq = 1
-      stmt = stmt " "
-      raw = raw c
+      if (!brief) { stmt = stmt " "; raw = raw c }
       i++
       continue
     }
-    if (c == "\"") { dq = 1; stmt = stmt " "; raw = raw c; i++; continue }
+    if (c == "\"") {
+      dq = 1
+      if (!brief) { stmt = stmt " "; raw = raw c }
+      i++
+      continue
+    }
     if (c == "$") {
       tag = "$"
       j = i + 1
@@ -161,13 +187,12 @@ function chunk_append(text) {
       }
       if (j <= n && substr(line, j, 1) == "$") {
         dollar = tag "$"
-        stmt = stmt " "
+        if (!brief) stmt = stmt " "
         i = j + 1
         continue
       }
     }
     if (c == ";") { finish_stmt(); i++; continue }
-    # Append a run of ordinary characters in one step.
     rest = substr(line, i)
     cut = length(rest) + 1
     split("'\"$;/-\\", marks, "")
@@ -178,27 +203,60 @@ function chunk_append(text) {
     if (cut == 1) { chunk_append(c); i++; continue }
     chunk_append(substr(rest, 1, cut - 1))
     i += cut - 1
-    if (atomic == 0 && norm(stmt) ~ /(^| )BEGIN ATOMIC$/) atomic = 1
+    if (atomic == 0 && !brief && norm(stmt) ~ /(^| )BEGIN ATOMIC( |$)/) atomic = 1
   }
-  if (sq || dq || dollar != "" || block || atomic) { stmt = stmt " "; raw = raw " " }
+  if (sq || dq || dollar != "" || block || atomic) {
+    if (!brief) { stmt = stmt " "; raw = raw " " }
+  }
+  if (atomic == 0 && !brief && norm(stmt) ~ /(^| )BEGIN ATOMIC( |$)/) atomic = 1
 }
 END {
   if (failed) exit failed
-  if (copy || sq || dq || dollar != "" || block) fail(3)
+  if (copy || sq || dq || dollar != "" || block) fail(4)
   if (norm(stmt) != "" || norm(raw) != "") finish_stmt()
-  if (atomic) fail(3)
+  if (atomic) fail(4)
 }
 AWK
   awk -v detect_meta="${detect_meta:-0}" -f "$restore_tmp/scan.awk"
 }
 strip_dump_guards() {
   awk '
-    { sub(/\r$/, "") }
-    copy { print; if ($0 == "\\.") copy=0; next }
-    $0 ~ /^COPY .* FROM stdin;/ { copy=1; print; next }
-    $0 ~ /^\\restrict [^[:space:]]+$/ { next }
-    $0 ~ /^\\unrestrict [^[:space:]]+$/ { next }
-    { print }
+    function emit_pending(   i) {
+      if (held) { print held_line; held = 0 }
+      for (i = 1; i <= pending; i++) print saved[i]
+      pending = 0
+    }
+    {
+      text = $0
+      sub(/\r$/, "", text)
+      content = !(text ~ /^[[:space:]]*$/ || text ~ /^--/)
+      if (!started && content && text ~ /^\\restrict [^[:space:]]+$/) {
+        key = text
+        sub(/^\\restrict /, "", key)
+        started = 1
+        next
+      }
+      if (content) started = 1
+      if (held && content) emit_pending()
+      if (key != "" && content && text ~ /^\\unrestrict [^[:space:]]+$/) {
+        other = text
+        sub(/^\\unrestrict /, "", other)
+        if (other == key) {
+          held = 1
+          held_line = $0
+          pending = 0
+          next
+        }
+      }
+      if (held) { saved[++pending] = $0; next }
+      print
+    }
+    END {
+      if (held) {
+        # Trailing comments after the dump guard stay; the guard line itself does not.
+        for (i = 1; i <= pending; i++) print saved[i]
+      }
+    }
   ' "$1"
 }
 psql_has_restrict() {
@@ -215,6 +273,9 @@ refuse_restore_sql() {
   fi
   if [ "$status" -eq 3 ]; then
     log "ERROR: $RESTORE_OBJECT contains a client command restore does not accept"; exit 1
+  fi
+  if [ "$status" -eq 4 ]; then
+    log "ERROR: cannot scan $RESTORE_OBJECT"; exit 1
   fi
   log "ERROR: cannot scan $RESTORE_OBJECT"; exit 1
 }

@@ -201,6 +201,27 @@ got=$(psql -h "$tmp" -p 55434 -d "$db" -tAqc "select add1(1)")
 psql -h "$tmp" -p 55434 -d "$db" -v ON_ERROR_STOP=1 -c "DROP FUNCTION IF EXISTS add1(int);" >/dev/null
 [ ! -e /tmp/axle-restore-meta-ran ] || fail "mid-line client command ran"
 
+# Escaped strings and a stored guard-looking line must restore unchanged.
+psql -h "$tmp" -p 55434 -d "$db" -v ON_ERROR_STOP=1 >/dev/null <<SQL
+CREATE TABLE escape_t(body text);
+INSERT INTO escape_t VALUES (E'foo\\'bar'), (E'foo\\\\');
+INSERT INTO escape_t VALUES ('hello
+\\restrict abc
+world');
+ALTER TABLE escape_t OWNER TO ${app};
+SQL
+pg_dump -h "$tmp" -p 55434 -d "$db" --no-owner --no-privileges --format=plain | gzip > "$tmp/escape.sql.gz"
+put_store escape.sql.gz "$tmp/escape.sql.gz"
+run_restore escape.sql.gz >"$tmp/escape.out" 2>&1 || { cat "$tmp/escape.out"; fail "escaped-string dump must restore"; }
+got=$(psql -h "$tmp" -p 55434 -d "$db" -tAqc "select count(*) from escape_t where body like '%' || chr(92) || 'restrict abc' || '%'")
+[ "$got" = 1 ] || fail "stored guard-looking line changed: $got"
+psql -h "$tmp" -p 55434 -d "$db" -v ON_ERROR_STOP=1 -c "DROP TABLE escape_t;" >/dev/null
+
+awk 'index($0, "scan.awk") && index($0, "<<'\''AWK'\''") { grab=1; next } grab && $0 == "AWK" { exit } grab { print }' \
+  "${MODULE_DIR}/migrations/restore.sh" > "$tmp/scan.awk"
+PGHOST="$tmp" PGPORT=55434 python3 "${REPO_DIR}/modules/planka/chart/tests/restore_precheck_fuzz.py" "$tmp/scan.awk" \
+  || fail "precheck fuzz disagreed with PostgreSQL"
+
 # Concurrent restore-once runs restore the object once.
 {
   printf '%s\n' '--' '-- PostgreSQL database dump' '--'
