@@ -20,9 +20,26 @@ SAFE = [
     "-- COMMIT;\nSELECT 1;",
     "/* COMMIT; */ SELECT 1;",
     "CREATE TABLE fuzz_ok(id int);",
+    "SET standard_conforming_strings = on;",
+    "SELECT pg_catalog.set_config('search_path', '', false);",
 ]
 TXN = ["COMMIT;", "commit;", "BEGIN;", "ROLLBACK;", "END;", "SELECT 1; COMMIT;"]
 META = ["\\echo hi", "SELECT 1; \\! true"]
+SETTING = [
+    "SET standard_conforming_strings = off;",
+    "RESET standard_conforming_strings;",
+    "RESET ALL;",
+    "SET standard_conforming_strings TO DEFAULT;",
+    "SET LOCAL standard_conforming_strings = on;",
+    "SET SESSION standard_conforming_strings = off;",
+    'SET "standard_conforming_strings" = off;',
+    "SET /*c*/ standard_conforming_strings = off;",
+    "SELECT set_config('standard_conforming_strings', 'off', false);",
+    "SELECT pg_catalog.set_config('standard_conforming_strings', 'on', false);",
+    "SELECT set_config(name, 'off', false);",
+    "ALTER ROLE app SET standard_conforming_strings = off;",
+]
+GUARD = ["\\restrict abc\nCOMMIT;", "SELECT 1;\n\\unrestrict abc\nCOMMIT;"]
 
 
 def scan(sql, meta):
@@ -70,14 +87,18 @@ def main():
     failures = []
     for _ in range(40):
         parts = [rng.choice(SAFE) for _ in range(rng.randint(1, 3))]
-        kind = rng.choice(["safe", "txn", "meta"])
+        kind = rng.choice(["safe", "txn", "meta", "setting", "guard"])
         if kind == "txn":
             parts.append(rng.choice(TXN))
         elif kind == "meta":
             parts.append(rng.choice(META))
+        elif kind == "setting":
+            parts.append(rng.choice(SETTING))
+        elif kind == "guard":
+            parts.append(rng.choice(GUARD))
         sql = "\n".join(parts) + "\n"
         decision = scan(sql, 1 if kind == "meta" else 0)
-        committed = early_commit(sql) if kind != "meta" else False
+        committed = early_commit(sql) if kind not in ("meta", "guard") else False
         if committed and decision == 0:
             failures.append(f"accepted early commit: {sql!r}")
         if kind == "safe" and not committed and decision != 0:
@@ -86,6 +107,10 @@ def main():
             failures.append(f"accepted transaction statement: {sql!r}")
         if kind == "meta" and decision == 0:
             failures.append(f"accepted client command: {sql!r}")
+        if kind == "setting" and decision == 0:
+            failures.append(f"accepted setting change: {sql!r}")
+        if kind == "guard" and decision == 0:
+            failures.append(f"accepted leftover guard: {sql!r}")
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1

@@ -18,11 +18,12 @@ dump="$restore_tmp/restore.dump"
 scan_restore_sql() {
   cat > "$restore_tmp/scan.awk" <<'AWK'
 # Scan restore SQL. Exit 0 when acceptable, 2 for a top-level transaction
-# statement, 3 for a client command, 4 when the scan cannot finish.
+# statement, 3 for a client command, 4 when the scan cannot finish, 5 for a
+# statement that changes standard_conforming_strings, 6 for a leftover guard line.
 BEGIN {
   sq = 0; dq = 0; es = 0; dollar = ""; block = 0; copy = 0
   if (detect_meta == "") detect_meta = 0
-  scs = 1; atomic = 0; failed = 0; brief = 0
+  atomic = 0; failed = 0; brief = 0
   stmt = ""; raw = ""
 }
 function fail(code) { failed = code; exit code }
@@ -41,7 +42,7 @@ function txn(s) {
 function maybe_brief(   s) {
   if (brief || atomic) return
   s = norm(stmt)
-  if (s ~ /^(INSERT|SELECT|UPDATE|DELETE|ALTER|DROP|GRANT|REVOKE|COMMENT|TRUNCATE|LOCK|ANALYZE|VACUUM|REINDEX|CLUSTER|REFRESH)( |$)/) brief = 1
+  if (s ~ /^(INSERT|UPDATE|DELETE|DROP|GRANT|REVOKE|COMMENT|TRUNCATE|LOCK|ANALYZE|VACUUM|REINDEX|CLUSTER|REFRESH)( |$)/) brief = 1
 }
 function finish_stmt(   s, r) {
   s = norm(stmt)
@@ -54,13 +55,34 @@ function finish_stmt(   s, r) {
     return
   }
   if (txn(s)) fail(2)
-  gsub(/'/, "", r)
-  if (r ~ /^SET STANDARD_CONFORMING_STRINGS (=|TO) (ON|TRUE|1|OFF|FALSE|0)$/) {
-    if (r ~ /(OFF|FALSE|0)$/) scs = 0
-    else scs = 1
-  }
+  if (setting_change(s, r)) fail(5)
   if (s ~ /^COPY / && s ~ / FROM STDIN( |$)/) copy = 1
   if (s ~ /(^| )BEGIN ATOMIC$/) atomic++
+}
+
+function unwrap(s) {
+  gsub(/"/, "", s)
+  return norm(s)
+}
+function setting_change(s, r,   u, rest, arg) {
+  u = unwrap(r)
+  if (u ~ /^RESET( |$)/) return 1
+  if (u ~ /^SET( LOCAL| SESSION)? / && u ~ /STANDARD_CONFORMING_STRINGS/) {
+    if (norm(r) == "SET STANDARD_CONFORMING_STRINGS = ON") return 0
+    return 1
+  }
+  if (u ~ /^ALTER / && u ~ /STANDARD_CONFORMING_STRINGS/) return 1
+  if (s ~ /(^|[^A-Z0-9_])(PG_CATALOG\.)?SET_CONFIG( |$|\()/) {
+    rest = r
+    sub(/^.*[Ss][Ee][Tt]_[Cc][Oo][Nn][Ff][Ii][Gg][[:space:]]*\(/, "", rest)
+    sub(/^[[:space:]]+/, "", rest)
+    if (rest !~ /^'/) return 1
+    arg = rest
+    sub(/^'/, "", arg)
+    sub(/'.*$/, "", arg)
+    if (toupper(arg) == "STANDARD_CONFORMING_STRINGS") return 1
+  }
+  return 0
 }
 function chunk_append(text) {
   if (brief) return
@@ -74,6 +96,11 @@ function chunk_append(text) {
   if (copy) {
     if (line == "\\.") copy = 0
     next
+  }
+  if (!sq && !dq && dollar == "" && !block) {
+    guard = line
+    sub(/^[[:space:]]+/, "", guard)
+    if (guard ~ /^\\(un)?restrict([[:space:]]|$)/) fail(6)
   }
   n = length(line)
   i = 1
@@ -97,7 +124,7 @@ function chunk_append(text) {
     }
     if (sq) {
       c = substr(line, i, 1)
-      if ((es || !scs) && c == "\\") {
+      if (es && c == "\\") {
         if (!brief) raw = raw substr(line, i, 2)
         i += 2
         continue
@@ -115,7 +142,7 @@ function chunk_append(text) {
       }
       rest = substr(line, i)
       q = index(rest, "'")
-      if (es || !scs) {
+      if (es) {
         bs = index(rest, "\\")
         if (bs > 0 && (q == 0 || bs < q)) {
           # Land on the backslash so the escape consumes it with the next character.
@@ -272,6 +299,12 @@ refuse_restore_sql() {
   if [ "$status" -eq 4 ]; then
     log "ERROR: cannot scan $RESTORE_OBJECT"; exit 1
   fi
+  if [ "$status" -eq 5 ]; then
+    log "ERROR: $RESTORE_OBJECT changes standard_conforming_strings"; exit 1
+  fi
+  if [ "$status" -eq 6 ]; then
+    log "ERROR: $RESTORE_OBJECT has an unmatched guard line"; exit 1
+  fi
   log "ERROR: cannot scan $RESTORE_OBJECT"; exit 1
 }
 case "$RESTORE_OBJECT" in gs://*/*|az://*/*/*) ;; *) log "ERROR: RESTORE_OBJECT must be gs://<bucket>/<object> or az://<account>/<container>/<object>"; exit 1 ;; esac
@@ -327,6 +360,7 @@ before=$(psql -tAqc "select count(*) from information_schema.tables where table_
 log "tables before: $before; dropping public schema and replaying in one transaction"
 {
   if [ "${use_restrict:-0}" = 1 ]; then printf '\\restrict %s\n' "$restore_key"; fi
+  printf '%s\n' 'SET standard_conforming_strings = on;'
   printf '%s\n' 'DROP SCHEMA public CASCADE;' 'CREATE SCHEMA public;'
   cat "$sql"
   if [ "${use_restrict:-0}" = 1 ]; then printf '\\unrestrict %s\n' "$restore_key"; fi

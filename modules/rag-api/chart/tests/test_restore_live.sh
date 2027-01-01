@@ -182,6 +182,18 @@ reject_live block.sql.gz '/* c */ COMMIT;'
 reject_live second.sql.gz 'SELECT 1; COMMIT;'
 reject_live meta.sql.gz '\echo hi'
 reject_live midline.sql.gz 'SELECT 1; \! touch /tmp/axle-restore-meta-ran'
+reject_live scs-off.sql.gz 'SET standard_conforming_strings = off;'
+reject_live reset-scs.sql.gz 'RESET standard_conforming_strings;'
+reject_live reset-all.sql.gz 'RESET ALL;'
+reject_live set-default.sql.gz 'SET standard_conforming_strings TO DEFAULT;'
+reject_live set-local.sql.gz 'SET LOCAL standard_conforming_strings = on;'
+reject_live set-session.sql.gz 'SET SESSION standard_conforming_strings = off;'
+reject_live set-quoted.sql.gz 'SET "standard_conforming_strings" = off;'
+reject_live set-comment.sql.gz 'SET /*c*/ standard_conforming_strings = off;'
+reject_live set-config.sql.gz $'SELECT set_config(\'standard_conforming_strings\', \'off\', false);'
+reject_live set-config-dyn.sql.gz $'SELECT set_config(name, \'off\', false);'
+reject_live alter-scs.sql.gz 'ALTER ROLE app SET standard_conforming_strings = off;'
+reject_live leftover-guard.sql.gz $'SELECT 1;\n\\unrestrict abc\nCOMMIT;'
 
 # Guarded and sanitized dumps, including SQL-standard routine bodies, must restore.
 psql -h "$tmp" -p 55435 -d "$db" -v ON_ERROR_STOP=1 \
