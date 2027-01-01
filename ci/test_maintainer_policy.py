@@ -444,6 +444,103 @@ class Fixtures(unittest.TestCase):
                 findings,
             )
 
+    def test_testbed_skill_retain_verify_testbed_on_pass_or_fail_fails(self):
+        coord = lint._read(ROOT, lint.COORDINATION_PROTOCOL)
+        skill = lint._read(ROOT, lint.TESTBED_SKILL)
+        broken_pass = skill.replace(
+            "- **`PASS`:** removes `verify:testbed` and `verify:failed`.",
+            "- **`PASS`:** retain `verify:testbed` and remove `verify:failed`.",
+            1,
+        )
+        pass_findings = lint.lint_texts(
+            self.md,
+            self.yml,
+            self.lease,
+            coordination_protocol=coord,
+            testbed_skill=broken_pass,
+        )
+        self.assertTrue(
+            any(lint.TESTBED_SKILL in item for item in pass_findings),
+            pass_findings,
+        )
+
+        broken_fail = skill.replace(
+            "removes `verify:testbed` and `awaiting:reporter`",
+            "retains `verify:testbed` and removes `awaiting:reporter`",
+            1,
+        )
+        fail_findings = lint.lint_texts(
+            self.md,
+            self.yml,
+            self.lease,
+            coordination_protocol=coord,
+            testbed_skill=broken_fail,
+        )
+        self.assertTrue(
+            any(lint.TESTBED_SKILL in item for item in fail_findings),
+            fail_findings,
+        )
+
+    def test_coordination_protocol_label_table_and_refs_drift_fails(self):
+        coord = lint._read(ROOT, lint.COORDINATION_PROTOCOL)
+        skill = lint._read(ROOT, lint.TESTBED_SKILL)
+
+        broken_pass = coord.replace(
+            "| `hub-verify: PASS` | Remove `verify:testbed` and `verify:failed`. |",
+            "| `hub-verify: PASS` | Leave `verify:testbed` in place. |",
+            1,
+        )
+        pass_findings = lint.lint_texts(
+            self.md,
+            self.yml,
+            self.lease,
+            coordination_protocol=broken_pass,
+            testbed_skill=skill,
+        )
+        self.assertTrue(
+            any(
+                lint.COORDINATION_PROTOCOL in item and "PASS" in item
+                for item in pass_findings
+            ),
+            pass_findings,
+        )
+
+        broken_fail = coord.replace(
+            "| `hub-verify: FAIL` | Add `verify:failed` and `awaiting:maintainer` (remove `awaiting:reporter` if present). Remove `verify:testbed`. |",
+            "| `hub-verify: FAIL` | Add `verify:failed`. Leave `verify:testbed` in place. |",
+            1,
+        )
+        fail_findings = lint.lint_texts(
+            self.md,
+            self.yml,
+            self.lease,
+            coordination_protocol=broken_fail,
+            testbed_skill=skill,
+        )
+        self.assertTrue(
+            any(
+                lint.COORDINATION_PROTOCOL in item and "FAIL" in item
+                for item in fail_findings
+            ),
+            fail_findings,
+        )
+
+        broken_refs = coord.replace("Refs #", "Link #")
+        refs_findings = lint.lint_texts(
+            self.md,
+            self.yml,
+            self.lease,
+            coordination_protocol=broken_refs,
+            testbed_skill=skill,
+        )
+        self.assertTrue(
+            any(
+                lint.COORDINATION_PROTOCOL in item and "Refs #" in item
+                for item in refs_findings
+            ),
+            refs_findings,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,9 +24,9 @@ Tool-specific startup checklists, credential helpers, and runbooks live under [`
    - Record exact commands run and pass/fail counts in the PR body (SF-P1 `sf-evidence`).
 4. **Branch, commit, and draft PR hygiene.**
    - Sign off every commit: `git commit -s` (required `DCO sign-off` check).
-   - Never merge `main` into the PR branch and never force-push. On conflict, cut a fresh signed-off branch from `origin/main`, open a new draft PR linking the old one, and let `main` close the superseded draft.
+   - Never merge `main` into the PR branch and never force-push. On conflict, cut a fresh signed-off branch from the public `brightwire-ai/axle.git` `main` remote (check `git remote -v`), open a new draft PR linking the old one, and let `main` close the superseded draft.
    - Push only via the worker's scoped token or `tools/maintainers/axle-git-credential-helper.mjs` — never a personal access token or owner account.
-   - Open a **draft** PR quoting the issue link, acceptance criteria, `VERIFY` proof, and blast-radius notes, post a concise handoff comment on the issue, and stop.
+   - Open a **draft** PR quoting the issue link (use **`Refs #<N>`**, not `Closes`/`Fixes`/`Resolves`, when the issue requires post-merge `verify:testbed` live verification), acceptance criteria, `VERIFY` proof, blast-radius notes, and any `Validation Spec` link under `## Issue handoff`; post a concise handoff comment on the issue and stop.
 
 ## Hard Boundaries
 

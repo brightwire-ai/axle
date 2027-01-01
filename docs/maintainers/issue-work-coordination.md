@@ -46,7 +46,7 @@ Standing merge classes and decision rights stay in [policy.md](policy.md) and [`
      - expired 4-hour leases (`expired-lease`),
      - `agent:running` issues with no PR after 2 hours (`no-pull-request`) or no commit after 3 hours (`no-commit`),
      - `## Stopped` / ready / merged / closed PRs still labeled `agent:running` (`finished-still-labeled`, `pull-request-moved`),
-     - failing CI, merge conflicts (fresh signed-off branch from `origin/main` per [AGENTS.md](../../AGENTS.md)), and merged PRs whose issue was never closed.
+     - failing CI, merge conflicts (fresh signed-off branch from the public `brightwire-ai/axle.git` `main` remote per [AGENTS.md](../../AGENTS.md)), and merged PRs whose issue was never closed.
 4. **Verified closure:** Close an issue only after the fixing PR is merged **and** acceptance criteria are verified on the merged build/testbed (or explicitly documented as covered by deterministic CI when no live deployment check applies). Residual work becomes a new linked issue rather than reopening scope silently.
 5. **Post-merge testbed verification (Hub Admin Agent lane):** GitHub stays canonical for the `verify:testbed` queue, the `Validation Spec`, and the `hub-verify: PASS` or `hub-verify: FAIL` comment. The testbed Hub Admin Agent is the single serialized cluster operator. General maintainers do not adopt releases or hold write Testbed MCP tokens ([testbed hub verification plan](testbed-hub-verification-plan.md), [coordination protocol](coordination-protocol.md#testbed-verification)).
 

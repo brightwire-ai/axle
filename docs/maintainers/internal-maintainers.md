@@ -40,6 +40,13 @@ Because the Maintenance Spoke handles routine single-card issues, extra subscrip
 5. **Idle-Quota Quality Sweeps**
    - Add missing unit/chart/repro tests, perform targeted security/edge-case interrogation (`AGENTS.md` Interrogate playbook), and open small draft PRs fixing doc-vs-code drift.
 
+## Owner-Paired Interactive Sessions
+
+An **owner-paired interactive session** is a live session directed directly by an authorized human owner (for example, asking an assistant to resolve or fix `#<N>`). It is distinct from a headless dispatched [`coding-worker`](spoke/coding-worker.md) session (which works from a Planka card and MCP `agent_profile` grant and stops at a forced-draft PR).
+
+- **Default completion boundary:** Complete the full issue-to-handoff loop — public-remote preflight (`brightwire-ai/axle.git`), failing repro test, minimal fix, local lint/tests, DCO-signed commit (`git commit -s`), push to `brightwire-ai/axle`, open a PR with `Refs #<N>` (when live testbed verification is needed) and complete SF-P1 verification evidence, post a public-safe `## Validation Spec` comment on the issue when live testbed verification applies, and check initial CI status. Do not stop at uncommitted local edits waiting to be asked.
+- **Hard pause boundary:** Never merge the pull request, approve as a bot, tag a release, force-push, or mutate a live hub or fleet repository unless explicitly authorized through the normal governance path.
+
 ## Coordination & Hygiene Rules
 
 1. **Prevent collisions with `main`:** Check live GitHub `maintainer:<name>` claims, open PRs, and active cards before starting work. Claim unclaimed issues with `maintainer:<name>` (4-hour lease; [`multi-maintainer.md`](multi-maintainer.md)).

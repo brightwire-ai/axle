@@ -17,6 +17,15 @@ Run `make lint test`. `make lint` is blocking in CI. `make test` runs `test-char
 - Sign off every commit: `git commit -s`. The required `DCO sign-off` check fails any non-merge commit whose author is a person and that has no matching `Signed-off-by` (see [CONTRIBUTING.md](CONTRIBUTING.md)). This holds for an agent that commits under a person's Git identity, and for a fixup commit added to someone else's pull request.
 - Do not merge `main` into a pull request branch to bring it up to date. The merge queue tests the pull request on top of `main`. Rebase only when the branch has a conflict.
 
+## Done checklist (issue to testbed handoff)
+
+1. **Public-remote preflight:** Run `git remote -v` and identify the remote pointing to `brightwire-ai/axle.git` (typically `origin`, or `axle` in multi-remote worktrees; never fetch from or push to a non-public remote). Always `git fetch <public-remote> main` and cut a fresh branch from `<public-remote>/main`.
+2. **Implement and verify:** Write the failing repro first, apply the minimal fix, and run `make lint` plus the affected test suites (or `make test`).
+3. **Commit and push:** Sign off every commit (`git commit -s`), never merge `main` into the PR branch, never force-push, and push to `<public-remote>`.
+4. **Open the pull request:** Fill in `## What changed for users`, `## Verification evidence`, and `## Issue handoff`. For any issue that requires post-merge live testbed verification (`verify:testbed`), link it with **`Refs #<N>`** — never `Closes #<N>`, `Fixes #<N>`, or `Resolves #<N>`, because auto-closing on merge hides the issue from the testbed hub's open-issue `verify:testbed` poll.
+5. **Post a `Validation Spec`:** When acceptance criteria require live testbed verification, post a public-safe `## Validation Spec` comment on the issue (using `target-commit: pending-merge` and `target-release: pending-publish` pre-merge; format in [`docs/maintainers/coordination-protocol.md`](docs/maintainers/coordination-protocol.md#validation-spec)) and link it from the PR's `## Issue handoff` section.
+6. **Owner-paired vs. dispatched runs:** In an **owner-paired interactive session** (when the owner directly asks an assistant to resolve or fix an issue), complete steps 1–5 through PR creation, `Validation Spec`, and initial CI check, then pause before merging, tagging a release, or mutating any live hub or fleet repository (see [`docs/maintainers/internal-maintainers.md`](docs/maintainers/internal-maintainers.md#owner-paired-interactive-sessions)). Headless dispatched coding agents open a **draft** PR and stop per [`docs/maintainers/spoke/coding-worker.md`](docs/maintainers/spoke/coding-worker.md).
+
 ## Playbooks
 
 ### Bug fix

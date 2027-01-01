@@ -32,6 +32,8 @@ LABELS_YML = ".github/labels.yml"
 PLAN_PAGE = "docs/maintainers/testbed-hub-verification-plan.md"
 MAINTAINERS_README = "docs/maintainers/README.md"
 DOCS_README = "docs/README.md"
+COORDINATION_PROTOCOL = "docs/maintainers/coordination-protocol.md"
+TESTBED_SKILL = "docs/skills/hub-admin/testbed-verification/SKILL.md"
 
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 H3_RE = re.compile(r"^### `([a-z0-9]+(?:-[a-z0-9]+)*)`\s*$")
@@ -323,6 +325,8 @@ def lint_texts(
     plan_page: str | None = None,
     maintainers_readme: str | None = None,
     docs_readme: str | None = None,
+    coordination_protocol: str | None = None,
+    testbed_skill: str | None = None,
 ) -> list[str]:
     findings: list[str] = []
     try:
@@ -591,6 +595,67 @@ def lint_texts(
         findings.append(f"{MAINTAINERS_README}: must link {plan_name}")
     if docs_readme is not None and plan_name not in docs_readme:
         findings.append(f"{DOCS_README}: must link {plan_name}")
+
+    if testbed_skill is not None:
+        if "retain `verify:testbed`" in testbed_skill.lower():
+            findings.append(f"{TESTBED_SKILL}: must not say to retain `verify:testbed`")
+        skill_lines = testbed_skill.splitlines()
+        pass_line = next((line for line in skill_lines if "**`PASS`:**" in line), "")
+        fail_line = next((line for line in skill_lines if "**`FAIL`:**" in line), "")
+        blocked_line = next(
+            (line for line in skill_lines if "**`BLOCKED`:**" in line), ""
+        )
+        if "removes `verify:testbed`" not in pass_line:
+            findings.append(
+                f"{TESTBED_SKILL}: PASS must say it removes `verify:testbed`"
+            )
+        if (
+            "removes `verify:testbed`" not in fail_line
+            or "adds `verify:failed`" not in fail_line
+        ):
+            findings.append(
+                f"{TESTBED_SKILL}: FAIL must add `verify:failed` and remove `verify:testbed`"
+            )
+        if "`verify:testbed` stays" not in blocked_line:
+            findings.append(
+                f"{TESTBED_SKILL}: BLOCKED must state that `verify:testbed` stays"
+            )
+
+    if coordination_protocol is not None:
+        coord_lines = coordination_protocol.splitlines()
+        pass_row = next(
+            (line for line in coord_lines if "| `hub-verify: PASS` |" in line), ""
+        )
+        fail_row = next(
+            (line for line in coord_lines if "| `hub-verify: FAIL` |" in line), ""
+        )
+        blocked_row = next(
+            (
+                line
+                for line in coord_lines
+                if "| `hub-verify: BLOCKED` / `blocked` |" in line
+            ),
+            "",
+        )
+        if "Remove `verify:testbed`" not in pass_row:
+            findings.append(
+                f"{COORDINATION_PROTOCOL}: hub-verify: PASS row must remove `verify:testbed`"
+            )
+        if (
+            "Remove `verify:testbed`" not in fail_row
+            or "`verify:failed`" not in fail_row
+        ):
+            findings.append(
+                f"{COORDINATION_PROTOCOL}: hub-verify: FAIL row must add `verify:failed` and remove `verify:testbed`"
+            )
+        if "Leave `verify:testbed` in place" not in blocked_row:
+            findings.append(
+                f"{COORDINATION_PROTOCOL}: hub-verify: BLOCKED row must leave `verify:testbed` in place"
+            )
+        if "Refs #" not in coordination_protocol:
+            findings.append(
+                f"{COORDINATION_PROTOCOL}: must document `Refs #<N>` for `verify:testbed` issues"
+            )
     return findings
 
 
@@ -618,12 +683,22 @@ def lint(root: str) -> list[str]:
     )
     docs_readme_path = os.path.join(root, DOCS_README)
     docs_readme = _read(root, DOCS_README) if os.path.isfile(docs_readme_path) else None
+    coord_path = os.path.join(root, COORDINATION_PROTOCOL)
+    coordination_protocol = (
+        _read(root, COORDINATION_PROTOCOL) if os.path.isfile(coord_path) else None
+    )
+    skill_path = os.path.join(root, TESTBED_SKILL)
+    testbed_skill = _read(root, TESTBED_SKILL) if os.path.isfile(skill_path) else None
     if labels is None:
         findings.append(f"{LABELS_YML}: missing")
     if maintainers_readme is None:
         findings.append(f"{MAINTAINERS_README}: missing")
     if docs_readme is None:
         findings.append(f"{DOCS_README}: missing")
+    if coordination_protocol is None:
+        findings.append(f"{COORDINATION_PROTOCOL}: missing")
+    if testbed_skill is None:
+        findings.append(f"{TESTBED_SKILL}: missing")
     if findings:
         return findings
     return lint_texts(
@@ -634,6 +709,8 @@ def lint(root: str) -> list[str]:
         plan,
         maintainers_readme,
         docs_readme,
+        coordination_protocol,
+        testbed_skill,
     )
 
 

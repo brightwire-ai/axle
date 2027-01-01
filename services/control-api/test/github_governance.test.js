@@ -385,6 +385,7 @@ test('#2325: generated .github/maintainer-policy.yml strictly passes ci/maintain
   try {
     mkdirSync(join(work, '.github'), { recursive: true });
     mkdirSync(join(work, 'docs/maintainers'), { recursive: true });
+    mkdirSync(join(work, 'docs/skills/hub-admin/testbed-verification'), { recursive: true });
     writeFileSync(join(work, '.github/maintainer-policy.yml'), edited.yaml, 'utf8');
     copyFileSync(
       join(REPO_ROOT, 'docs/maintainers/policy.md'),
@@ -404,6 +405,14 @@ test('#2325: generated .github/maintainer-policy.yml strictly passes ci/maintain
       join(work, 'docs/maintainers/README.md'),
     );
     copyFileSync(join(REPO_ROOT, 'docs/README.md'), join(work, 'docs/README.md'));
+    copyFileSync(
+      join(REPO_ROOT, 'docs/maintainers/coordination-protocol.md'),
+      join(work, 'docs/maintainers/coordination-protocol.md'),
+    );
+    copyFileSync(
+      join(REPO_ROOT, 'docs/skills/hub-admin/testbed-verification/SKILL.md'),
+      join(work, 'docs/skills/hub-admin/testbed-verification/SKILL.md'),
+    );
     const pythonBin = ['python3', '/usr/bin/python3'].find((bin) => {
       try {
         execFileSync(bin, ['-c', 'import yaml, jsonschema'], { stdio: 'ignore' });
