@@ -183,6 +183,123 @@ async function readRegularFile(realFile, maxBytes) {
   }
 }
 
+async function descriptorPath(fh, st) {
+  let realFile;
+  try {
+    realFile = await fsp.realpath(`/proc/self/fd/${fh.fd}`);
+  } catch {
+    throw new HandoffError("That file is not available.");
+  }
+  let lst;
+  try {
+    lst = await fsp.lstat(realFile);
+  } catch {
+    throw new HandoffError("That file is not available.");
+  }
+  if (lst.dev !== st.dev || lst.ino !== st.ino) throw new HandoffError("That file is not available.");
+  return realFile;
+}
+
+async function readOpenedFile(fh, st, maxBytes) {
+  if (!st.isFile() || st.nlink !== 1) throw new HandoffError("That file is not available.");
+  if (st.size <= 0 || st.size > maxBytes) throw new HandoffError("That file is empty or larger than 8 MiB.");
+  const buf = Buffer.alloc(st.size);
+  const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+  if (bytesRead !== buf.length) throw new HandoffError("That file is not available.");
+  const again = await fh.stat();
+  if (!again.isFile() || again.nlink !== 1 || again.size !== st.size || again.dev !== st.dev || again.ino !== st.ino) {
+    throw new HandoffError("That file is not available.");
+  }
+  return buf;
+}
+
+function mediaSeatSidecar(realFile) {
+  return `${realFile}.seat`;
+}
+
+async function readMediaSeat(realFile) {
+  const sidecar = mediaSeatSidecar(realFile);
+  let lst;
+  try {
+    lst = await fsp.lstat(sidecar);
+  } catch (err) {
+    if (err && err.code === "ENOENT") return null;
+    throw new HandoffError("That file is not available.");
+  }
+  if (!lst.isFile() || lst.isSymbolicLink() || lst.nlink !== 1 || lst.size <= 0 || lst.size > 64) {
+    throw new HandoffError("That file is not available.");
+  }
+  let fh;
+  try {
+    fh = await fsp.open(sidecar, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  } catch {
+    throw new HandoffError("That file is not available.");
+  }
+  try {
+    const again = await fh.stat();
+    if (!again.isFile() || again.nlink !== 1 || again.size !== lst.size) {
+      throw new HandoffError("That file is not available.");
+    }
+    const buf = Buffer.alloc(again.size);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    if (bytesRead !== buf.length) throw new HandoffError("That file is not available.");
+    const id = buf.toString("utf8").trim();
+    if (!SEAT_ID_RE.test(id)) throw new HandoffError("That file is not available.");
+    return id;
+  } finally {
+    await fh.close();
+  }
+}
+
+function derivedMediaSeat(realFile, roots, opts) {
+  const roster = new Set(rosterIdsOf(opts));
+  for (const root of roots) {
+    if (!root || !isInside(root, realFile)) continue;
+    const first = path.relative(root, realFile).split(path.sep)[0];
+    if (SEAT_ID_RE.test(first) && roster.has(first)) return first;
+  }
+  return null;
+}
+
+async function recordMediaSeat(realFile, agentId) {
+  const sidecar = mediaSeatSidecar(realFile);
+  try {
+    const fh = await fsp.open(
+      sidecar,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW,
+      0o640,
+    );
+    try {
+      await fh.writeFile(`${agentId}\n`);
+    } finally {
+      await fh.close();
+    }
+    return agentId;
+  } catch (err) {
+    if (err && err.code === "EEXIST") return readMediaSeat(realFile);
+    throw new HandoffError("That file is not available.");
+  }
+}
+
+async function assertMediaSeat(realFile, opts) {
+  const browser = await realOrNull(path.join(opts.stateDir, "media", "browser"));
+  const outbound = await realOrNull(path.join(opts.stateDir, "media", "outbound"));
+  const derived = derivedMediaSeat(realFile, [browser, outbound], opts);
+  const recorded = await readMediaSeat(realFile);
+  if (derived && recorded && derived !== recorded) throw new HandoffError("That file is not available.");
+  let owner = recorded || derived;
+  if (!owner) owner = await recordMediaSeat(realFile, opts.agentId);
+  if (!owner || owner !== opts.agentId) throw new HandoffError("That file is not available.");
+}
+
+function handleCallerAllowed(record, callerId) {
+  if (typeof callerId !== "string" || !SEAT_ID_RE.test(callerId)) return false;
+  if (!record || typeof record.agentId !== "string" || !SEAT_ID_RE.test(record.agentId)) return false;
+  if (record.agentId === callerId) return true;
+  // The parent conversation delivers a handle the producing seat published.
+  return callerId === "main";
+}
+
 async function assertAllowedSource(realFile, opts) {
   const stateDir = opts.stateDir;
   const artifacts = await realOrNull(outboxDir(stateDir));
@@ -254,26 +371,38 @@ async function publishFile(opts) {
   if (!source || source.length > 4096 || source.includes("\0")) throw new HandoffError("That file is not available.");
   if (HANDLE_RE.test(source)) throw new HandoffError("Pass the file in your work area. A handle is already published.");
   if (!opts.agentId || typeof opts.agentId !== "string") throw new HandoffError("This call is not tied to a persona.");
-  let realFile;
+  const maxBytes = opts.maxBytes || MAX_BYTES;
+  let fh;
   try {
-    realFile = await fsp.realpath(source);
+    fh = await fsp.open(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   } catch {
     throw new HandoffError("That file is not available.");
   }
-  await assertAllowedSource(realFile, opts);
-  const ext = path.extname(realFile).toLowerCase();
-  if (!ALLOWED_EXT.has(ext)) throw new HandoffError("That file type cannot be handed off.");
-  const bytes = await readRegularFile(realFile, opts.maxBytes || MAX_BYTES);
-  const dim = ext === ".png" ? pngDimensions(bytes) : null;
-  const saved = await writeArtifact(opts.stateDir, bytes, ext, {
-    name: displayName(opts.displayName, realFile),
-    mime: MIME[ext],
-    agentId: opts.agentId,
-    width: dim ? dim.width : null,
-    height: dim ? dim.height : null,
-    createdAt: opts.now || Date.now(),
-  });
-  return publicRecord(saved.record, saved.handle);
+  try {
+    const st = await fh.stat();
+    if (!st.isFile() || st.nlink !== 1) throw new HandoffError("That file is not available.");
+    if (st.size <= 0 || st.size > maxBytes) throw new HandoffError("That file is empty or larger than 8 MiB.");
+    const realFile = await descriptorPath(fh, st);
+    const kind = await assertAllowedSource(realFile, opts);
+    if (kind === "media") await assertMediaSeat(realFile, opts);
+    const checked = await descriptorPath(fh, st);
+    if (checked !== realFile) throw new HandoffError("That file is not available.");
+    const ext = path.extname(realFile).toLowerCase();
+    if (!ALLOWED_EXT.has(ext)) throw new HandoffError("That file type cannot be handed off.");
+    const bytes = await readOpenedFile(fh, st, maxBytes);
+    const dim = ext === ".png" ? pngDimensions(bytes) : null;
+    const saved = await writeArtifact(opts.stateDir, bytes, ext, {
+      name: displayName(opts.displayName, realFile),
+      mime: MIME[ext],
+      agentId: opts.agentId,
+      width: dim ? dim.width : null,
+      height: dim ? dim.height : null,
+      createdAt: opts.now || Date.now(),
+    });
+    return publicRecord(saved.record, saved.handle);
+  } finally {
+    await fh.close();
+  }
 }
 
 async function publishBytes(opts) {
@@ -306,7 +435,7 @@ function publicRecord(record, handle) {
   };
 }
 
-async function resolveHandle(stateDir, handle, now = Date.now()) {
+async function resolveHandle(stateDir, handle, now = Date.now(), callerId) {
   const id = handleId(typeof handle === "string" ? handle.trim() : "");
   if (!id) return null;
   const dir = await realOrNull(outboxDir(stateDir));
@@ -319,6 +448,7 @@ async function resolveHandle(stateDir, handle, now = Date.now()) {
     return null;
   }
   if (!record || record.id !== id || typeof record.ext !== "string" || !ALLOWED_EXT.has(record.ext)) return null;
+  if (!handleCallerAllowed(record, callerId)) return null;
   if (!Number.isFinite(record.createdAt) || now - record.createdAt > TTL_MS || record.createdAt > now + 60_000) return null;
   const filePath = path.join(dir, `${id}${record.ext}`);
   let realFile;
@@ -333,14 +463,14 @@ async function resolveHandle(stateDir, handle, now = Date.now()) {
   return { handle: `axle-artifact:${id}`, filePath: realFile, bytes, record };
 }
 
-async function rewriteMessage(params, stateDir, now) {
+async function rewriteMessage(params, stateDir, now, callerId) {
   const next = { ...params };
   let changed = false;
   for (const key of MESSAGE_KEYS) {
     if (typeof next[key] !== "string") continue;
     const token = next[key].trim();
     if (!HANDLE_RE.test(token)) continue;
-    const resolved = await resolveHandle(stateDir, token, now);
+    const resolved = await resolveHandle(stateDir, token, now, callerId);
     if (!resolved) throw new HandoffError("That artifact handle is unknown or expired. Publish the file again.");
     next[key] = resolved.filePath;
     changed = true;
@@ -349,7 +479,7 @@ async function rewriteMessage(params, stateDir, now) {
     const urls = [];
     for (const item of next.mediaUrls) {
       if (typeof item === "string" && HANDLE_RE.test(item.trim())) {
-        const resolved = await resolveHandle(stateDir, item.trim(), now);
+        const resolved = await resolveHandle(stateDir, item.trim(), now, callerId);
         if (!resolved) throw new HandoffError("That artifact handle is unknown or expired. Publish the file again.");
         urls.push(resolved.filePath);
         changed = true;
@@ -360,10 +490,10 @@ async function rewriteMessage(params, stateDir, now) {
   return changed ? next : null;
 }
 
-async function rewriteUpload(params, stateDir, now) {
+async function rewriteUpload(params, stateDir, now, callerId) {
   const raw = typeof params.content_base64 === "string" ? params.content_base64.trim() : "";
   if (!HANDLE_RE.test(raw)) return null;
-  const resolved = await resolveHandle(stateDir, raw, now);
+  const resolved = await resolveHandle(stateDir, raw, now, callerId);
   if (!resolved) throw new HandoffError("That artifact handle is unknown or expired. Publish the file again.");
   return { ...params, content_base64: resolved.bytes.toString("base64") };
 }
@@ -430,7 +560,7 @@ async function rewriteOffice(params, opts) {
       throw new HandoffError("PowerPoint files from office_document_save do not take image lines. Call artifact_office_package with format pptx and this handle, then upload that new handle with sharepoint_upload_file.");
     }
     if (format !== "docx") throw new HandoffError("Only a Word document can embed an artifact image line.");
-    const resolved = await resolveHandle(opts.stateDir, match[1], opts.now);
+    const resolved = await resolveHandle(opts.stateDir, match[1], opts.now, opts.agentId);
     if (!resolved) throw new HandoffError("That artifact handle is unknown or expired. Publish the file again.");
     if (!pngDimensions(resolved.bytes)) throw new HandoffError("Only a PNG artifact can be embedded.");
     const rel = await stageDiagram(opts, resolved.bytes, handleId(match[1]));
@@ -443,8 +573,8 @@ async function rewriteOffice(params, opts) {
 async function rewriteToolParams(toolName, params, opts) {
   const name = String(toolName || "");
   const body = params && typeof params === "object" ? params : {};
-  if (MESSAGE_TOOLS.has(name)) return rewriteMessage(body, opts.stateDir, opts.now);
-  if (UPLOAD_TOOLS.has(name)) return rewriteUpload(body, opts.stateDir, opts.now);
+  if (MESSAGE_TOOLS.has(name)) return rewriteMessage(body, opts.stateDir, opts.now, opts.agentId);
+  if (UPLOAD_TOOLS.has(name)) return rewriteUpload(body, opts.stateDir, opts.now, opts.agentId);
   if (OFFICE_TOOLS.has(name)) return rewriteOffice(body, opts);
   return null;
 }
@@ -452,7 +582,7 @@ async function rewriteToolParams(toolName, params, opts) {
 async function officeFromHandle(opts) {
   const format = opts.format;
   if (format !== "docx" && format !== "pptx") throw new HandoffError("format must be docx or pptx");
-  const resolved = await resolveHandle(opts.stateDir, opts.handle, opts.now);
+  const resolved = await resolveHandle(opts.stateDir, opts.handle, opts.now, opts.agentId);
   if (!resolved) throw new HandoffError("That artifact handle is unknown or expired. Publish the file again.");
   const dim = pngDimensions(resolved.bytes);
   if (!dim) throw new HandoffError("Only a PNG artifact can be embedded.");
