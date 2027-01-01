@@ -4,7 +4,7 @@ Generic poller for an Axle mention responder that pulls work instead of receivin
 
 Tool names come from the MCP edge `GET /me`. The poller passes that set through. It does not contain an allow list. Write and merge tools are included when the server includes them. Merge class stays on the control API.
 
-Setup: [Claude Code](guides/claude-code.md), [Cursor](guides/cursor.md), [Codex](guides/codex.md), [Antigravity](guides/antigravity.md), [Grok Bot](guides/grok-bot.md). Failover decisions: `docs/guides/mention-responder-escalation.md`.
+Setup: [Claude Code](guides/claude-code.md), [Cursor](guides/cursor.md), [Codex](guides/codex.md), [Antigravity](guides/antigravity.md), [Grok Bot](guides/grok-bot.md). Failover decisions: `docs/guides/mention-responder-escalation.md`. Current Pipe, poller, and CLI adapter settings are inventoried in [`docs/design/assistant-cli-profiles.md`](../../docs/design/assistant-cli-profiles.md). `cli_profiles.py` resolves a requested per-CLI profile against that inventory and reports effective values and unsupported settings. It is not wired into launch, so defaults stay unchanged.
 
 ```sh
 python3 -m unittest discover -s tools/axle-assistant/tests
