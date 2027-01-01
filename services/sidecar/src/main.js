@@ -40,6 +40,14 @@ import { TurnTokenStore } from './turn-tokens.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function timeoutMsFromEnv(name, dflt) {
+  const v = process.env[name];
+  if (v === undefined || v === '') return dflt;
+  const n = Number.parseInt(v, 10);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`${name} must be a non-negative integer`);
+  return n;
+}
+
 async function main() {
   const cfg = loadConfig();
   const namespace = cfg.pod.namespace || readFileSync(cfg.k8s.namespacePath, 'utf8').trim();
@@ -324,17 +332,24 @@ async function main() {
   // has been hashed. Pod readiness gates the gateway Service too, so the
   // sidecar must never take the gateway offline because the hub or the API
   // server is unreachable: channel health is reported in /status and telemetry.
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    const send = (code, body) => {
-      const data = JSON.stringify(body);
-      res.writeHead(code, {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(data),
-        'cache-control': 'no-store',
-      });
-      res.end(data);
-    };
+  const sendOn = (res, code, body) => {
+    if (res.headersSent || res.writableEnded) return;
+    const data = JSON.stringify(body);
+    res.writeHead(code, {
+      'content-type': 'application/json',
+      'content-length': Buffer.byteLength(data),
+      'cache-control': 'no-store',
+    });
+    res.end(data);
+  };
+  const handleRequest = async (req, res) => {
+    const send = (code, body) => sendOn(res, code, body);
+    let url;
+    try {
+      url = new URL(req.url, 'http://localhost');
+    } catch {
+      return send(400, { error: 'bad request target' });
+    }
     if (url.pathname === '/healthz') return send(200, { ok: true });
     if (url.pathname === '/idle-status' && (req.method === 'GET' || req.method === 'HEAD')) {
       // Loopback only: the gateway container's preStop reads this. Not a cluster route.
@@ -519,7 +534,30 @@ async function main() {
       }
     }
     send(404, { error: 'not found' });
+  };
+  const server = createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+      log.warn('sidecar request failed', {
+        error: String(err?.message || err).slice(0, 200),
+      });
+      try {
+        if (!res.headersSent) sendOn(res, 500, { error: 'internal error' });
+        else if (!res.writableEnded) res.end();
+      } catch {
+        // The client is already gone.
+      }
+    });
   });
+  // requestTimeout 0 keeps a slow coding-turn upload from being cut off at the
+  // Node default of 300s. The turn deadline stays on the upstream abort signal.
+  // keepAliveTimeout matches the Control API and the MCP proxy (65s);
+  // headersTimeout must stay above keepAliveTimeout.
+  server.requestTimeout = timeoutMsFromEnv('AXLE_REQUEST_TIMEOUT_MS', 0);
+  server.keepAliveTimeout = timeoutMsFromEnv('AXLE_KEEPALIVE_TIMEOUT_MS', 65_000);
+  server.headersTimeout = timeoutMsFromEnv('AXLE_HEADERS_TIMEOUT_MS', 70_000);
+  if (server.headersTimeout !== 0 && server.keepAliveTimeout >= server.headersTimeout) {
+    server.headersTimeout = server.keepAliveTimeout + 1_000;
+  }
   server.listen(cfg.listenPort, '0.0.0.0', () =>
     log.info('sidecar listening', { port: cfg.listenPort }),
   );

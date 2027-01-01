@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { test } from 'node:test';
 import { buildRouter, createHandler } from '../src/app.js';
 import { createAuthenticator, mintTenantToken } from '../src/auth.js';
@@ -826,4 +827,34 @@ test('identity-providers POST: microsoft carries its Entra tenant, a blank tenan
   } finally {
     server.close();
   }
+});
+
+test('malformed request target returns 400 and the handler stays up', async () => {
+  await withServer(async (base) => {
+    const port = Number(new URL(base).port);
+    const raw = await new Promise((resolve, reject) => {
+      const client = connect(port, '127.0.0.1');
+      const chunks = [];
+      const timer = setTimeout(() => {
+        client.destroy();
+        reject(new Error('malformed request timed out'));
+      }, 2_000);
+      client.on('connect', () => {
+        client.write('GET //[ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+      });
+      client.on('data', (c) => chunks.push(c));
+      client.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      client.on('close', () => {
+        clearTimeout(timer);
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      });
+    });
+    assert.match(raw, /^HTTP\/1\.1 400 /);
+    const health = await fetch(`${base}/healthz`);
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true });
+  });
 });

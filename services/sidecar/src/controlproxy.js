@@ -468,7 +468,16 @@ export class ControlApiProxy {
     if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
       const limit =
         resource === 'pageforge' || RENDER_DRAWIO_RE.test(path) ? MAX_PAGEFORGE_BODY : MAX_BODY;
-      body = await readBody(req, limit);
+      try {
+        body = await readBody(req, limit);
+      } catch (err) {
+        this.log.warn('control proxy body read failed', {
+          error: String(err?.message || err).slice(0, 200),
+          path,
+        });
+        this.stats.refused++;
+        return { status: 400, body: { error: 'request body unavailable', path } };
+      }
       if (body === null) {
         this.stats.refused++;
         return { status: 413, body: { error: `body exceeds ${limit} bytes` } };
@@ -540,17 +549,25 @@ export function readBodyCapped(req, max) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
-    let over = false;
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
     req.on('data', (c) => {
+      if (settled) return;
       size += c.length;
       if (size > max) {
-        over = true;
-        req.resume();
+        // Stop reading and drop the rest of the upload once the cap is crossed.
+        req.pause();
+        settle(resolve, null);
+        req.destroy();
         return;
       }
       chunks.push(c);
     });
-    req.on('end', () => resolve(over ? null : Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
+    req.on('end', () => settle(resolve, Buffer.concat(chunks).toString('utf8')));
+    req.on('error', (err) => settle(reject, err));
   });
 }
