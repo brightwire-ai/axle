@@ -32,10 +32,11 @@ pip install -r requirements.txt
 python -m pytest -q                                     # what CI runs
 python -m modeleval.legacy_import --src <legacy modeleval dir> --out fixtures/legacy   # regenerate fixtures
 python -c 'import json,sys; from modeleval.packet import validate_packet; validate_packet(json.load(open(sys.argv[1])))' packet.json
-python -m modeleval.router_fixtures --fixtures fixtures/router/legacy-smoke.jsonl --config spike/config.spike.yaml \
-    --split smoke --proxy http://127.0.0.1:4010 --key "$KEY" --out packets/     # bucket 1 E2, remote
+# Prefer MODELEVAL_KEY in the environment. --key still works and prints a warning.
+MODELEVAL_KEY="$KEY" python -m modeleval.router_fixtures --fixtures fixtures/router/legacy-smoke.jsonl --config spike/config.spike.yaml \
+    --split smoke --proxy http://127.0.0.1:4010 --out packets/     # bucket 1 E2, remote
 python -m modeleval.router_fixtures --fixtures FILE.jsonl --config CONFIG.yaml --split decide --local --out packets/
-python -m modeleval.toolsafe --fixtures captures/ --alias gemini-3-flash --alias grok-4.5 --proxy http://127.0.0.1:4010 --key "$KEY" --out packets/
+MODELEVAL_KEY="$KEY" python -m modeleval.toolsafe --fixtures captures/ --alias gemini-3-flash --alias grok-4.5 --proxy http://127.0.0.1:4010 --out packets/
 ```
 
 ## Rules of the road

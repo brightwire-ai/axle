@@ -11,18 +11,22 @@
 source "$(dirname "$0")/lib.sh"
 : "${MODULE_HOST:?}" "${NEXT_VERSION:?}"
 MODULES_FILE="$FLEET_DIR/spokes/$SLUG/modules.yaml"
+MODULES_REL="spokes/$SLUG/modules.yaml"
 BASE_URL="https://${MODULE_HOST}"
 ( cd "$FLEET_DIR" && git fetch -q origin main && git checkout -q --detach origin/main )
 
 log "== 0. baseline"
 PREV_VERSION=$(app_revision); log "application $APP: $(app_status) revision $PREV_VERSION"
+PRE_ENTRY=$(drill_module_entry "$MODULES_FILE" "$MODULE")
 
 log "== 1. add data (module-specific)"
 case "$MODULE" in
   planka)
     : "${PLANKA_API_KEY_SECRET:?}"
     KEY=$(gcloud secrets versions access latest --secret "$PLANKA_API_KEY_SECRET" | tr -d '\n')
-    api() { curl -fsS -H "x-api-key: $KEY" -H 'Content-Type: application/json' "$@"; }
+    drill_write_header "x-api-key: $KEY"
+    unset KEY
+    api() { drill_curl -fsS -H 'Content-Type: application/json' "$@"; }
     NAME="drill-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"
     PROJECT=$(api -X POST "$BASE_URL/api/projects" -d "$(jq -n --arg n "$NAME" '{name:$n, type:"private"}')" | jq -r .item.id)
     BOARD=$(api -X POST "$BASE_URL/api/projects/$PROJECT/boards" -d '{"name":"upgrade-drill-board","position":65536}' | jq -r .item.id)
@@ -49,7 +53,15 @@ PY
 ( cd "$FLEET_DIR" && git add "spokes/$SLUG/modules.yaml" )
 fleet_pr "drill/module-upgrade-$MODULE" "drill(${SLUG}): ${MODULE} ${PREV_VERSION} -> ${NEXT_VERSION} with verify.forceFail (plan 7.3)" \
   "Module upgrade drill: backup, migration, PostSync verify forced to fail. Reverted by the follow-up PR."
-fleet_wait_merged "$(cat "/tmp/drill-pr-$MODULE")"
+fleet_wait_merged "$(cat "$DRILL_PR_FILE")"
+UPGRADE_SHA=${FLEET_LAST_MERGE_SHA:-}
+( cd "$FLEET_DIR" && git fetch -q origin main )
+if [ -n "$UPGRADE_SHA" ]; then
+  POST_ENTRY=$(drill_module_entry_at "$UPGRADE_SHA" "$MODULES_REL" "$MODULE")
+else
+  POST_ENTRY=$(drill_module_entry_at origin/main "$MODULES_REL" "$MODULE")
+fi
+log "recorded upgrade ${UPGRADE_SHA:-origin/main} for $MODULE"
 
 log "== 3. observe the sync"
 wait_for "targetRevision $NEXT_VERSION" 600 bash -c "[ \"\$(app_field '{.spec.sources[0].targetRevision}')\" = '$NEXT_VERSION' ]"
@@ -59,10 +71,31 @@ log "migrate: $(hook_state migrate)"
 log "verify: $(hook_logs verify 3 | tail -2 | tr '\n' ' ')"
 log "application: $(app_status) msg: $(app_field '{.status.operationState.message}' | head -c 200)"
 
-log "== 4. rollback: revert the fleet pin"
-( cd "$FLEET_DIR" && git checkout -q --detach origin/main && git checkout -q origin/main~1 -- "spokes/$SLUG/modules.yaml" && git add "spokes/$SLUG/modules.yaml" )
-fleet_pr "drill/module-rollback-$MODULE" "drill(${SLUG}): revert ${MODULE} to ${PREV_VERSION} (rollback)" "Rollback half of the module upgrade drill: the fleet pin goes back to N; Argo syncs the previous chart version."
-fleet_wait_merged "$(cat "/tmp/drill-pr-$MODULE")"
+log "== 4. rollback: revert only the $MODULE fleet pin"
+( cd "$FLEET_DIR" && git fetch -q origin main && git checkout -q --detach origin/main )
+drill_prepare_module_rollback "$MODULES_FILE" "$MODULE" "$PRE_ENTRY" "$POST_ENTRY" "$UPGRADE_SHA"
+( cd "$FLEET_DIR" && git add "spokes/$SLUG/modules.yaml" )
+fleet_pre_merge_check() {
+  local n=$1 current pr_mod
+  ( cd "$FLEET_DIR" && git fetch -q origin main )
+  current=$(drill_module_entry_at origin/main "$MODULES_REL" "$MODULE") \
+    || { log "abort: cannot read $MODULE on origin/main before merge"; return 1; }
+  if [ "$current" != "$POST_ENTRY" ]; then
+    log "abort: origin/main moved in a conflicting way for $MODULE; not merging rollback PR #$n"
+    return 1
+  fi
+  git -C "$FLEET_DIR" fetch -q origin "pull/$n/head" \
+    || { log "abort: cannot fetch rollback PR #$n"; return 1; }
+  pr_mod=$(drill_module_entry_at FETCH_HEAD "$MODULES_REL" "$MODULE") \
+    || { log "abort: cannot read rollback PR #$n modules.yaml"; return 1; }
+  if [ "$pr_mod" != "$PRE_ENTRY" ]; then
+    log "abort: rollback PR #$n does not restore $MODULE to the pre-upgrade entry"
+    return 1
+  fi
+  log "pre-merge verification ok for rollback PR #$n"
+}
+fleet_pr "drill/module-rollback-$MODULE" "drill(${SLUG}): revert ${MODULE} to ${PREV_VERSION} (rollback)" "Rollback half of the module upgrade drill: only the $MODULE pin goes back to N; Argo syncs the previous chart version."
+fleet_wait_merged "$(cat "$DRILL_PR_FILE")"
 wait_for "application back at $PREV_VERSION and Synced/Healthy" 900 bash -c "[ \"\$(app_revision)\" = '$PREV_VERSION' ] && [ \"\$(app_status)\" = Synced/Healthy/Succeeded ]"
 log "verify after rollback: $(hook_logs verify 2 | tail -1)"
 

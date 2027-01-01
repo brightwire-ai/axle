@@ -2,7 +2,7 @@
 # Axle object storage for shell hooks (plan unit A3). Source this file; do not execute it. It sources the
 # identity-token.sh that sits next to it (plan unit A2) for the `objects` token.
 #
-#   axle_objects get  <url> <file>                 download; 404 is an error
+#   axle_objects get  <url> <file>                 download to a same-directory temp file and move into place on HTTP 200; 404 is an error and leaves an existing destination untouched
 #   axle_objects put  <url> <file> [content-type]  upload (single shot, streamed from disk); prints the new version
 #   axle_objects list <prefix-url>                 prints one key per line (folder markers skipped)
 #   axle_objects rm   <url>                        delete; an absent object is not an error
@@ -109,13 +109,21 @@ axle_objects() {
   tmp=$(mktemp "${TMPDIR:-/tmp}/axle-objects.XXXXXX")
   case "$cmd" in
     get)
-      local file=${3:?objects get: <url> <file>}
+      local file=${3:?objects get: <url> <file>} dest_dir dest_tmp
+      dest_dir=$(dirname -- "$file")
+      [ -d "$dest_dir" ] || { echo "objects: get $url -> destination directory missing" >&2; rm -f "$tmp"; return 1; }
+      dest_tmp=$(mktemp "$dest_dir/.axle-objects-get.XXXXXX") || { echo "objects: get $url -> cannot create temp file" >&2; rm -f "$tmp"; return 1; }
       if [ "$AXLE_OBJ_SCHEME" = az ]; then
-        code=$(AXLE_OBJ_OUT=$file axle_objects_curl "$(axle_objects_blob_base)/$AXLE_OBJ_BUCKET/$(axle_objects_blob_path)")
+        code=$(AXLE_OBJ_OUT=$dest_tmp axle_objects_curl "$(axle_objects_blob_base)/$AXLE_OBJ_BUCKET/$(axle_objects_blob_path)")
       else
-        code=$(AXLE_OBJ_OUT=$file axle_objects_curl "$gcs/storage/v1/b/$AXLE_OBJ_BUCKET/o/$(axle_objects_enc "$AXLE_OBJ_KEY")?alt=media")
+        code=$(AXLE_OBJ_OUT=$dest_tmp axle_objects_curl "$gcs/storage/v1/b/$AXLE_OBJ_BUCKET/o/$(axle_objects_enc "$AXLE_OBJ_KEY")?alt=media")
       fi
-      [ "$code" = 200 ] || { echo "objects: get $url -> HTTP $code" >&2; rm -f "$tmp"; return 1; } ;;
+      if [ "$code" != 200 ]; then
+        echo "objects: get $url -> HTTP $code" >&2
+        rm -f "$dest_tmp" "$tmp"
+        return 1
+      fi
+      mv -f -- "$dest_tmp" "$file" || { echo "objects: get $url -> cannot replace destination" >&2; rm -f "$dest_tmp" "$tmp"; return 1; } ;;
     put)
       local file=${3:?objects put: <url> <file> [content-type]} ctype=${4:-application/octet-stream} hdrs
       if [ "$AXLE_OBJ_SCHEME" = az ]; then

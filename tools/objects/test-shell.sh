@@ -46,6 +46,12 @@ for base in example-acme-backups gs://example-acme-backups az://stax1prod/acme-b
   cmp -s "$tmp/dump.sql.gz" "$tmp/back" || fail "get $base returned other bytes"
   ! axle_objects get "${url}.missing" "$tmp/none" 2>"$tmp/err" || fail "get of a missing object succeeded"
   grep -q 'HTTP 404' "$tmp/err" || fail "missing get error has no status"
+  [ ! -e "$tmp/none" ] || fail "failed get of a missing object created $tmp/none"
+  printf 'keep-existing\n' > "$tmp/keep"
+  ! axle_objects get "${url}.missing" "$tmp/keep" 2>"$tmp/err" || fail "get of a missing object overwrote the destination"
+  grep -qx 'keep-existing' "$tmp/keep" || fail "failed get mutated an existing destination"
+  leftover=$(find "$tmp" -maxdepth 1 -name '.axle-objects-get.*' | head -n1 || true)
+  [ -z "$leftover" ] || fail "failed get left a temp download $leftover"
   for i in 1 2 3; do axle_objects put "$(axle_objects_join "$base" "acme/site/f$i.html")" "$tmp/dump.sql.gz" text/html > /dev/null; done
   axle_objects put "$(axle_objects_join "$base" "acme/site/sub/")" "$tmp/dump.sql.gz" > /dev/null
   listed=$(axle_objects list "$(axle_objects_join "$base" "acme/site/")" | tr '\n' ' ')
