@@ -11,6 +11,7 @@ export function VegaPanelView({ panel, data }: { panel: VegaLitePanel; data?: We
   const ref = useRef<HTMLDivElement>(null);
   const [dsRows, setDsRows] = useState<Record<string, unknown>[] | null>(null);
   const [dsError, setDsError] = useState<string | null>(null);
+  const [renderError, setRenderError] = useState<string | null>(null);
   const publicToken = usePublicShareToken();
 
   // production path: resolve a named dataset via the query API
@@ -47,7 +48,9 @@ export function VegaPanelView({ panel, data }: { panel: VegaLitePanel; data?: We
     };
     const spec = mergeVegaSpecConfig(rawSpec, brand);
 
+    let cancelled = false;
     let view: { finalize: () => void } | null = null;
+    setRenderError(null);
     embed(ref.current, spec as never, {
       actions: false,
       renderer: 'svg',
@@ -55,17 +58,21 @@ export function VegaPanelView({ panel, data }: { panel: VegaLitePanel; data?: We
       tooltip: true,
     })
       .then((res) => {
-        view = res.view as unknown as { finalize: () => void };
+        const nextView = res.view as unknown as { finalize: () => void };
+        if (cancelled) {
+          nextView.finalize();
+          return;
+        }
+        view = nextView;
       })
       .catch((e) => {
-        if (ref.current) {
-          ref.current.innerHTML = `<div class="text-sm text-red-500">Vega error: ${
-            e instanceof Error ? e.message : 'render failed'
-          }</div>`;
+        if (!cancelled) {
+          setRenderError(e instanceof Error ? e.message : 'render failed');
         }
       });
 
     return () => {
+      cancelled = true;
       view?.finalize();
     };
   }, [panel, data, dsRows]);
@@ -75,5 +82,10 @@ export function VegaPanelView({ panel, data }: { panel: VegaLitePanel; data?: We
       <div className="rounded bg-red-50 p-3 text-sm text-red-600">Data query failed: {dsError}</div>
     );
   }
-  return <div ref={ref} className="w-full" />;
+  return (
+    <>
+      {renderError ? <div className="text-sm text-red-500">Vega error: {renderError}</div> : null}
+      <div ref={ref} className={renderError ? 'hidden w-full' : 'w-full'} />
+    </>
+  );
 }
