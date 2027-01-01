@@ -172,10 +172,15 @@ function distFile(dist, prefix, needle) {
   return hits[0];
 }
 
-function resolveDist() {
-  if (process.env.OPENCLAW_DIST && existsSync(process.env.OPENCLAW_DIST)) {
-    return process.env.OPENCLAW_DIST;
-  }
+function distLooksPatched(dist) {
+  if (existsSync(path.join(dist, 'axle-docx-inbound-text.mjs'))) return true;
+  return readdirSync(dist).some((name) => {
+    if (!name.startsWith('file-context-') || !name.endsWith('.mjs')) return false;
+    return readFileSync(path.join(dist, name), 'utf8').includes('axleExtractDocxParagraphText');
+  });
+}
+
+function packPristineDist() {
   const packRoot = mkdtempSync(path.join(tmpdir(), 'docx-openclaw-'));
   const packed = spawnSync('npm', ['pack', 'openclaw@2026.10.35'], {
     cwd: packRoot,
@@ -189,6 +194,13 @@ function resolveDist() {
   const extracted = path.join(packRoot, 'package', 'dist');
   assert.equal(existsSync(extracted), true);
   return extracted;
+}
+
+function resolveDist() {
+  for (const candidate of [process.env.OPENCLAW_DIST_PRISTINE, process.env.OPENCLAW_DIST]) {
+    if (candidate && existsSync(candidate) && !distLooksPatched(candidate)) return candidate;
+  }
+  return packPristineDist();
 }
 
 function runPatch(dist, mode) {

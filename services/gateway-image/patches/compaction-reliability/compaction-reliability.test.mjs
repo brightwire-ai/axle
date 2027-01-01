@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -363,17 +363,29 @@ test('patch anchors apply on the OpenClaw dist and remove the user-facing compac
     assert.equal(again.status, 0, again.stderr || again.stdout);
     assert.match(again.stdout, /already applied/);
     const names = await readdir(stage);
-    const reply = names.find((name) => name.startsWith('get-reply.types-'));
-    const runtime = names.find((name) => name.startsWith('agent-runner.runtime-'));
-    const embedded = names.find(
-      (name) => name.startsWith('embedded-agent-') && name.endsWith('.mjs'),
+    const sources = [];
+    for (const name of names) {
+      if (!name.endsWith('.mjs')) continue;
+      sources.push([name, await readFile(path.join(stage, name), 'utf8')]);
+    }
+    const one = (pred, label) => {
+      const hits = sources.filter(([, src]) => pred(src));
+      assert.equal(hits.length, 1, label);
+      return hits[0][1];
+    };
+    const replySrc = one(
+      (src) => src.includes('return axleUserFacingCompactionReply(normalizedMessage)'),
+      'reply module',
     );
-    const compact = names.find((name) => name.startsWith('compact-Ci'));
-    assert.ok(reply && runtime && embedded && compact);
-    const replySrc = await readFile(path.join(stage, reply), 'utf8');
-    const runtimeSrc = await readFile(path.join(stage, runtime), 'utf8');
-    const embeddedSrc = await readFile(path.join(stage, embedded), 'utf8');
-    const compactSrc = await readFile(path.join(stage, compact), 'utf8');
+    const runtimeSrc = one((src) => src.includes('axleRecoverOverflowTurn'), 'runtime module');
+    const embeddedSrc = one(
+      (src) => src.includes('Automatic compaction could not finish this turn.'),
+      'embedded module',
+    );
+    const compactSrc = one(
+      (src) => src.includes('return (await axleRunCompactionChain('),
+      'compact module',
+    );
     assert.equal(replySrc.includes('use /compact, or use /new'), false);
     assert.equal(runtimeSrc.includes('use /compact, or use /new'), false);
     assert.equal(runtimeSrc.includes('could not recover this turn'), false);
@@ -399,5 +411,71 @@ test('patch anchors apply on the OpenClaw dist and remove the user-facing compac
     }
   } finally {
     await rm(stage, { recursive: true, force: true });
+  }
+});
+
+test('a missing or non-unique embedded-agent anchor fails closed', async (t) => {
+  const dist = process.env.OPENCLAW_DIST;
+  if (!dist || !existsSync(dist)) {
+    t.skip('OPENCLAW_DIST is not set');
+    return;
+  }
+  const missing = await mkdtemp(path.join(tmpdir(), 'axle-compact-missing-'));
+  const ambiguous = await mkdtemp(path.join(tmpdir(), 'axle-compact-ambiguous-'));
+  try {
+    for (const stage of [missing, ambiguous]) {
+      const copied = spawnSync('cp', ['-a', `${dist}/.`, stage], { encoding: 'utf8' });
+      assert.equal(copied.status, 0, copied.stderr || copied.stdout);
+    }
+    const names = await readdir(missing);
+    const embeddedHits = [];
+    for (const name of names) {
+      if (!name.startsWith('embedded-agent-') || !name.endsWith('.mjs')) continue;
+      const src = await readFile(path.join(missing, name), 'utf8');
+      if (
+        src.includes('before the next model request. Try again or run /compact.') ||
+        src.includes(
+          'before the next model request. Automatic compaction could not finish this turn.',
+        )
+      )
+        embeddedHits.push(name);
+    }
+    assert.equal(embeddedHits.length, 1, `embedded hits: ${embeddedHits.join(', ')}`);
+    const target = embeddedHits[0];
+    const original = await readFile(path.join(missing, target), 'utf8');
+    const stripped = original
+      .replaceAll(
+        'before the next model request. Try again or run /compact.',
+        'before the next model request.',
+      )
+      .replaceAll(
+        'before the next model request. Automatic compaction could not finish this turn.',
+        'before the next model request.',
+      );
+    await writeFile(path.join(missing, target), stripped);
+    for (const mode of ['check', 'apply']) {
+      const r = spawnSync(
+        'python3',
+        [patchPy, '--dist', missing, '--root', missing, '--mode', mode],
+        { encoding: 'utf8' },
+      );
+      assert.notEqual(r.status, 0, mode);
+      assert.match(r.stderr, /no file matching/);
+    }
+
+    const dupSrc = await readFile(path.join(ambiguous, target), 'utf8');
+    await writeFile(path.join(ambiguous, 'embedded-agent-duplicate.mjs'), dupSrc);
+    for (const mode of ['check', 'apply']) {
+      const r = spawnSync(
+        'python3',
+        [patchPy, '--dist', ambiguous, '--root', ambiguous, '--mode', mode],
+        { encoding: 'utf8' },
+      );
+      assert.notEqual(r.status, 0, mode);
+      assert.match(r.stderr, /anchor file not unique/);
+    }
+  } finally {
+    await rm(missing, { recursive: true, force: true });
+    await rm(ambiguous, { recursive: true, force: true });
   }
 });

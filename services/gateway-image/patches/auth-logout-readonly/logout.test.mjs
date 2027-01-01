@@ -80,8 +80,11 @@ test('check, apply, idempotence, and node --check', () => {
   assert.equal(logoutOut.includes(LOGOUT_MARKER), true);
   assert.equal(orderOut.includes(ORDER_MARKER), true);
   assert.equal(orderOut.includes('must include every available profile'), false);
-  const before = logoutOut.indexOf('const beforeRemove = async (profileIds)');
-  const write = logoutOut.indexOf('await updateConfig((current, { runtimeConfig }) => {', before);
+  const before = logoutOut.indexOf('const beforeRemove = async (profileIds, scopes = [])');
+  const write = logoutOut.indexOf(
+    'await updateConfig(async (current, { runtimeConfig }) => {',
+    before,
+  );
   const between = logoutOut.slice(before, write);
   assert.match(
     between,
@@ -101,8 +104,8 @@ test('check, apply, idempotence, and node --check', () => {
 test('a missing anchor fails loudly', () => {
   const { dir } = copyDist((s) =>
     s.replace(
-      '\tconst beforeRemove = async (profileIds) => {\n\t\tawait updateConfig((current, { runtimeConfig }) => {',
-      '\tconst beforeRemove = async (profileIds) => {\n\t\tawait updateConfig((current) => {',
+      '\tconst beforeRemove = async (profileIds, scopes = []) => {\n\t\tawait updateConfig(async (current, { runtimeConfig }) => {',
+      '\tconst beforeRemove = async (profileIds, scopes = []) => {\n\t\tawait updateConfig(async (current) => {',
     ),
   );
   for (const mode of ['check', 'apply']) {

@@ -26,16 +26,17 @@ const fnSrc = (src, name) => {
     else if (src[k] === '}' && --depth === 0) return src.slice(i, k + 1);
   }
 };
-const usage = pick(/^usage-.*\.mjs$/, 'axle subscription-quota-cooldown');
+const reduction = pick(/^usage-reduction-.*\.mjs$/, 'function axleDisabledUntil');
+const usage = pick(/^usage-(?!reduction).*\.mjs$/, 'axlePeekProfileReset');
 const helpers = new Function(
-  `${fnSrc(usage, 'axleDisabledUntil')}\nreturn { axleDisabledUntil };`,
+  `${fnSrc(reduction, 'axleDisabledUntil')}\nreturn { axleDisabledUntil };`,
 )();
 
 test("billing with no reported reset waits only upstream's backoff", () => {
   const now = Date.parse('2026-10-07T14:26:05Z'); // Wed
   assert.equal(helpers.axleDisabledUntil('billing', now, now + 6e5), now + 6e5);
   assert.equal(helpers.axleDisabledUntil('billing', now, now + 6e5, null), now + 6e5);
-  assert.doesNotMatch(usage, /axleNextWeeklyResetMs/, 'the weekly clock fallback is gone');
+  assert.doesNotMatch(reduction, /axleNextWeeklyResetMs/, 'the weekly clock fallback is gone');
 });
 test('a provider-reported reset drives the window, and a past reset re-checks', () => {
   const now = Date.parse('2026-10-19T15:14:00Z');
@@ -45,8 +46,8 @@ test('a provider-reported reset drives the window, and a past reset re-checks', 
     '2026-10-19T21:10:00.000Z',
   );
   assert.equal(helpers.axleDisabledUntil('billing', now, now + 6e5, now - 1000), now + 6e5);
-  assert.match(usage, /axlePeekProfileReset\(profileId, now\)/);
-  assert.match(usage, /axleClampBillingDisabledUntil\(params\.computed/);
+  assert.match(usage, /axlePeekProfileReset\(profileId, observedAt\)/);
+  assert.match(reduction, /axleClampBillingDisabledUntil\(params\.computed/);
   const status = pick(/^models-auth-status-.*\.mjs$/, 'axleEntriesFromUsageMap');
   assert.match(status, /axleEntriesFromUsageMap\(usageByProvider\)/);
   const cache = pick(/^models-auth-status-usage-cache-.*\.mjs$/, 'axleEntriesFromSummary');
@@ -58,16 +59,16 @@ test('a provider-reported reset drives the window, and a past reset re-checks', 
     /authProfileId: profileId/,
   );
   assert.match(
-    pick(/^method-scopes-.*\.mjs$/, 'models.authClearCooldown'),
+    pick(/^core-method-policy-.*\.mjs$/, 'models.authClearCooldown'),
     /"models.authClearCooldown"/,
   );
   assert.match(pick(/^models-cli-.*\.mjs$/, 'models.authClearCooldown'), /clear-cooldown/);
   assert.match(
     pick(/^setup-inference-turn-.*\.mjs$/, 'axleClearProfileCooldown'),
-    /delete current\.setup/,
+    /delete activated\.setup/,
   );
   assert.match(
-    pick(/^setup-inference-.*\.mjs$/, 'axleForgetProfileReset'),
+    pick(/^setup-inference-(?!turn-).*\.mjs$/, 'axleForgetProfileReset'),
     /axleForgetProfileReset\(staged\.authProfileId\)/,
   );
   const login = fs
@@ -102,12 +103,12 @@ test('billing primary probe is off unless AXLE_BILLING_PROBE=1; quota log is inf
     /shouldProbe && process\.env\.AXLE_BILLING_PROBE === "1"/,
   );
   assert.match(
-    pick(/^builtin-openclaw-.*\.mjs$/, 'embedded run agent end'),
+    pick(/^sdk-.*\.mjs$/, 'embedded run agent end'),
     /ctx\.log\[axleQuotaFallback \? "info" : "warn"\]\(axleQuotaFallback \? "subscription exhausted → fallback"/,
   );
 });
 test('quota fallback JSON log is isError false without assistant_error; warn branch stays original', () => {
-  const src = pick(/^builtin-openclaw-.*\.mjs$/, 'axleQuotaFallback');
+  const src = pick(/^sdk-.*\.mjs$/, 'axleQuotaFallback');
   const start = src.indexOf(
     'const axleQuotaFallback = failoverReason === "billing" || failoverReason === "rate_limit"',
   );
