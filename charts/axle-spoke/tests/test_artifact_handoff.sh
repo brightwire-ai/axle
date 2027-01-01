@@ -273,10 +273,10 @@ function publish(agentId, sourcePath, workspaceDir) {
   const own = await publish("marketing", tile, marketing);
   assert.equal(own.width, 1200);
   assert.equal(JSON.stringify(own).includes("site-renders"), false);
-  const message = await store.rewriteToolParams("message", { action: "send", media: own.handle, filePath: own.handle }, { stateDir: state, now: 1700000000000 });
+  const message = await store.rewriteToolParams("message", { action: "send", media: own.handle, filePath: own.handle }, { stateDir: state, now: 1700000000000, agentId: "marketing" });
   assert.match(message.media, /axle-artifacts\\/[0-9a-f]{32}\\.png$/);
   assert.match(message.filePath, /axle-artifacts\\/[0-9a-f]{32}\\.png$/);
-  const upload = await store.rewriteToolParams("sharepoint_upload_file", { name: "tile.png", content_base64: own.handle }, { stateDir: state, now: 1700000000000 });
+  const upload = await store.rewriteToolParams("sharepoint_upload_file", { name: "tile.png", content_base64: own.handle }, { stateDir: state, now: 1700000000000, agentId: "marketing" });
   assert.equal(Buffer.from(upload.content_base64, "base64").equals(png), true);
   await assert.rejects(() => publish("main", tile, workspace), /another persona/);
   await assert.rejects(() => publish("marketing", path.join(root, "outside.png"), marketing), /not available|outside this persona/);

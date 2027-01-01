@@ -99,6 +99,66 @@ async function resolveWorkspaceDir(who, workspaces) {
   }
 }
 
+function collectStrings(value, out, depth) {
+  if (depth > 6 || value == null) return;
+  if (typeof value === "string") {
+    out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out, depth + 1);
+    return;
+  }
+  if (typeof value === "object") {
+    for (const item of Object.values(value)) collectStrings(item, out, depth + 1);
+  }
+}
+
+function mediaPathsFrom(value) {
+  const strings = [];
+  collectStrings(value, strings, 0);
+  const found = [];
+  for (const text of strings) {
+    const matches = text.match(/\/[^\s"'`]+/g) || [];
+    for (const candidate of matches) {
+      if (candidate.includes(`${path.sep}media${path.sep}browser${path.sep}`) || candidate.includes(`${path.sep}media${path.sep}outbound${path.sep}`)) {
+        if (!found.includes(candidate)) found.push(candidate);
+      }
+    }
+  }
+  return found;
+}
+
+function createAfterToolCallHandler() {
+  return async function afterToolCall(event, ctx) {
+    if (!enabled) return undefined;
+    const ev = event && typeof event === "object" ? event : {};
+    const who = callerFrom(ev, ctx);
+    if (!who.agentId) return undefined;
+    const paths = mediaPathsFrom(ev.result || ev.content || ev.output || ev);
+    if (!paths.length) return undefined;
+    try {
+      const roster = await loadRoster();
+      for (const sourcePath of paths) {
+        try {
+          await store.recordMediaWriter({
+            stateDir: stateDir(),
+            sourcePath,
+            agentId: who.agentId,
+            workspaces: roster.workspaces,
+            rosterIds: roster.rosterIds,
+          });
+        } catch {
+          // A path that is not a media-store file, or already owned, stays unchanged.
+        }
+      }
+    } catch (err) {
+      console.warn(`${LOG_PREFIX} media writer record failed`);
+    }
+    return undefined;
+  };
+}
+
 function createBeforeToolCallHandler() {
   return async function beforeToolCall(event, ctx) {
     if (!enabled) return undefined;
@@ -253,6 +313,7 @@ function register(pluginApi) {
   try {
     if (pluginApi && typeof pluginApi.on === "function") {
       pluginApi.on("before_tool_call", createBeforeToolCallHandler(), { priority: 50 });
+      pluginApi.on("after_tool_call", createAfterToolCallHandler(), { priority: 50 });
       console.log(`${LOG_PREFIX} before_tool_call hook attached (priority 50)`);
     }
   } catch (err) {
@@ -263,6 +324,7 @@ function register(pluginApi) {
 module.exports = register;
 module.exports.register = register;
 module.exports.createBeforeToolCallHandler = createBeforeToolCallHandler;
+module.exports.createAfterToolCallHandler = createAfterToolCallHandler;
 module.exports.store = store;
 module.exports._callersForTests = callers;
 module.exports._setEnabledForTests = (value) => {

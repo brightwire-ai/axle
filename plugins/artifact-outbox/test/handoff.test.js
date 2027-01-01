@@ -63,7 +63,12 @@ test('a specialist publishes its own render and the handle hides the work area',
   assert.equal(body.includes(env.marketing), false);
   assert.equal(body.includes('site-renders'), false);
   assert.equal(body.includes(env.state), false);
-  const resolved = await store.resolveHandle(env.state, published.handle, 1_700_000_000_000);
+  const resolved = await store.resolveHandle(
+    env.state,
+    published.handle,
+    1_700_000_000_000,
+    'marketing',
+  );
   assert.ok(resolved.bytes.equals(env.png));
   assert.equal(store.isInside(path.join(env.state, 'media', 'outbound'), resolved.filePath), true);
 });
@@ -93,9 +98,10 @@ test('a symlink that leaves the work area is refused', async () => {
 
 test('a browser screenshot in the media store can be published, an artifact path cannot', async () => {
   const env = tree();
+  await store.recordMediaWriter({ stateDir: env.state, sourcePath: env.shot, agentId: 'main' });
   const shot = await publish(env, 'main', env.shot);
   assert.equal(shot.width, 1200);
-  const resolved = await store.resolveHandle(env.state, shot.handle, 1_700_000_000_000);
+  const resolved = await store.resolveHandle(env.state, shot.handle, 1_700_000_000_000, 'main');
   await assert.rejects(() => publish(env, 'marketing', resolved.filePath), /opened by handle/);
 });
 
@@ -109,7 +115,7 @@ test('Teams and SharePoint resolve the handle and do not read a raw path', async
       mediaUrl: published.handle,
       filePath: env.tile,
     },
-    { stateDir: env.state, now: 1_700_000_000_000 },
+    { stateDir: env.state, now: 1_700_000_000_000, agentId: 'marketing' },
   );
   assert.match(message.mediaUrl, /media\/outbound\/axle-artifacts\/[0-9a-f]{32}\.png$/);
   assert.equal(message.filePath, env.tile);
@@ -121,7 +127,7 @@ test('Teams and SharePoint resolve the handle and do not read a raw path', async
       name: 'tile.png',
       content_base64: published.handle,
     },
-    { stateDir: env.state, now: 1_700_000_000_000 },
+    { stateDir: env.state, now: 1_700_000_000_000, agentId: 'marketing' },
   );
   assert.equal(Buffer.from(upload.content_base64, 'base64').equals(env.png), true);
   assert.equal(upload.content_base64.includes(env.tile), false);
@@ -132,7 +138,7 @@ test('Teams and SharePoint resolve the handle and do not read a raw path', async
     {
       content_base64: env.tile,
     },
-    { stateDir: env.state, now: 1_700_000_000_000 },
+    { stateDir: env.state, now: 1_700_000_000_000, agentId: 'marketing' },
   );
   assert.equal(untouched, null);
 
@@ -142,7 +148,7 @@ test('Teams and SharePoint resolve the handle and do not read a raw path', async
         'message',
         // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
         { mediaUrl: 'axle-artifact:' + 'ab'.repeat(16) },
-        { stateDir: env.state, now: 1_700_000_000_000 },
+        { stateDir: env.state, now: 1_700_000_000_000, agentId: 'marketing' },
       ),
     /unknown or expired/,
   );
@@ -203,7 +209,7 @@ test("Word stages the PNG into the caller's diagrams directory and PowerPoint us
     });
     assert.equal(packed.width, 1200);
     assert.equal(packed.height, 1200);
-    const file = await store.resolveHandle(env.state, packed.handle, 1_700_000_000_000);
+    const file = await store.resolveHandle(env.state, packed.handle, 1_700_000_000_000, 'main');
     const member = format === 'docx' ? 'word/media/image1.png' : 'ppt/media/image1.png';
     const image = readZip(file.bytes, member);
     assert.ok(image.equals(env.png));
@@ -298,7 +304,7 @@ test('the plugin hook publishes, then the message and upload tools see bytes', a
       name: 'Tile.pptx',
     });
     const packed = JSON.parse(deck.content[0].text);
-    const file = await store.resolveHandle(env.state, packed.handle, Date.now());
+    const file = await store.resolveHandle(env.state, packed.handle, Date.now(), 'main');
     assert.deepEqual(pngDimensions(readZip(file.bytes, 'ppt/media/image1.png')), {
       width: 1200,
       height: 1200,
@@ -354,7 +360,7 @@ async function handoff(env, agentId, sourcePath, extra = {}) {
       media: published.handle,
       filePath: published.handle,
     },
-    { stateDir: env.state, now: 1_700_000_000_000 },
+    { stateDir: env.state, now: 1_700_000_000_000, agentId },
   );
   const upload = await store.rewriteToolParams(
     'sharepoint_upload_file',
@@ -362,7 +368,7 @@ async function handoff(env, agentId, sourcePath, extra = {}) {
       name: 'tile.png',
       content_base64: published.handle,
     },
-    { stateDir: env.state, now: 1_700_000_000_000 },
+    { stateDir: env.state, now: 1_700_000_000_000, agentId },
   );
   return { published, message, upload };
 }
@@ -855,6 +861,153 @@ test('an MCP-prefixed SharePoint tool name still gets the handle resolved', asyn
   } finally {
     if (prev === undefined) delete process.env.OPENCLAW_STATE_DIR;
     else process.env.OPENCLAW_STATE_DIR = prev;
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test('a directory replaced during a publish is refused', async () => {
+  const env = tree();
+  const fsp = fs.promises;
+  const originalOpen = fsp.open.bind(fsp);
+  const renders = path.join(env.marketing, 'site-renders');
+  const swapped = path.join(env.main, 'notes');
+  let replaced = false;
+  fsp.open = async (target, flags, mode) => {
+    const handle = await originalOpen(target, flags, mode);
+    if (!replaced && path.resolve(String(target)) === env.tile) {
+      replaced = true;
+      // Keep the opened inode linked, move that directory out of the work area,
+      // and point the original name at another seat.
+      fs.renameSync(renders, path.join(env.root, 'replaced-renders'));
+      fs.writeFileSync(path.join(swapped, 'tile.png'), env.png);
+      fs.symlinkSync(swapped, renders);
+    }
+    return handle;
+  };
+  try {
+    await assert.rejects(
+      () => publish(env, 'marketing', env.tile),
+      /not available|outside this persona|another persona/,
+    );
+  } finally {
+    fsp.open = originalOpen;
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("another seat's media file is refused, and the caller can still publish its own", async () => {
+  const env = tree();
+  const marketingShot = path.join(env.state, 'media', 'browser', 'marketing', 'shot.png');
+  fs.mkdirSync(path.dirname(marketingShot), { recursive: true });
+  fs.writeFileSync(marketingShot, env.png);
+  const outboundCopy = path.join(env.state, 'media', 'outbound', 'marketing-shot.png');
+  fs.writeFileSync(outboundCopy, env.png);
+  fs.writeFileSync(`${outboundCopy}.seat`, 'marketing\n');
+  try {
+    await assert.rejects(
+      () => publish(env, 'engineering', marketingShot),
+      /not available|another persona|media/,
+    );
+    await assert.rejects(
+      () => publish(env, 'engineering', outboundCopy),
+      /not available|another persona|media/,
+    );
+    const ownMedia = await publish(env, 'marketing', marketingShot);
+    assert.match(ownMedia.handle, /^axle-artifact:/);
+    const ownOutbound = await publish(env, 'marketing', outboundCopy);
+    assert.match(ownOutbound.handle, /^axle-artifact:/);
+    const parentMedia = await publish(env, 'main', marketingShot);
+    assert.match(parentMedia.handle, /^axle-artifact:/);
+    await store.recordMediaWriter({ stateDir: env.state, sourcePath: env.shot, agentId: 'main' });
+    const recorded = await publish(env, 'main', env.shot);
+    assert.match(recorded.handle, /^axle-artifact:/);
+    await assert.rejects(
+      () => publish(env, 'marketing', env.shot),
+      /not available|another persona|media/,
+    );
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test('a handle from another seat is refused, and the parent conversation can still use it', async () => {
+  const env = tree();
+  try {
+    const published = await publish(env, 'marketing', env.tile);
+    const own = await store.resolveHandle(
+      env.state,
+      published.handle,
+      1_700_000_000_000,
+      'marketing',
+    );
+    assert.ok(own.bytes.equals(env.png));
+    const parent = await store.resolveHandle(
+      env.state,
+      published.handle,
+      1_700_000_000_000,
+      'main',
+    );
+    assert.ok(parent.bytes.equals(env.png));
+    assert.equal(
+      await store.resolveHandle(env.state, published.handle, 1_700_000_000_000, 'engineering'),
+      null,
+    );
+
+    const parentMessage = await store.rewriteToolParams(
+      'message',
+      { action: 'send', mediaUrl: published.handle },
+      { stateDir: env.state, now: 1_700_000_000_000, agentId: 'main' },
+    );
+    assert.match(parentMessage.mediaUrl, /axle-artifacts\/[0-9a-f]{32}\.png$/);
+
+    await assert.rejects(
+      () =>
+        store.rewriteToolParams(
+          'message',
+          { action: 'send', mediaUrl: published.handle },
+          { stateDir: env.state, now: 1_700_000_000_000, agentId: 'engineering' },
+        ),
+      /unknown or expired/,
+    );
+
+    const mainOwn = await publish(env, 'main', path.join(env.main, 'notes', 'own.png'));
+    await assert.rejects(
+      () =>
+        store.rewriteToolParams(
+          'sharepoint_upload_file',
+          { name: 'own.png', content_base64: mainOwn.handle },
+          { stateDir: env.state, now: 1_700_000_000_000, agentId: 'marketing' },
+        ),
+      /unknown or expired/,
+    );
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("seat A cannot publish seat B's unowned media-store file", async () => {
+  const env = tree();
+  const bShot = path.join(env.state, 'media', 'browser', 'from-b.png');
+  fs.writeFileSync(bShot, env.png);
+  try {
+    await assert.rejects(
+      () => publish(env, 'engineering', bShot),
+      /not available|another persona|media/,
+    );
+    await store.recordMediaWriter({
+      stateDir: env.state,
+      sourcePath: bShot,
+      agentId: 'marketing',
+    });
+    await assert.rejects(
+      () => publish(env, 'engineering', bShot),
+      /not available|another persona|media/,
+    );
+    const own = await publish(env, 'marketing', bShot);
+    assert.match(own.handle, /^axle-artifact:/);
+    const parent = await publish(env, 'main', bShot);
+    assert.match(parent.handle, /^axle-artifact:/);
+  } finally {
     fs.rmSync(env.root, { recursive: true, force: true });
   }
 });
