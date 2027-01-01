@@ -14,6 +14,91 @@ import type { TenantCreds } from './tenants.js';
 const TIMEOUT_MS = 15000;
 const MAX_SEARCH_SCAN_PAGES = 5;
 
+/** CRM plural API names: people, companies, opportunities, or custom camelCase objects. */
+const OBJECT_NAME_RE = /^[a-z][A-Za-z0-9]{0,62}$/;
+const RECORD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Workspace administration objects. Writes stay on the CRM data plane. */
+const SYSTEM_WRITE_OBJECTS: ReadonlySet<string> = new Set([
+  'webhooks',
+  'apiKeys',
+  'workspaceMembers',
+]);
+
+/**
+ * Trim and require a CRM plural API name. Throws before any network call.
+ */
+export function validateObjectName(object: string): string {
+  if (typeof object !== 'string') {
+    throw new Error(
+      "Invalid object name: expected a CRM plural API name such as 'people', 'companies', or a camelCase custom object",
+    );
+  }
+  const name = object.trim();
+  if (!OBJECT_NAME_RE.test(name)) {
+    throw new Error(
+      "Invalid object name: expected a CRM plural API name such as 'people', 'companies', or a camelCase custom object",
+    );
+  }
+  return name;
+}
+
+/** Require a record UUID. Throws before any network call. */
+export function validateRecordId(id: string): string {
+  if (typeof id !== 'string') {
+    throw new Error('Invalid record id: expected a UUID');
+  }
+  const value = id.trim();
+  if (!RECORD_ID_RE.test(value)) {
+    throw new Error('Invalid record id: expected a UUID');
+  }
+  return value;
+}
+
+function refuseSystemWrite(object: string): void {
+  if (SYSTEM_WRITE_OBJECTS.has(object)) {
+    throw new Error(`Refusing write to system object '${object}'`);
+  }
+}
+
+function pathHasDotSegment(path: string): boolean {
+  for (const segment of path.split('/')) {
+    if (!segment) continue;
+    let decoded = segment;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      /* keep the raw segment when it is not valid encoding */
+    }
+    if (segment === '.' || segment === '..' || decoded === '.' || decoded === '..') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Build a CRM REST URL and refuse anything that would leave the configured
+ * base path plus `/rest/`, including `.` or `..` segments in the original path.
+ */
+export function crmRestUrl(apiUrl: string, path: string): URL {
+  if (typeof path !== 'string' || path.length === 0) {
+    throw new Error('Invalid CRM REST path');
+  }
+  if (pathHasDotSegment(path)) {
+    throw new Error('Invalid CRM REST path: dot segments are not allowed');
+  }
+  const restPath = path.startsWith('/') ? path : `/${path}`;
+  const url = new URL(`${apiUrl}/rest${restPath}`);
+  const base = new URL(apiUrl);
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const requiredPrefix = `${basePath}/rest/`;
+  if (url.origin !== base.origin || !url.pathname.startsWith(requiredPrefix)) {
+    throw new Error('Invalid CRM REST path: request must stay under /rest/');
+  }
+  return url;
+}
+
 export interface TwentyPageInfo {
   hasNextPage: boolean;
   hasPreviousPage: boolean;
@@ -131,7 +216,7 @@ async function twentyFetch(
   init: RequestInit & { searchParams?: Record<string, string> } = {},
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
 ): Promise<any> {
-  const url = new URL(`${creds.apiUrl}/rest${path}`);
+  const url = crmRestUrl(creds.apiUrl, path);
   for (const [k, v] of Object.entries(init.searchParams ?? {})) {
     if (v != null && v !== '') url.searchParams.set(k, v);
   }
@@ -185,10 +270,11 @@ export async function listObjectsPage(
   object: string,
   opts: ListObjectsOptions = {},
 ): Promise<ListObjectsPage> {
+  const name = validateObjectName(object);
   const limit = opts.limit ?? 10;
   const depth = normalizeDepth(opts.depth);
   const search = opts.search?.trim() ?? '';
-  const path = `/${encodeURIComponent(object)}`;
+  const path = `/${encodeURIComponent(name)}`;
 
   const fetchOnePage = async (
     pageLimit: number,
@@ -330,9 +416,11 @@ export async function getObject(
   opts: { depth?: number } = {},
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
 ): Promise<any> {
+  const name = validateObjectName(object);
+  const recordId = validateRecordId(id);
   const data = await twentyFetch(
     creds,
-    `/${encodeURIComponent(object)}/${encodeURIComponent(id)}`,
+    `/${encodeURIComponent(name)}/${encodeURIComponent(recordId)}`,
     {
       method: 'GET',
       searchParams: { depth: String(normalizeDepth(opts.depth)) },
@@ -348,7 +436,9 @@ export async function createObject(
   payload: Record<string, unknown>,
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
 ): Promise<any> {
-  const data = await twentyFetch(creds, `/${object}`, {
+  const name = validateObjectName(object);
+  refuseSystemWrite(name);
+  const data = await twentyFetch(creds, `/${encodeURIComponent(name)}`, {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -363,20 +453,34 @@ export async function updateObject(
   payload: Record<string, unknown>,
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
 ): Promise<any> {
-  const data = await twentyFetch(creds, `/${object}/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(payload),
-  });
+  const name = validateObjectName(object);
+  const recordId = validateRecordId(id);
+  refuseSystemWrite(name);
+  const data = await twentyFetch(
+    creds,
+    `/${encodeURIComponent(name)}/${encodeURIComponent(recordId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
   return unwrapRecord(data);
 }
 
 /** Delete a record by id. Returns the deleted id on success. */
 // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
 export async function deleteObject(creds: TenantCreds, object: string, id: string): Promise<any> {
-  const data = await twentyFetch(creds, `/${object}/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
-  return unwrapRecord(data) ?? { id };
+  const name = validateObjectName(object);
+  const recordId = validateRecordId(id);
+  refuseSystemWrite(name);
+  const data = await twentyFetch(
+    creds,
+    `/${encodeURIComponent(name)}/${encodeURIComponent(recordId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+  return unwrapRecord(data) ?? { id: recordId };
 }
 
 /**
