@@ -1,7 +1,8 @@
 // Runtime regression for the managed-proxy Mattermost bypass.
-//   OPENCLAW_DIST=<openclaw@2026.9.5 dist> node --test bypass.test.mjs
-// Copies that dist, applies patch.py, and (for the runtime cases) installs
-// @openclaw/proxyline@0.3.12 beside the copy. The given dist is never written.
+//   OPENCLAW_DIST=<openclaw dist> node --test bypass.test.mjs
+// Copies that dist, applies patch.py, and (for the runtime cases) resolves
+// @openclaw/proxyline and @openclaw/fs-safe beside the copy. The given dist
+// is never written. Missing packages skip the runtime case with a clear message.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -19,8 +20,10 @@ import {
 } from './axle-mattermost-proxy-bypass.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, '../../../..');
 const patchPy = path.join(here, 'patch.py');
 const sourceDist = process.env.OPENCLAW_DIST;
+const isolationModules = path.join(repoRoot, 'tools/isolation/node_modules');
 const HOST = 'mattermost.spoke-example.svc';
 const PROVIDERS = [
   'https://api.x.ai/v1/models',
@@ -34,8 +37,8 @@ const PRIVATE_NOT_MATTERMOST = [
   'http://evil.mattermost.spoke-example.svc/api/v4/websocket',
   'ws://10.0.0.8:8065/api/v4/websocket',
   'https://llm-proxy.platform.svc.cluster.local/v1/models',
-  'http://127.0.0.1:9/api/v4/websocket',
 ];
+const LOOPBACK = ['http://127.0.0.1:9/api/v4/websocket', 'http://localhost:9/api/v4/users/me'];
 
 test('only an exact hostname is eligible', () => {
   const eligible = (value) => mattermostDirectHost({ AXLE_MATTERMOST_DIRECT_HOST: value });
@@ -106,26 +109,36 @@ function requestOnce(url, headers) {
   });
 }
 
-test('OPENCLAW_PROXY_ACTIVE=1 bypasses only the configured Mattermost host', {
-  skip: !sourceDist,
-}, async () => {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-proxy-bypass-'));
-  const dist = path.join(work, 'dist');
-  fs.cpSync(sourceDist, dist, { recursive: true });
-  const applied = spawnSync('python3', [patchPy, '--dist', dist, '--mode', 'apply'], {
-    encoding: 'utf8',
-  });
-  assert.equal(applied.status, 0, applied.stderr || applied.stdout);
-  // Logger and error formatting import the rest of OpenClaw (tslog, fs-safe).
-  // The proxy decision does not. Stub those two modules in the copy only.
-  fs.writeFileSync(
-    path.join(dist, 'logger-CYc3jrPs.mjs'),
-    'export function i() {}\nexport function n() {}\nexport function r() {}\nexport function t() {}\n',
+function openclawDepVersion(name, fallback) {
+  const pkgPath = sourceDist ? path.join(path.dirname(sourceDist), 'package.json') : '';
+  if (pkgPath && fs.existsSync(pkgPath)) {
+    const version = JSON.parse(fs.readFileSync(pkgPath, 'utf8')).dependencies?.[name];
+    if (typeof version === 'string' && version) return version;
+  }
+  return fallback;
+}
+
+function linkIsolationModules(work) {
+  if (!fs.existsSync(path.join(isolationModules, '@openclaw/proxyline'))) return false;
+  if (!fs.existsSync(path.join(isolationModules, '@openclaw/fs-safe'))) return false;
+  const dest = path.join(work, 'node_modules');
+  fs.mkdirSync(dest, { recursive: true });
+  for (const name of fs.readdirSync(isolationModules)) {
+    if (name === '.bin') continue;
+    const from = path.join(isolationModules, name);
+    const to = path.join(dest, name);
+    if (!fs.existsSync(to)) fs.symlinkSync(from, to);
+  }
+  return (
+    fs.existsSync(path.join(dest, '@openclaw/proxyline')) &&
+    fs.existsSync(path.join(dest, '@openclaw/fs-safe'))
   );
-  fs.writeFileSync(
-    path.join(dist, 'errors-CaVNZEd2.mjs'),
-    'export function i() {}\nexport function n(err) { return err instanceof Error ? err.message : String(err ?? ""); }\nexport function r(err) { return n(err); }\nexport function t(err) { return n(err); }\n',
-  );
+}
+
+function installRuntimeDeps(work) {
+  if (linkIsolationModules(work)) return true;
+  const proxyline = openclawDepVersion('@openclaw/proxyline', '0.4.0');
+  const fsSafe = openclawDepVersion('@openclaw/fs-safe', '0.26.7');
   const install = spawnSync(
     'npm',
     [
@@ -135,11 +148,83 @@ test('OPENCLAW_PROXY_ACTIVE=1 bypasses only the configured Mattermost host', {
       '--omit=dev',
       '--no-audit',
       '--no-fund',
-      '@openclaw/proxyline@0.3.12',
+      `@openclaw/proxyline@${proxyline}`,
+      `@openclaw/fs-safe@${fsSafe}`,
     ],
     { encoding: 'utf8' },
   );
-  assert.equal(install.status, 0, install.stderr || install.stdout);
+  return (
+    install.status === 0 &&
+    fs.existsSync(path.join(work, 'node_modules/@openclaw/proxyline')) &&
+    fs.existsSync(path.join(work, 'node_modules/@openclaw/fs-safe'))
+  );
+}
+
+function stubLifecycleHelpers(dist) {
+  const lifecycleName = fs
+    .readdirSync(dist)
+    .find(
+      (name) =>
+        name.startsWith('proxy-lifecycle-') &&
+        name.endsWith('.mjs') &&
+        fs.readFileSync(path.join(dist, name), 'utf8').includes('axle mattermost-proxy-bypass'),
+    );
+  assert.ok(lifecycleName, 'patched proxy-lifecycle module missing');
+  const src = fs.readFileSync(path.join(dist, lifecycleName), 'utf8');
+  // Logger and error formatting import the rest of OpenClaw (tslog, fs-safe).
+  // The proxy decision does not. Stub those modules in the copy only.
+  for (const match of src.matchAll(/from "\.\/((?:logger|errors)-[^"]+)"/g)) {
+    const name = match[1];
+    if (name.startsWith('logger-')) {
+      fs.writeFileSync(
+        path.join(dist, name),
+        'export function i() {}\nexport function n() {}\nexport function r() {}\nexport function t() {}\n',
+      );
+    } else {
+      fs.writeFileSync(
+        path.join(dist, name),
+        'export function i() {}\nexport function n(err) { return err instanceof Error ? err.message : String(err ?? ""); }\nexport function r(err) { return n(err); }\nexport function t(err) { return n(err); }\n',
+      );
+    }
+  }
+  return lifecycleName;
+}
+
+function bindLifecycle(mod, src) {
+  const exported = src.match(/export \{([^}]+)\}/);
+  assert.ok(exported, 'proxy-lifecycle export list missing');
+  const api = {};
+  for (const part of exported[1].split(',')) {
+    const [orig, alias] = part.trim().split(/\s+as\s+/);
+    api[orig] = mod[alias || orig];
+  }
+  for (const name of [
+    'startProxy',
+    'stopProxy',
+    'explainManagedProxyRoute',
+    'ensureInheritedManagedProxyRoutingActive',
+  ]) {
+    assert.equal(typeof api[name], 'function', name);
+  }
+  return api;
+}
+
+test('OPENCLAW_PROXY_ACTIVE=1 bypasses only the configured Mattermost host', {
+  skip: !sourceDist,
+}, async (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-proxy-bypass-'));
+  const dist = path.join(work, 'dist');
+  fs.cpSync(sourceDist, dist, { recursive: true });
+  const applied = spawnSync('python3', [patchPy, '--dist', dist, '--mode', 'apply'], {
+    encoding: 'utf8',
+  });
+  assert.equal(applied.status, 0, applied.stderr || applied.stdout);
+  stubLifecycleHelpers(dist);
+  if (!installRuntimeDeps(work)) {
+    fs.rmSync(work, { recursive: true, force: true });
+    t.skip('missing @openclaw/proxyline or @openclaw/fs-safe');
+    return;
+  }
 
   const seen = [];
   const proxy = http.createServer((req, res) => {
@@ -181,6 +266,8 @@ test('OPENCLAW_PROXY_ACTIVE=1 bypasses only the configured Mattermost host', {
     );
   assert.ok(lifecycleName, 'patched proxy-lifecycle module missing');
   let lifecycle;
+  let proxyApi;
+  let handle;
   const saved = {};
   for (const key of [
     'HTTP_PROXY',
@@ -200,6 +287,7 @@ test('OPENCLAW_PROXY_ACTIVE=1 bypasses only the configured Mattermost host', {
 
   try {
     lifecycle = await import(pathToFileURL(path.join(dist, lifecycleName)).href);
+    proxyApi = bindLifecycle(lifecycle, fs.readFileSync(path.join(dist, lifecycleName), 'utf8'));
     // Chart-shaped NO_PROXY, then the blanking startProxy performs. The flag
     // is already set, which is the inherited fleet path.
     process.env.OPENCLAW_PROXY_ACTIVE = '1';
@@ -213,35 +301,43 @@ test('OPENCLAW_PROXY_ACTIVE=1 bypasses only the configured Mattermost host', {
     delete process.env.OPENCLAW_PROXY_URL;
     delete process.env.OPENCLAW_PROXY_CA_FILE;
 
-    lifecycle.t();
+    proxyApi.ensureInheritedManagedProxyRoutingActive();
     process.env.NO_PROXY = '';
     process.env.no_proxy = '';
 
-    const mattermostWs = lifecycle.s(`ws://${HOST}:8065/api/v4/websocket`, 'websocket');
-    const mattermostHttp = lifecycle.s(`http://${HOST}:8065/api/v4/users/me`, 'node-http');
+    const mattermostWs = proxyApi.explainManagedProxyRoute(
+      `ws://${HOST}:8065/api/v4/websocket`,
+      'websocket',
+    );
+    const mattermostHttp = proxyApi.explainManagedProxyRoute(
+      `http://${HOST}:8065/api/v4/users/me`,
+      'node-http',
+    );
     assert.equal(mattermostWs.kind, 'direct');
     assert.equal(mattermostWs.reason, 'managed-proxy-bypass-policy');
     assert.equal(mattermostHttp.kind, 'direct');
     assert.equal(mattermostHttp.reason, 'managed-proxy-bypass-policy');
     for (const url of PROVIDERS) {
-      const decision = lifecycle.s(url, 'undici');
+      const decision = proxyApi.explainManagedProxyRoute(url, 'undici');
       assert.equal(decision.kind, 'proxied', url);
       assert.equal(decision.reason, 'managed-proxy-active', url);
     }
     for (const url of PRIVATE_NOT_MATTERMOST) {
-      const decision = lifecycle.s(url, 'websocket');
+      const decision = proxyApi.explainManagedProxyRoute(url, 'websocket');
       assert.equal(decision.kind, 'proxied', url);
     }
+    // Pinned runtime default loopbackMode is gateway-only, so loopback is direct
+    // even when the Mattermost host is a DNS name. Other private hosts stay proxied.
+    for (const url of LOOPBACK) {
+      const decision = proxyApi.explainManagedProxyRoute(url, 'websocket');
+      assert.equal(decision.kind, 'direct', url);
+    }
 
-    // Loopback is not a general bypass while the Mattermost host is a DNS name.
     // The same http.request path is what `ws` uses for the upgrade.
     seen.length = 0;
     const loopback = await requestOnce(`http://127.0.0.1:${directPort}/api/v4/users/me`);
-    assert.equal(loopback.status, 403, JSON.stringify(loopback));
-    assert.ok(
-      seen.some((line) => line.includes(`127.0.0.1:${directPort}`)),
-      seen.join('\n'),
-    );
+    assert.equal(loopback.status, 200, JSON.stringify(loopback));
+    assert.deepEqual(seen, [], seen.join('\n'));
 
     process.env.AXLE_MATTERMOST_DIRECT_HOST = '127.0.0.1';
     seen.length = 0;
@@ -279,25 +375,31 @@ test('OPENCLAW_PROXY_ACTIVE=1 bypasses only the configured Mattermost host', {
     // startProxy is the path that clears NO_PROXY. The bypass is the env host,
     // so blanking the list does not put the Mattermost socket back on Squid
     // and does not exempt the provider hosts that were in the old list.
-    lifecycle.i();
     process.env.NO_PROXY = `localhost,127.0.0.1,.svc,metadata.google.internal,${HOST}`;
     process.env.no_proxy = process.env.NO_PROXY;
     process.env.AXLE_MATTERMOST_DIRECT_HOST = HOST;
     delete process.env.OPENCLAW_PROXY_ACTIVE;
-    const handle = await lifecycle.a({ proxyUrl });
+    handle = await proxyApi.startProxy({ proxyUrl });
     assert.ok(handle, 'startProxy did not install the managed proxy');
-    assert.equal(process.env.NO_PROXY, '');
-    assert.equal(process.env.no_proxy, '');
+    assert.equal(process.env.NO_PROXY, '127.0.0.1,localhost,localhost.,::1,[::1],127.0.0.0/8');
+    assert.equal(process.env.no_proxy, process.env.NO_PROXY);
     assert.equal(process.env.OPENCLAW_PROXY_ACTIVE, '1');
-    const afterClear = lifecycle.s(`ws://${HOST}:8065/api/v4/websocket`, 'websocket');
+    const afterClear = proxyApi.explainManagedProxyRoute(
+      `ws://${HOST}:8065/api/v4/websocket`,
+      'websocket',
+    );
     assert.equal(afterClear.kind, 'direct');
     assert.equal(afterClear.reason, 'managed-proxy-bypass-policy');
-    for (const url of PROVIDERS) assert.equal(lifecycle.s(url, 'undici').kind, 'proxied', url);
+    for (const url of PROVIDERS)
+      assert.equal(proxyApi.explainManagedProxyRoute(url, 'undici').kind, 'proxied', url);
     delete process.env.AXLE_MATTERMOST_DIRECT_HOST;
-    assert.equal(lifecycle.s(`ws://${HOST}:8065/api/v4/websocket`, 'websocket').kind, 'proxied');
+    assert.equal(
+      proxyApi.explainManagedProxyRoute(`ws://${HOST}:8065/api/v4/websocket`, 'websocket').kind,
+      'proxied',
+    );
     await handle.stop();
   } finally {
-    lifecycle?.i?.();
+    if (handle) await handle.stop();
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;

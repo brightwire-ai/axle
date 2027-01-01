@@ -22,13 +22,42 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
-const sourceDist = process.env.OPENCLAW_DIST ?? '';
 const fixture =
   process.env.AXLE_SESSION_TOOL_FIXTURE ||
   join(repoRoot, 'tools/isolation/five-user-session-tools.mjs');
 const register = join(repoRoot, 'tools/isolation/register.mjs');
 const patch = fileURLToPath(new URL('./patch.py', import.meta.url));
 const unitTest = fileURLToPath(new URL('./unit.test.mjs', import.meta.url));
+const PATCH_MODULE = 'axle-session-tool-isolation.mjs';
+
+function distLooksPatched(dist) {
+  return existsSync(join(dist, PATCH_MODULE));
+}
+
+function packPristineDist() {
+  const packRoot = mkdtempSync(join(tmpdir(), 'axle-session-tool-pristine-'));
+  const packed = spawnSync('npm', ['pack', 'openclaw@2026.10.35'], {
+    cwd: packRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(packed.status, 0, packed.stderr || packed.stdout);
+  const tgz = readdirSync(packRoot).find((name) => name.endsWith('.tgz'));
+  assert.ok(tgz, 'npm pack did not produce a tarball');
+  const untar = spawnSync('tar', ['xzf', tgz], { cwd: packRoot, encoding: 'utf8' });
+  assert.equal(untar.status, 0, untar.stderr || untar.stdout);
+  const extracted = join(packRoot, 'package', 'dist');
+  assert.equal(existsSync(extracted), true);
+  return extracted;
+}
+
+function resolveUnpatchedDist() {
+  for (const candidate of [process.env.OPENCLAW_DIST_PRISTINE, process.env.OPENCLAW_DIST]) {
+    if (candidate && existsSync(candidate) && !distLooksPatched(candidate)) return candidate;
+  }
+  return packPristineDist();
+}
+
+const sourceDist = resolveUnpatchedDist();
 
 test('standalone unit matrix enforces machine-only main handoff boundary (#2677)', () => {
   // A nested runner that inherits NODE_TEST_CONTEXT exits 0 without reporting failures.
@@ -92,9 +121,9 @@ function reportOf(result) {
 test('session tool flag is off by default and on only for the patched copy', {
   timeout: 560_000,
 }, () => {
-  assert.ok(sourceDist, 'OPENCLAW_DIST is required');
+  assert.ok(sourceDist, 'an unpatched OpenClaw dist is required');
   const before = pinned(sourceDist);
-  assert.equal(existsSync(join(sourceDist, 'axle-session-tool-isolation.mjs')), false);
+  assert.equal(existsSync(join(sourceDist, PATCH_MODULE)), false);
   const copy = mkdtempSync(join(tmpdir(), 'axle-session-tool-dist-'));
   const copied = join(copy, 'dist');
   try {
@@ -167,5 +196,5 @@ test('session tool flag is off by default and on only for the patched copy', {
     rmSync(copy, { recursive: true, force: true });
   }
   assert.equal(pinned(sourceDist).digest, before.digest);
-  assert.equal(existsSync(join(sourceDist, 'axle-session-tool-isolation.mjs')), false);
+  assert.equal(existsSync(join(sourceDist, PATCH_MODULE)), false);
 });

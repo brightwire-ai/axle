@@ -18,6 +18,7 @@ This patch:
   every model fails, then lets the turn proceed
 - suppresses the user-facing /compact or /new sentence
 """
+import glob
 import os
 import shutil
 import sys
@@ -28,6 +29,8 @@ from _lib import die, find_one, parse_args  # noqa: E402
 MARKER = "/* axle compaction-reliability */"
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODULE = "axle-compaction-reliability.mjs"
+EMBEDDED_OLD = "before the next model request. Try again or run /compact."
+EMBEDDED_APPLIED = "before the next model request. Automatic compaction could not finish this turn."
 IMPORT = f'import {{ effectiveTurnBudget as axleEffectiveTurnBudget, proactiveThreshold as axleProactiveThreshold, cardSubscriptionThreshold as axleCardSubscriptionThreshold, compactionTiming as axleCompactionTiming, backgroundInFlight as axleBackgroundInFlight, noteBackgroundCompaction as axleNoteBackgroundCompaction, awaitBackgroundCompaction as axleAwaitBackgroundCompaction, kickBackgroundCompaction as axleKickBackgroundCompaction, logCompaction as axleLogCompaction, preflightFailureAction as axlePreflightFailureAction, userFacingCompactionReply as axleUserFacingCompactionReply, overflowRecoverySucceeded as axleOverflowRecoverySucceeded, runCompactionChain as axleRunCompactionChain }} from "./{MODULE}"; {MARKER}\n'
 DIRECT_IMPORT = 'import { t as axleCompactEmbeddedAgentSessionDirect } from "./compact-B2DBvubY.mjs";\n'
 
@@ -55,6 +58,34 @@ def patch_file(path: str, replacements: list[tuple[str, str, int]], mode: str) -
     print(f"  patched: {name}")
 
 
+def find_embedded(dist: str) -> str:
+    """Locate the embedded-agent module before or after this patch.
+
+    The first apply rewrites EMBEDDED_OLD, so a second apply cannot use that
+    text. Match either the original sentence or the already-applied sentence.
+    Missing or non-unique matches still fail closed.
+    """
+    pats = ["embedded-agent-*.js", "embedded-agent-*.mjs"]
+    hits: list[str] = []
+    seen: set[str] = set()
+    for pat in pats:
+        for path in sorted(glob.glob(os.path.join(dist, pat))):
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            src = open(path, encoding="utf-8", errors="replace").read()
+            if EMBEDDED_OLD in src or EMBEDDED_APPLIED in src:
+                seen.add(real)
+                hits.append(path)
+    if not hits:
+        die(
+            f"no file matching {pats} containing {EMBEDDED_OLD!r} or {EMBEDDED_APPLIED!r} under {dist}"
+        )
+    if len(hits) > 1:
+        die(f"anchor file not unique for {pats}: {hits}")
+    return hits[0]
+
+
 def main() -> None:
     args = parse_args("proactive compaction with a model chain and a local truncate fallback")
     module_src = os.path.join(HERE, MODULE)
@@ -71,7 +102,7 @@ def main() -> None:
         must_contain="function resolveEmbeddedCompactionTarget(params)",
     )
     reply = find_one(args.dist, "agent-runner-failure-reply-*.js", must_contain="function buildPreflightCompactionFailureText(")
-    embedded = find_one(args.dist, "embedded-agent-*.js", must_contain="before the next model request. Try again or run /compact.")
+    embedded = find_embedded(args.dist)
     redact = find_one(args.dist, "redact-*.js", must_contain="const CONTEXT_OVERFLOW_ERROR_MESSAGE =")
 
     context_import = 'import { a as resolveContextTokensForModel } from "./context-GJetvvYf.mjs";\n'
@@ -359,8 +390,8 @@ def main() -> None:
     )
     guidance_old = 'const CONTEXT_OVERFLOW_ERROR_MESSAGE = "Context overflow: prompt too large for the model. Try /reset (or /new) to start a fresh session, or use a larger-context model.";\n'
     guidance_new = 'const CONTEXT_OVERFLOW_ERROR_MESSAGE = "Context overflow persisted after automatic compaction."; ' + MARKER + "\n"
-    run_compact_old = "before the next model request. Try again or run /compact."
-    run_compact_new = "before the next model request. Automatic compaction could not finish this turn. " + MARKER
+    run_compact_old = EMBEDDED_OLD
+    run_compact_new = EMBEDDED_APPLIED + " " + MARKER
     patch_file(embedded, [
         (run_compact_old, run_compact_new, 1),
     ], args.mode)

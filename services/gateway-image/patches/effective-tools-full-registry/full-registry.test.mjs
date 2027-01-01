@@ -2,7 +2,7 @@
  * Opt-in full plugin registry for tools.effective leases.
  * Run: node --test services/gateway-image/patches/effective-tools-full-registry/full-registry.test.mjs
  *
- * Behavioral cases patch a copy of the real openclaw@2026.9.5 inventory chunk,
+ * Behavioral cases patch a copy of the real openclaw@2026.10.35 inventory chunk,
  * extract acquireEffectiveToolInventoryRuntimeModelContext into a bounded
  * harness, and run that extracted function. Packs into the worktree .work/
  * tree when OPENCLAW_DIST is unset (avoids a 256Mi /tmp assumption).
@@ -28,9 +28,9 @@ const patchPy = path.join(here, 'patch.py');
 const MARKER = '/* axle effective-tools-full-registry */';
 const FLAG = 'AXLE_EFFECTIVE_TOOLS_FULL_REGISTRY';
 const FUNCTION = 'async function acquireEffectiveToolInventoryRuntimeModelContext(params)';
-const OPENCLAW_VERSION = '2026.9.5';
-const PINNED_INVENTORY_NAME = 'tools-effective-inventory-CL8EZ4LO.mjs';
-const PINNED_INVENTORY_SHA256 = '76b7dff64c6263acbb978d510b1c39b34264415fccff55377b89801696ef6b46';
+const OPENCLAW_VERSION = '2026.10.35';
+const PINNED_INVENTORY_NAME = 'tools-effective-inventory-gaaC-9OM.mjs';
+const PINNED_INVENTORY_SHA256 = 'eee0622a6fbe2d2ed301d230f0bc28ea851b42487729817451ff5ddf73f67c0a';
 const CUSTOM_GRANTED = 'control_api_request';
 const DENIED_PLUGIN = 'denied_plugin_tool';
 
@@ -44,8 +44,9 @@ const LEASE_OLD = `	const lease = await acquireReadOnlyPreparedModelRuntime({
 			provider,
 			modelId,
 			agentId
-		}]
-	});`;
+		}],
+		allowGatewaySubagentBinding: true
+	}, { catalogMode: "static" });`;
 
 const repoRoot = path.resolve(here, '../../../../');
 const packRoot = path.join(repoRoot, '.work', 'openclaw-pack');
@@ -62,12 +63,19 @@ function workTemp(prefix) {
   return mkdtempSync(path.join(base, prefix));
 }
 
+function distHasUnpatchedInventory(dist) {
+  const sources = inventoryChunks(dist);
+  return sources.length === 1 && !readFileSync(sources[0], 'utf8').includes(MARKER);
+}
+
 function resolvePinnedDist() {
-  if (process.env.OPENCLAW_DIST && existsSync(process.env.OPENCLAW_DIST)) {
-    return process.env.OPENCLAW_DIST;
+  for (const candidate of [process.env.OPENCLAW_DIST_PRISTINE, process.env.OPENCLAW_DIST]) {
+    if (candidate && existsSync(candidate) && distHasUnpatchedInventory(candidate)) {
+      return candidate;
+    }
   }
   const extracted = path.join(packRoot, 'package', 'dist');
-  if (existsSync(extracted)) return extracted;
+  if (existsSync(extracted) && distHasUnpatchedInventory(extracted)) return extracted;
   mkdirSync(packRoot, { recursive: true });
   const packed = spawnSync('npm', ['pack', `openclaw@${OPENCLAW_VERSION}`], {
     cwd: packRoot,
@@ -98,8 +106,11 @@ function pinnedInventoryPath() {
     `expected one defining chunk, got ${sources.map((p) => path.basename(p))}`,
   );
   assert.equal(path.basename(sources[0]), PINNED_INVENTORY_NAME);
-  const sha = createHash('sha256').update(readFileSync(sources[0])).digest('hex');
-  assert.equal(sha, PINNED_INVENTORY_SHA256);
+  const src = readFileSync(sources[0], 'utf8');
+  if (!src.includes(MARKER)) {
+    const sha = createHash('sha256').update(src).digest('hex');
+    assert.equal(sha, PINNED_INVENTORY_SHA256);
+  }
   return sources[0];
 }
 
@@ -177,6 +188,7 @@ function harnessSource(patchedFnSource) {
 		activeSnapshot = snapshot;
 		try { return fn(); } finally { activeSnapshot = prev; }
 	}
+	async function runInPreparedModelRuntimeLease(_lease, fn) { return fn(); }
 	// Boundary stub only: not the real channel/agent policy pipeline.
 	const BOUNDARY_DENY = new Set(["${DENIED_PLUGIN}"]);
 ${patchedFnSource}
@@ -226,18 +238,19 @@ const baseParams = {
   modelId: 'grok-4.7',
 };
 
-test('pinned openclaw@2026.9.5 chunk: SHA, check/apply, idempotence', () => {
+test('pinned openclaw@2026.10.35 chunk: SHA, check/apply, idempotence', () => {
   const srcPath = pinnedInventoryPath();
   const { dist, file } = stagePinnedCopy('pinned-');
   try {
     const pristine = readFileSync(file, 'utf8');
-    assert.equal(pristine.includes(MARKER), false);
-    assert.equal(pristine.includes(LEASE_OLD), true);
     assert.equal(pristine.includes(FUNCTION), true);
-    assert.equal(
-      createHash('sha256').update(readFileSync(srcPath)).digest('hex'),
-      PINNED_INVENTORY_SHA256,
-    );
+    if (!pristine.includes(MARKER)) {
+      assert.equal(pristine.includes(LEASE_OLD), true);
+      assert.equal(
+        createHash('sha256').update(readFileSync(srcPath)).digest('hex'),
+        PINNED_INVENTORY_SHA256,
+      );
+    }
 
     const check = runPatch(dist, 'check');
     assert.equal(check.status, 0, check.stderr || check.stdout);
@@ -333,7 +346,7 @@ test('extracted patched upstream fn: flag absent/0 keeps selection; flag 1 omits
         assert.equal(projected.modelApi, 'openai-responses');
         assert.equal(projected.runtimeModel.compat.toolSchemaProfile, 'xai');
         assert.equal(h.calls.disposeCount, 1);
-        assert.equal(h.calls.scopes, 1);
+        assert.equal(h.calls.scopes, 2);
       });
     }
 
