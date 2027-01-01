@@ -38,7 +38,7 @@ function sessionIsLive(token: Record<string, unknown> | null): boolean {
     idleSeconds: timeouts.idleSeconds,
     maxSeconds: timeouts.maxSeconds,
     now: Date.now(),
-    requireTimestamps: false,
+    requireTimestamps: true,
   });
   return check.valid;
 }

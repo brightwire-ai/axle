@@ -122,6 +122,44 @@ describe('GET /api/auth/session-expired', () => {
     expect(res.cookies.get('__Secure-authjs.session-token.1')?.maxAge).toBe(0);
   });
 
+  it('clears a legacy session cookie that has no idle/max timestamps', async () => {
+    jwtMock.tokens['__Secure-authjs.session-token'] = {
+      sub: 'u1',
+      iat: Math.floor(Date.now() / 1000) - 60,
+    };
+    const res = await sessionExpired(
+      new Request('http://pulse:3000/api/auth/session-expired?callbackUrl=%2Fmodels', {
+        headers: { cookie: '__Secure-authjs.session-token=tok' },
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fmodels',
+    );
+    expect(res.cookies.get('__Secure-authjs.session-token')?.maxAge).toBe(0);
+    expect(res.cookies.get('authjs.session-token')?.maxAge).toBe(0);
+  });
+
+  it('clears a legacy chunked session cookie that is missing one timestamp', async () => {
+    jwtMock.tokens['__Secure-authjs.session-token'] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: Date.now() + 3_600_000,
+    };
+    const res = await sessionExpired(
+      new Request('http://pulse:3000/api/auth/session-expired?callbackUrl=%2Fmodels', {
+        headers: {
+          cookie: '__Secure-authjs.session-token.0=aaa; __Secure-authjs.session-token.1=bbb',
+        },
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fmodels',
+    );
+    expect(res.cookies.get('__Secure-authjs.session-token.0')?.maxAge).toBe(0);
+    expect(res.cookies.get('__Secure-authjs.session-token.1')?.maxAge).toBe(0);
+  });
+
   it('leaves a valid session unchanged', async () => {
     const now = Date.now();
     jwtMock.tokens['__Secure-authjs.session-token'] = {
