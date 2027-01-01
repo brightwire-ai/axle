@@ -995,6 +995,13 @@ sidecar:
   # dropClaimedBaseClients: remove exclusive-all base MCP clients (e.g. mercury) from mcp.local.json5.
   stripExclusiveTools: false
   dropClaimedBaseClients: false
+  # GITHUB_EVENT run-turn pack-policy enforcement (Refs #54). Default off: the
+  # sidecar env AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT is omitted, and
+  # every GITHUB_EVENT turn is rejected because the pinned gateway does not
+  # enforce a per-turn tool allowlist. Set true to pass the env as "true" on
+  # the sidecar only; the gateway-enforced bound is then the persona pack
+  # policy, which may be wider than the role's read-only tool list.
+  githubEventAllowPackPolicyEnforcement: false
   # Subscription model chains (Model sign-ins MS10, services/sidecar modelchain.js). When the gateway is
   # signed into a subscription (hub sign-in dialog), the sidecar puts that model at the front of each
   # ordinary seat's chain, including engineering (xai first, then openai, then the seat's LiteLLM model)

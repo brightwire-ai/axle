@@ -247,6 +247,22 @@ tokens and Mattermost bot tokens reach the gateway as `secrets.extra` keys plus
 `gateway.extraEnv` `secretKeyRef`s. `tests/test_hub_mode.sh` asserts the table above and that
 the spoke defaults do not move.
 
+## GitHub event turns (`sidecar.githubEventAllowPackPolicyEnforcement`)
+
+`GITHUB_EVENT` `run-turn` directives fail closed on the sidecar unless the
+installed gateway can enforce a per-turn tool allowlist. The pinned gateway
+does not, so the default is reject. Chart value
+`sidecar.githubEventAllowPackPolicyEnforcement` is default `false`: the
+sidecar container does not receive
+`AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT`, and a chart-deployed spoke
+rejects every `GITHUB_EVENT` turn. Set the value to `true` to pass that env as
+`"true"` on the sidecar only. The sidecar then treats the persona pack policy
+as the enforced bound, which may be wider than the role's read-only tool list.
+Only the exact env string `true` enables the opt-in.
+
+Release note: with the chart default, chart-deployed spokes reject every
+`GITHUB_EVENT` turn.
+
 ## Mail -> CRM ingest (`mailCrmIngest`)
 
 One nightly job for every spoke, switched on per spoke in the fleet (agent-packs spoke-base skill

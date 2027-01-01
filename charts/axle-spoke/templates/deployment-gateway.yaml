@@ -1496,6 +1496,12 @@ spec:
               value: {{ ternary "true" "false" (eq .Values.sidecar.stripExclusiveTools true) | quote }}
             - name: AXLE_DROP_CLAIMED_BASE_CLIENTS
               value: {{ ternary "true" "false" (eq .Values.sidecar.dropClaimedBaseClients true) | quote }}
+            # Default off: omit the env so GITHUB_EVENT turns stay fail-closed
+            # until an operator sets sidecar.githubEventAllowPackPolicyEnforcement.
+            {{- if eq .Values.sidecar.githubEventAllowPackPolicyEnforcement true }}
+            - name: AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT
+              value: "true"
+            {{- end }}
             # Claimed write tools stay on an entitled non-owner's tool list only while the
             # policy-engine redirect hook is on. Default false keeps those write tools denied (fail-closed).
             - name: AXLE_SPECIALIST_REDIRECTS

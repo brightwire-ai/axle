@@ -44,6 +44,22 @@ export const TOOL_EVENTS_CAP = 'tool-events';
 // table puts under operator.write (the same as `send`). No admin: senderIsOwner and model overrides are not needed.
 export const MESSAGE_SCOPES = Object.freeze(['operator.write']);
 
+const PER_TURN_TOOL_ALLOWLIST_UNSUPPORTED = Object.freeze({
+  supported: false,
+  reason: 'installed gateway does not enforce a per-turn tool allowlist',
+});
+
+/**
+ * Capability check for per-turn tool allowlist enforcement on the gateway `agent` RPC.
+ * Pinned openclaw@2026.10.35 (and lower bound 2026.9.5) AgentParamsSchema is a closed object
+ * (`additionalProperties: false`) with no per-turn tool allowlist field, and no in-repo gateway
+ * patch adds one. Reports unsupported in production; 'gateway-per-turn' enforcement is reserved
+ * for future gateway support.
+ */
+export function gatewayPerTurnToolAllowlistCapability() {
+  return PER_TURN_TOOL_ALLOWLIST_UNSUPPORTED;
+}
+
 /**
  * One-shot WebSocket RPC client for the OpenClaw gateway protocol v4
  * (connect challenge -> connect -> requests). Loopback backend clients

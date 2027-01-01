@@ -336,5 +336,12 @@ export function loadConfig(env = process.env) {
       ),
       graceSeconds: Math.min(120, Math.max(5, intOr(env, 'AXLE_HUB_CHAT_GRACE_SECONDS', 30))),
     },
+    // Bounded agent turns (handlers.js run-turn). Opt-in below lets GITHUB_EVENT turns treat the
+    // persona's pack policy as the enforced bound when the installed gateway lacks per-turn tool
+    // allowlist enforcement (pack tools.allow may be wider than the role's read-only list). Default off.
+    runTurn: {
+      githubEventAllowPackPolicyEnforcement:
+        env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT === 'true',
+    },
   };
 }

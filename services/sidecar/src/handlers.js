@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { postBlockerStatus } from './blockerstatus.js';
 import { createChatTurn } from './chatturn.js';
+import { gatewayPerTurnToolAllowlistCapability } from './gateway.js';
 import { diffHashes, hashLayers } from './hash.js';
 import { createHubAgentPost } from './hubagentpost.js';
 import { clearHubAgentStamp, validHubAgentStamp, writeHubAgentStamp } from './hubagentstamp.js';
@@ -82,19 +83,80 @@ const GITHUB_EVENT_READ_ONLY_TOOLS = new Set([
 ]);
 const RUN_TURN_MESSAGE_MAX = 8000;
 
+function toolMatchesPrefix(tool, prefix) {
+  if (!prefix) return false;
+  if (
+    tool.startsWith(`${prefix}__`) ||
+    tool.startsWith(`${prefix}_`) ||
+    tool.startsWith(`${prefix}/`)
+  ) {
+    return true;
+  }
+  return prefix.startsWith('planka-') && tool.startsWith('planka_');
+}
+
+function globMatches(pattern, value) {
+  let pi = 0;
+  let vi = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (vi < value.length) {
+    if (pi < pattern.length && pattern[pi] === value[vi]) {
+      pi++;
+      vi++;
+    } else if (pi < pattern.length && pattern[pi] === '*') {
+      starIdx = pi++;
+      matchIdx = vi;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      vi = ++matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === '*') pi++;
+  return pi === pattern.length;
+}
+
+function toolDeniedByPack(tool, denyEntries) {
+  const target = typeof tool === 'string' ? tool.trim().toLowerCase() : '';
+  if (!target || !Array.isArray(denyEntries) || !denyEntries.length) return false;
+  for (const entry of denyEntries) {
+    if (typeof entry !== 'string') continue;
+    const raw = entry.trim().toLowerCase();
+    if (!raw) continue;
+    if (raw === '*' || raw === target) return true;
+    // Pinned OpenClaw 2026.10.35 treats a `bundle-mcp` deny as deny-all for MCP
+    // tools: expandPluginGroups maps plugin id `bundle-mcp` onto every tool with
+    // that pluginId, and createMcpServerToolDenyMatcher excludes every MCP
+    // server when the denylist contains `bundle-mcp`. MCP tool names are
+    // `<server>__<tool>` (buildSafeToolName).
+    if (raw === 'bundle-mcp' && (target === 'bundle-mcp' || target.includes('__'))) return true;
+    if (raw.startsWith('group:')) {
+      const group = raw.slice('group:'.length);
+      if (
+        group === '*' ||
+        group === 'all' ||
+        group === 'mcp' ||
+        group === 'plugins' ||
+        toolMatchesPrefix(target, group)
+      ) {
+        return true;
+      }
+    } else if (raw.endsWith('/*')) {
+      if (toolMatchesPrefix(target, raw.slice(0, -2))) return true;
+    } else if (raw.includes('*')) {
+      if (globMatches(raw, target)) return true;
+    }
+  }
+  return false;
+}
+
 function toolAllowedByPack(tool, packTools) {
   for (const raw of packTools) {
     if (raw === tool) return true;
     if (raw.endsWith('/*')) {
-      const prefix = raw.slice(0, -2);
-      if (
-        tool.startsWith(`${prefix}__`) ||
-        tool.startsWith(`${prefix}_`) ||
-        tool.startsWith(`${prefix}/`)
-      ) {
-        return true;
-      }
-      if (prefix.startsWith('planka-') && tool.startsWith('planka_')) return true;
+      if (toolMatchesPrefix(tool, raw.slice(0, -2))) return true;
     } else if (raw.endsWith('*') && raw.length > 1) {
       if (tool.startsWith(raw.slice(0, -1))) return true;
     }
@@ -145,13 +207,7 @@ const CONVERSATION_REPLY_LINE =
 const CONVERSATION_EMPTY_REPLY =
   'This turn finished without a text reply. A tool call is not relayed; say what you did in the next message.';
 
-/**
- * The persona's pack tool allowlist as scoped on this spoke: entries.<agent>.tools.allow minus
- * tools.deny, minus destructive and peer/delegation tools, sorted. Null when the persona has no
- * pack tool policy on this spoke (no overlay file, no entry, or no tools.allow): the caller then
- * keeps its own bound instead of inventing one.
- */
-export async function personaPackTools(overlayDir, agent) {
+async function readPersonaPackEntryTools(overlayDir, agent) {
   if (!overlayDir || typeof agent !== 'string' || !agent) return null;
   let text;
   try {
@@ -170,11 +226,53 @@ export async function personaPackTools(overlayDir, agent) {
   } catch {
     return null;
   }
-  const tools =
+  return (
     // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
     entry && entry.tools && typeof entry.tools === 'object' && !Array.isArray(entry.tools)
       ? entry.tools
-      : null;
+      : null
+  );
+}
+
+async function readPersonaPackToolPolicy(overlayDir, agent) {
+  const tools = await readPersonaPackEntryTools(overlayDir, agent);
+  if (
+    !tools ||
+    !Array.isArray(tools.allow) ||
+    !tools.allow.some((t) => typeof t === 'string' && t)
+  ) {
+    return null;
+  }
+  // A present tools.deny must be an array of strings. A string, a non-array, or
+  // an array with a non-string entry is malformed: GITHUB_EVENT fails closed
+  // instead of treating the deny list as empty.
+  let deny = [];
+  let malformedDeny = false;
+  if (Object.hasOwn(tools, 'deny')) {
+    if (!Array.isArray(tools.deny) || tools.deny.some((t) => typeof t !== 'string')) {
+      malformedDeny = true;
+    } else {
+      deny = [...new Set(tools.deny)];
+    }
+  }
+  const allow = [
+    ...new Set(
+      tools.allow.filter(
+        (t) => typeof t === 'string' && t && !DESTRUCTIVE_TOOL_RE.test(t) && !PEER_TOOL_RE.test(t),
+      ),
+    ),
+  ];
+  return { allow, deny, malformedDeny };
+}
+
+/**
+ * The persona's pack tool allowlist as scoped on this spoke: entries.<agent>.tools.allow minus
+ * tools.deny, minus destructive and peer/delegation tools, sorted. Null when the persona has no
+ * pack tool policy on this spoke (no overlay file, no entry, or no tools.allow): the caller then
+ * keeps its own bound instead of inventing one.
+ */
+export async function personaPackTools(overlayDir, agent) {
+  const tools = await readPersonaPackEntryTools(overlayDir, agent);
   if (!tools || !Array.isArray(tools.allow) || !tools.allow.length) return null;
   const deny = new Set(
     (Array.isArray(tools.deny) ? tools.deny : []).filter((t) => typeof t === 'string'),
@@ -562,6 +660,10 @@ export function createHandlers({
       cfg.runTurn?.graceSeconds ?? (Number(process.env.AXLE_RUN_TURN_GRACE_SECONDS) || 30),
     thinking: cfg.runTurn?.thinking || process.env.AXLE_RUN_TURN_THINKING || '',
     maxReplyChars: 4000,
+    githubEventAllowPackPolicyEnforcement: () =>
+      cfg.runTurn?.githubEventAllowPackPolicyEnforcement !== undefined
+        ? cfg.runTurn.githubEventAllowPackPolicyEnforcement === true
+        : process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT === 'true',
   };
   const rejected = (error, extra = {}) => ({ __status: 'rejected', error, ...extra });
 
@@ -625,6 +727,7 @@ export function createHandlers({
     if (!message.trim()) return rejected('params.message is required');
     let tools = Array.isArray(p.tools) ? p.tools.filter((t) => typeof t === 'string') : [];
     let toolsFromPack = false;
+    let enforcement = null;
     // A hub-started conversation turn uses the persona's pack tool allowlist as scoped on this
     // spoke (personaPackTools); the directive's tools list (the Control API sends its run-turn
     // defaults) is not that turn's ceiling. The list the turn had travels in the message, the
@@ -647,7 +750,11 @@ export function createHandlers({
         message = `${message}\n\n${extra}`;
     } else if (p.rule === GITHUB_EVENT_RULE) {
       if (!tools.length) {
-        return rejected('GITHUB_EVENT run-turn requires an explicit read-only tools allowlist');
+        return rejected('GITHUB_EVENT run-turn requires an explicit read-only tools allowlist', {
+          tools,
+          toolsFromPack: false,
+          enforcement: 'rejected',
+        });
       }
       const disallowed = tools.filter(
         (t) =>
@@ -659,17 +766,49 @@ export function createHandlers({
       if (disallowed.length) {
         return rejected(
           `GITHUB_EVENT run-turn rejected non-read-only tools: ${disallowed.join(', ')}`,
+          { toolsFromPack: false, enforcement: 'rejected' },
         );
       }
-      const packTools = await personaPackTools(cfg.overlayDir, agent);
-      if (packTools) {
-        tools = tools.filter((t) => toolAllowedByPack(t, packTools));
-        toolsFromPack = true;
-        if (!tools.length) {
-          return rejected(
-            `GITHUB_EVENT run-turn has no read-only tools permitted by persona ${agent} pack policy`,
-          );
+      const packPolicy = await readPersonaPackToolPolicy(cfg.overlayDir, agent);
+      if (!packPolicy) {
+        return rejected('GITHUB_EVENT run-turn requires a persona pack tool policy on this spoke', {
+          toolsFromPack: false,
+          enforcement: 'rejected',
+        });
+      }
+      if (packPolicy.malformedDeny) {
+        return rejected('GITHUB_EVENT run-turn persona pack tools.deny is malformed', {
+          toolsFromPack: false,
+          enforcement: 'rejected',
+        });
+      }
+      tools = tools.filter(
+        (t) => toolAllowedByPack(t, packPolicy.allow) && !toolDeniedByPack(t, packPolicy.deny),
+      );
+      toolsFromPack = true;
+      if (!tools.length) {
+        return rejected(
+          `GITHUB_EVENT run-turn has no read-only tools permitted by persona ${agent} pack policy`,
+          { toolsFromPack: true, enforcement: 'rejected' },
+        );
+      }
+      const capability = gatewayPerTurnToolAllowlistCapability();
+      if (!capability.supported) {
+        if (!runTurnCfg.githubEventAllowPackPolicyEnforcement()) {
+          return rejected(capability.reason, {
+            tools,
+            toolsFromPack: true,
+            enforcement: 'rejected',
+          });
         }
+        enforcement = 'pack-policy';
+      } else {
+        // Reserved for future gateway support ('gateway-per-turn'); fail closed until implemented.
+        return rejected('installed gateway does not enforce a per-turn tool allowlist', {
+          tools,
+          toolsFromPack: true,
+          enforcement: 'rejected',
+        });
       }
       const readOnlyLine = `Read-only tool ceiling: ${tools.join(', ')}. Do not call any other tool, write to GitHub, dispatch runners, or post to chat.`;
       if (message.length + readOnlyLine.length + 2 <= RUN_TURN_MESSAGE_MAX) {
@@ -932,6 +1071,7 @@ export function createHandlers({
       graceSeconds: runTurnCfg.graceSeconds,
       tools,
       toolsFromPack,
+      ...(enforcement ? { enforcement } : {}),
       deliver,
       messageTool: false,
       idempotencyKey,
@@ -969,6 +1109,7 @@ export function createHandlers({
               resumed,
               model,
               timeoutSeconds,
+              ...(enforcement ? { toolsFromPack, enforcement } : {}),
               directive: d.id,
               requester: d.requester,
             },

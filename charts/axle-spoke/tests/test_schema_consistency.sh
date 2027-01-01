@@ -22,6 +22,14 @@ for k in ("tenant", "pack", "budgets", "gateway", "pulse", "sidecar", "policy", 
 assert chart["properties"]["blockerLoop"]["properties"]["enabled"]["type"] == "boolean"
 assert fleet["properties"]["blockerLoop"]["properties"]["enabled"]["type"] == "boolean"
 assert chart["properties"]["signedAdoptionRelease"]["pattern"] == fleet["properties"]["signedAdoptionRelease"]["pattern"], "signedAdoptionRelease pattern drift"
+# Fleet sidecar is additionalProperties: false, so a chart opt-in that fleet
+# values may set must be declared on both schemas with the same contract.
+chart_opt = chart["properties"]["sidecar"]["properties"]["githubEventAllowPackPolicyEnforcement"]
+fleet_opt = fleet["properties"]["sidecar"]["properties"].get("githubEventAllowPackPolicyEnforcement")
+assert fleet_opt is not None, "fleet schema missing sidecar.githubEventAllowPackPolicyEnforcement"
+assert fleet_opt.get("type") == chart_opt.get("type") == "boolean", "githubEventAllowPackPolicyEnforcement type drift"
+assert fleet_opt.get("description") == chart_opt.get("description"), "githubEventAllowPackPolicyEnforcement description drift"
+assert fleet_opt.get("default") == chart_opt.get("default"), "githubEventAllowPackPolicyEnforcement default drift"
 print("schema consistency ok")
 PY
 
@@ -49,6 +57,18 @@ jsonschema.validate(sample, fleet)
 # The ApplicationSet injects tenant.slug/tenant.profile before the chart sees the file.
 merged = json.loads(json.dumps(sample)); merged["tenant"]["slug"] = "canary"; merged["tenant"]["profile"] = sample["profile"]
 jsonschema.validate(merged, chart)
+# A fleet values file may set the GITHUB_EVENT pack-policy opt-in.
+for enabled in (False, True):
+    opted = json.loads(json.dumps(sample))
+    opted["sidecar"] = {"githubEventAllowPackPolicyEnforcement": enabled}
+    jsonschema.validate(opted, fleet)
+    opted_chart = json.loads(json.dumps(opted)); opted_chart["tenant"]["slug"] = "canary"; opted_chart["tenant"]["profile"] = sample["profile"]
+    jsonschema.validate(opted_chart, chart)
+try:
+    bad_opt = json.loads(json.dumps(sample)); bad_opt["sidecar"] = {"githubEventAllowPackPolicyEnforcement": "true"}
+    jsonschema.validate(bad_opt, fleet); raise SystemExit("fleet schema accepted string githubEventAllowPackPolicyEnforcement")
+except jsonschema.ValidationError:
+    pass
 for bad in ({"profile": "gold"}, {"tenant": {"hostname": "x", "slug": "Bad"}}, {"images": {"gateway": "x@sha256:0"}}, {"blockerLoop": {"enabled": "true"}}, {"blockerLoop": {"unknown": True}}):
     s = dict(sample); s.update(bad)
     try:

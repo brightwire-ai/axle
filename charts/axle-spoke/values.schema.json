@@ -2322,6 +2322,10 @@
           "type": "boolean",
           "description": "Remove exclusive-all base MCP clients from mcp.local.json5 when claimed by an active specialist (Cohort Engine PRD F4). Default false."
         },
+        "githubEventAllowPackPolicyEnforcement": {
+          "type": "boolean",
+          "description": "Pass AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT=true to the sidecar only when true. Default false: the env is omitted and chart-deployed spokes reject every GITHUB_EVENT turn."
+        },
         "modelAuthChain": {
           "type": "object",
           "additionalProperties": false,
