@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "module-rag-api values",
+  "description": "Validates conversation-connector retention flags. Other keys stay open: the fleet loads spokes/<slug>/values.yaml unchanged and it carries axle-spoke keys the module chart does not define.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "connectors": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "reconcileDryRun": {
+          "type": "boolean",
+          "description": "When true, a complete crawl logs how many rows reconcile would remove and deletes none. Default false."
+        },
+        "mattermost": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "reconcileDeleted": {
+              "type": "boolean",
+              "description": "Opt-in removal of deleted or withdrawn mattermost:// conversation threads. Default false: deletions in the index are permanent."
+            }
+          }
+        },
+        "teams": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "reconcileDeleted": {
+              "type": "boolean",
+              "description": "Opt-in removal of deleted or withdrawn teams:// conversation threads. Default false: deletions in the index are permanent."
+            }
+          }
+        }
+      }
+    }
+  }
+}

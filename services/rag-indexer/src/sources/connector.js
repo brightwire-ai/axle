@@ -9,8 +9,10 @@
 // source, modified time, chunker version and embed profile are unchanged is not fetched again;
 // a fetched one whose text hash is unchanged is not re-embedded), chunking, ingest with
 // citations, the skip taxonomy, and a guarded reconcile scoped to the collection (only after a
-// complete listing: never on an empty or truncated one). requireComplete can enforce
-// source-health reporting independently of deletion reconciliation (e.g. retained threads).
+// complete listing: never on a truncated or partial one; an empty live set reconciles only when
+// the source sets listing.completeEmpty). requireComplete can enforce source-health reporting
+// independently of deletion reconciliation (e.g. retained threads). RAG_RECONCILE_DRY_RUN=true
+// logs the orphan count and deletes nothing.
 const { chunkDocument, CHUNKER_VERSION } = require('../chunk');
 const rag = require('../ragClient');
 const { withTimeout } = require('../fetchTimeout');
@@ -62,6 +64,10 @@ async function runConnector({
   listItems,
   fetchDocument,
   reconcile = true,
+  // Optional source-prefix scope for a collection shared by several providers
+  // (conversations holds teams:// and mattermost://). Only rows whose source starts
+  // with this prefix are reconcile candidates, so one provider never deletes another's rows.
+  reconcileScope = null,
   requireComplete = false,
   env = process.env,
   log = () => {},
@@ -71,6 +77,7 @@ async function runConnector({
   const concurrency = Math.max(1, Number(env.RAG_CONNECTOR_CONCURRENCY) || 2);
   const forceReindex = flag(env, 'RAG_FORCE_REINDEX', false);
   const allowReconcile = reconcile && flag(env, 'RAG_RECONCILE', true);
+  const reconcileDryRun = flag(env, 'RAG_RECONCILE_DRY_RUN', false);
   const maxTextChars = Math.max(1000, Number(env.RAG_MAX_EXTRACTED_CHARS) || 2_000_000);
   const maxTokens = Math.max(100, Number(env.RAG_CHUNK_TOKENS) || 450);
   // A whole textbook chunks into thousands of pieces and OOMKilled the Tenant C connector at 2Gi (2026-09-28).
@@ -208,19 +215,34 @@ async function runConnector({
     else skipped++;
   }
   let reconciled = 0,
-    reconcileFailed = 0;
-  if (allowReconcile && indexedDocs && !listing.truncated && live.size > 0 && !listing.partial) {
+    reconcileFailed = 0,
+    reconcileWouldRemove = 0;
+  // listing.completeEmpty: the source proved a complete listing that legitimately holds no
+  // documents (every thread deleted), so an empty live set may still reconcile.
+  const emptyOk = live.size > 0 || listing.completeEmpty === true;
+  if (allowReconcile && indexedDocs && !listing.truncated && emptyOk && !listing.partial) {
     // A source may name rows it could not re-list but must keep (SharePoint: a site Graph no longer finds).
     if (typeof listing.keep === 'function')
       // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
       for (const d of indexedDocs) if (d && d.source && listing.keep(d)) live.add(d.source);
-    for (const id of rag.computeOrphans(indexedDocs, live, collection)) {
-      try {
-        await rag.deleteDocument(ragUrl, id, { fetchImpl: timed });
-        reconciled++;
-      } catch (e) {
-        reconcileFailed++;
-        log(`${name}: reconcile delete ${id} failed: ${e.message}`);
+    const candidates = reconcileScope
+      ? indexedDocs.filter(
+          (d) => d && typeof d.source === 'string' && d.source.startsWith(reconcileScope),
+        )
+      : indexedDocs;
+    const orphans = rag.computeOrphans(candidates, live, collection);
+    if (reconcileDryRun) {
+      reconcileWouldRemove = orphans.length;
+      log(`${name}: reconcile dry-run would remove ${reconcileWouldRemove} row(s)`);
+    } else {
+      for (const id of orphans) {
+        try {
+          await rag.deleteDocument(ragUrl, id, { fetchImpl: timed });
+          reconciled++;
+        } catch (e) {
+          reconcileFailed++;
+          log(`${name}: reconcile delete ${id} failed: ${e.message}`);
+        }
       }
     }
   } else if (allowReconcile) {
@@ -264,6 +286,7 @@ async function runConnector({
     truncated: Boolean(listing.truncated),
     partial: Boolean(listing.partial),
     ...(reconcileFailed ? { reconcile_failed: reconcileFailed } : {}),
+    ...(reconcileDryRun && allowReconcile ? { reconcile_dry_run: reconcileWouldRemove } : {}),
     ...(incomplete ? { error } : {}),
   };
 }

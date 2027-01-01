@@ -32,6 +32,10 @@ function channels(env) {
     return { team_id: c.team_id.toLowerCase(), channel_id: c.channel_id };
   });
 }
+// Opt-in retention reconcile for conversation threads. Default off: current behaviour.
+function retentionReconcile(env) {
+  return env.TEAMS_RECONCILE_DELETED === 'true';
+}
 function bound(raw, fallback, maximum) {
   const n = Number(raw || fallback);
   if (!Number.isSafeInteger(n) || n < 1 || n > maximum)
@@ -118,15 +122,34 @@ async function run({ ragUrl, log = () => {}, env = process.env, mcp, fetchImpl =
     env,
     log,
     fetchImpl,
-    // Thread removal/retention is a separate decision; never reconcile other
-    // providers that share the opt-in conversations collection.
-    reconcile: false,
+    // Thread removal/retention is opt-in (TEAMS_RECONCILE_DELETED=true) until the owner
+    // decides retention. When on, reconcile only teams:// rows in the shared
+    // conversations collection, never another provider's rows.
+    reconcile: retentionReconcile(env),
+    reconcileScope: 'teams://',
     requireComplete: true,
     listItems: async () => {
       const items = [];
+      let listedChannels = 0;
       for (const c of allowed) {
         const detail = await client.callStructured(server, 'teams_get_channel', c);
-        if (detail.channel?.id !== c.channel_id || detail.channel?.membershipType !== 'standard') {
+        if (detail.channel?.id !== c.channel_id) {
+          throw new Error('Teams channel metadata does not match the allowlist entry');
+        }
+        if (detail.channel?.membershipType !== 'standard') {
+          // A verified private or shared channel is no longer a public source. With retention
+          // reconcile on, leave its threads out of the live set so they are removed; otherwise
+          // keep refusing the run as before.
+          if (
+            retentionReconcile(env) &&
+            ['private', 'shared'].includes(detail.channel?.membershipType)
+          ) {
+            log(
+              `teams: channel ${c.channel_id} is ${detail.channel.membershipType}; its indexed threads leave the live set`,
+            );
+            listedChannels++;
+            continue;
+          }
           throw new Error('Teams ingestion accepts only verified standard public channels');
         }
         const roots = await pages(client, server, 'teams_list_messages', c, maxPages, maxThreads);
@@ -148,8 +171,10 @@ async function run({ ragUrl, log = () => {}, env = process.env, mcp, fetchImpl =
           if (items.length > maxThreads)
             throw new Error('Teams thread cap reached; crawl incomplete');
         }
+        listedChannels++;
       }
-      return { items };
+      // Every allowed channel was verified and fully listed (paging throws otherwise).
+      return { items, completeEmpty: listedChannels === allowed.length };
     },
     fetchDocument: async (item) => {
       const replies = await pages(
@@ -179,4 +204,4 @@ async function run({ ragUrl, log = () => {}, env = process.env, mcp, fetchImpl =
   });
   return result;
 }
-module.exports = { run, channels, textBody, pages };
+module.exports = { run, channels, textBody, pages, retentionReconcile };

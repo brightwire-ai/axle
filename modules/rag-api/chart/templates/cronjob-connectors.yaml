@@ -107,6 +107,8 @@ spec:
                   value: {{ $root.Values.indexer.chunkTokens | quote }}
                 - name: RAG_MAX_DOC_CHUNKS
                   value: {{ $cx.maxDocChunks | quote }}
+                - name: RAG_RECONCILE_DRY_RUN
+                  value: {{ $cx.reconcileDryRun | default false | quote }}
                 {{- with $cx.excludePathRegex }}
                 - name: RAG_EXCLUDE_PATH_REGEX
                   value: {{ . | quote }}
@@ -120,6 +122,8 @@ spec:
                   value: {{ $c.maxPages | quote }}
                 - name: MATTERMOST_MAX_THREADS
                   value: {{ $c.maxThreads | quote }}
+                - name: MATTERMOST_RECONCILE_DELETED
+                  value: {{ $c.reconcileDeleted | default false | quote }}
                 {{- else if eq $name "teams" }}
                 - name: TEAMS_FULL_AUDIENCE_APPROVED
                   value: "true"
@@ -131,6 +135,8 @@ spec:
                   value: {{ $c.maxThreads | quote }}
                 - name: TEAMS_MAX_REPLIES
                   value: {{ $c.maxReplies | quote }}
+                - name: TEAMS_RECONCILE_DELETED
+                  value: {{ $c.reconcileDeleted | default false | quote }}
                 {{- else if eq $name "fireflies" }}
                 - name: FIREFLIES_SINCE_DAYS
                   value: {{ $c.sinceDays | quote }}
