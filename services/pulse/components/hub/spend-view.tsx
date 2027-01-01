@@ -165,10 +165,10 @@ export function SpendView({
         }))}
       />
       <nav aria-label="Cost sections" className="flex flex-wrap gap-3 text-sm">
-        <a href="#fleet-costs" className="font-semibold text-brand-purple underline">
+        <a href="#fleet-costs" className="touch-target font-semibold text-brand-purple underline">
           Fleet costs
         </a>
-        <a href="#hub-costs" className="font-semibold text-brand-purple underline">
+        <a href="#hub-costs" className="touch-target font-semibold text-brand-purple underline">
           Hub costs
         </a>
       </nav>

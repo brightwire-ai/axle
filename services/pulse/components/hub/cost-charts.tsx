@@ -294,7 +294,7 @@ export function FleetCostSection({
       <BurnTable spokes={story.spokes} />
       <p className="dv2-note">
         Cloud infrastructure cost (GCP or Azure billing) lives on the{' '}
-        <a href="/spend" className="font-semibold text-brand-purple underline">
+        <a href="/spend" className="touch-target font-semibold text-brand-purple underline">
           Cloud spend
         </a>{' '}
         tab.

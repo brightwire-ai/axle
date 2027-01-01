@@ -62,7 +62,7 @@ export function ModelUsageTabs({
             href={href}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'touch-target inline-flex min-h-10 items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors',
+              'touch-target inline-flex md:min-h-10 items-center gap-1.5 rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors',
               active
                 ? 'border-brand-purple bg-brand-purple text-white shadow-brand-sm'
                 : 'border-brand-border bg-white text-brand-ink hover:border-brand-purple-mid hover:bg-brand-surface-low',
