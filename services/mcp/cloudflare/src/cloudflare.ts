@@ -10,13 +10,13 @@ const CF_API = 'https://api.cloudflare.com/client/v4';
 
 /** A path segment the WHATWG URL parser treats as . or .. (also %2e forms). */
 function isDotSegment(seg: string): boolean {
-  let d = seg;
+  let decoded: string;
   try {
-    d = decodeURIComponent(seg);
+    decoded = decodeURIComponent(seg);
   } catch {
-    d = seg;
+    decoded = seg;
   }
-  return d === '.' || d === '..';
+  return decoded === '.' || decoded === '..';
 }
 
 function encodePathId(id: string): string {
