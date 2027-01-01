@@ -39,7 +39,7 @@ function pr(over = {}) {
     merged: false,
     labels: [],
     labelsKnown: true,
-    headRef: 'card/1891807262486299894-stale-draft-pr-sweeper',
+    headRef: 'card/9000000000000001068-stale-draft-pr-sweeper',
     headRepo: repo,
     headSha: HEAD_SHA,
     baseRef: 'main',
@@ -323,18 +323,18 @@ test('draftLastActivityAt: the newest of creation, commits and foreign comments'
 });
 
 test('linkedCard: the PR body card URL, the card-<id> ticket form, or the card branch, else null', () => {
-  const url = 'https://boards.example.test/cards/1891807262486299894';
+  const url = 'https://boards.example.test/cards/9000000000000001068';
   assert.deepEqual(linkedCard(pr({ body: `Card: ${url}\n` })), {
     card: url,
-    cardId: '1891807262486299894',
+    cardId: '9000000000000001068',
   });
   assert.deepEqual(
-    linkedCard(pr({ body: 'Ticket: card-1891807262486299894 (sweeper)', headRef: 'feature/x' })),
-    { card: null, cardId: '1891807262486299894' },
+    linkedCard(pr({ body: 'Ticket: card-9000000000000001068 (sweeper)', headRef: 'feature/x' })),
+    { card: null, cardId: '9000000000000001068' },
   );
   assert.deepEqual(
-    linkedCard(pr({ body: '', headRef: 'card/1891807262486299894-stale-draft-pr-sweeper' })),
-    { card: null, cardId: '1891807262486299894' },
+    linkedCard(pr({ body: '', headRef: 'card/9000000000000001068-stale-draft-pr-sweeper' })),
+    { card: null, cardId: '9000000000000001068' },
   );
   assert.deepEqual(linkedCard(pr({ body: '', headRef: 'feature/x' })), null);
   assert.deepEqual(
@@ -383,7 +383,7 @@ test('run: warns a quiet draft (comment + stale label + card report) and is idle
   assert.equal(github.prs[0].labels.join(), 'stale');
   // The card the branch names got the ## REPORT comment.
   assert.equal(cards.posts.length, 1);
-  assert.equal(cards.posts[0].cardId, '1891807262486299894');
+  assert.equal(cards.posts[0].cardId, '9000000000000001068');
   assert.ok(cards.posts[0].text.startsWith('## REPORT stale-draft-sweeper'));
   assert.ok(cards.posts[0].text.includes('warned (stale)'));
   assert.ok(audit.events.some((e) => e.event === 'draft.warned' && e.subject === 'org/axle#1'));
@@ -420,7 +420,7 @@ test('run: closes a draft idle past the threshold, keeps the branch, and says ho
   assert.equal(cards.posts.length, 1);
   assert.ok(cards.posts[0].text.includes('closed as stale'));
   assert.ok(
-    cards.posts[0].text.includes('branch: `card/1891807262486299894-stale-draft-pr-sweeper` kept'),
+    cards.posts[0].text.includes('branch: `card/9000000000000001068-stale-draft-pr-sweeper` kept'),
   );
   assert.match(cards.posts[0].text, /reopen this pull request/i);
   assert.ok(

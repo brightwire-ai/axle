@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Daily hub chat database backup (axle card 1904587618964735108): pg_dump the
+# Daily hub chat database backup (axle card 9000000000000001127): pg_dump the
 # Mattermost database into gs://<bucket>/chat/<hub slug>/<timestamp>.sql.gz plus
 # a .sha256 sidecar. Dump format contract: files/chat/restore.sh
 # (chat.restore.fromObject) reads exactly this plain-SQL gzip stream

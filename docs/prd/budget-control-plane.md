@@ -4,7 +4,7 @@ v1.0, 2026-09-25. Written by the operator seat for Casey; decisions B-D1..B-D13 
 v0.1 (same day) was the gap list and a two-form proposal; v0.2 added the market research, the layered
 architecture, the phase split (hard caps first, degradation second, Cloud third) and decisions B-D5..B-D12; v1.0 adds
 the `tenantSelfService.budget.mode` hub setting (B-D13) and records the decisions.
-Decision card: Hub Pulse board "Hub Pulse implementation", card BD (https://boards.axle.example.com/cards/1871972364032411149).
+Decision card: Hub Pulse board "Hub Pulse implementation", card BD (https://boards.axle.example.com/cards/9000000000000001034).
 
 ## 1. Trigger
 

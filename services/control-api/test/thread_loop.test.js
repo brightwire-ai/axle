@@ -28,7 +28,7 @@ const NOW = Date.parse('2026-09-22T12:00:00.000Z');
 const h = (n, base = NOW) => new Date(base - n * 3600_000).toISOString();
 const TH = { ...DEFAULT_THRESHOLDS };
 const ROOT = 'nbjfnpqbrprsjgwuy61httsifh';
-const CARD = '1911926773046577047';
+const CARD = '9000000000000001147';
 const LIST_NAMES = ['Backlog', 'In Progress', 'QA', 'Question', 'Blockers', 'Human Review', 'Done'];
 
 function card(o) {
@@ -455,7 +455,7 @@ test('digest names each card, the decision, and the age, one message per human',
       },
       {
         human: 'casey',
-        cardId: '1911926773046577048',
+        cardId: '9000000000000001148',
         name: 'Older',
         list: 'Blockers',
         decision: 'unstick the blocker',
@@ -463,7 +463,7 @@ test('digest names each card, the decision, and the age, one message per human',
       },
       {
         human: 'alex',
-        cardId: '1911926773046577049',
+        cardId: '9000000000000001149',
         name: 'Alex card',
         list: 'Human Review',
         decision: 'pick a vendor',
@@ -479,7 +479,7 @@ test('digest names each card, the decision, and the age, one message per human',
   assert.match(messages[0].text, /5h/);
   const casey = messages[1].text;
   assert.match(casey, /@casey — waiting on you \(2\) — 2026-11-19/);
-  assert.match(casey, /Older \(1911926773046577048\) — Blockers — 3d — unstick the blocker/);
+  assert.match(casey, /Older \(9000000000000001148\) — Blockers — 3d — unstick the blocker/);
   assert.match(
     casey,
     new RegExp(

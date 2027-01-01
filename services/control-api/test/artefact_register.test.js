@@ -952,21 +952,21 @@ test('createPlankaBoardAdapter reads the mcp-planka text card id and fails close
       if (tool === 'planka_list_projects') {
         return {
           included: {
-            boards: [{ id: '1926472390989055247', name: 'Builds' }],
+            boards: [{ id: '9000000000000001169', name: 'Builds' }],
           },
         };
       }
       if (tool === 'planka_list_lists') {
         return {
-          boardId: '1926472390989055247',
+          boardId: '9000000000000001169',
           lists: [
-            { id: '1926472390989055300', name: 'Done', type: 'closed', position: 2 },
-            { id: '1926472390989055248', name: 'Backlog', type: 'active', position: 1 },
+            { id: '9000000000000001171', name: 'Done', type: 'closed', position: 2 },
+            { id: '9000000000000001170', name: 'Backlog', type: 'active', position: 1 },
           ],
         };
       }
       if (tool === 'planka_create_card') {
-        const card = { id: '1932254861143835745', listId: args.listId, name: args.name };
+        const card = { id: '9000000000000001173', listId: args.listId, name: args.name };
         return `Created card (id: ${card.id}) in list ${args.listId}.\n${JSON.stringify(card, null, 2)}`;
       }
       throw new Error(`unexpected tool ${tool}`);
@@ -978,11 +978,11 @@ test('createPlankaBoardAdapter reads the mcp-planka text card id and fails close
     title: 'dashboard check failed',
     description: 'missing column',
   });
-  assert.equal(opened.cardId, '1932254861143835745');
+  assert.equal(opened.cardId, '9000000000000001173');
   assert.equal(calls[0].opts.persona, 'coding-agent');
   assert.equal(
     calls.find((c) => c.tool === 'planka_create_card').args.listId,
-    '1926472390989055248',
+    '9000000000000001170',
   );
 
   const rounded = {
@@ -992,7 +992,7 @@ test('createPlankaBoardAdapter reads the mcp-planka text card id and fails close
       }
       if (tool === 'planka_list_lists') {
         return {
-          lists: [{ id: JSON.parse('1926472390989055248'), name: 'Backlog', type: 'active' }],
+          lists: [{ id: JSON.parse('9000000000000001170'), name: 'Backlog', type: 'active' }],
         };
       }
       if (tool === 'planka_create_card') {

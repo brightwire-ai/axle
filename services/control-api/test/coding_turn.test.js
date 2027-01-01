@@ -75,7 +75,7 @@ const BRIEF = {
   title: 'datasets: projects manifest',
   body: 'From card C01.',
   reason: 'card C01',
-  card: 'https://boards.example.test/cards/1912132540232107281',
+  card: 'https://boards.example.test/cards/9000000000000001151',
   budget_usd: 6,
   task: { kind: 'llm', brief: 'Write datasets/projects/manifest.json with the agreed columns.' },
 };

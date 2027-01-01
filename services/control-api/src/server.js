@@ -1138,7 +1138,7 @@ async function main() {
     config: cfg.digest,
     platformRepo: (fullName) => repos.docsDelegate(fullName),
   });
-  // Spoke platform-repo access (card 1906931252812842192): a plain spoke agent files and reads
+  // Spoke platform-repo access (card 9000000000000001141): a plain spoke agent files and reads
   // through the fleet App. Filing is on unless SPOKE_ISSUE_ENABLED is off or the slug is opted out.
   // Hub agents and hub admin assistants use repos_issue_create and the repos read routes (spoke-issue.js, repos.js).
   const spokeIssue = new SpokeIssueFiling({

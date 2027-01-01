@@ -7,7 +7,7 @@
 | Reviewer(s) | hub reviewer seat (routine `docs/**`); Casey marks the PR ready |
 | PRD | [hub admin kit](../prd/hub-admin-kit.md) v0.7: HK-D1 to HK-D13.2 decided |
 | Parents | [MemPalace plan](mempalace-memory-plan.md) (MP09, MP13, MP19, MP20), [Azure plan](azure-enterprise-deployment-plan.md) (units 14, 18, 19) |
-| Board | Local agent orchestration (Planka 1877090553162630837): EPIC [HAK](https://boards.axle.example.com/cards/1896625565977282123); build cards HAK-P7, HAK-P8, HAK-P9; [HAK-MEM](https://boards.axle.example.com/cards/1896829089226950645) (PRD, done) |
+| Board | Local agent orchestration (Planka 9000000000000001042): EPIC [HAK](https://boards.axle.example.com/cards/9000000000000001076); build cards HAK-P7, HAK-P8, HAK-P9; [HAK-MEM](https://boards.axle.example.com/cards/9000000000000001080) (PRD, done) |
 | Cost estimate | remaining dev about USD 1,900 of agent spend plus 15 human hours (section 7); run as PRD 9.2 (no new service; routine model cost bounded by `routines.caps`) |
 
 ## 1. Summary
@@ -31,10 +31,10 @@ Hub engineering builds through runners, one card per turn; this seat and the rol
 | Grok Bot | Routine text switched to `docs_read` plus `axle.work.v1`, approved by Casey in the Grok Bot app. Mentions claimed once, one reply each | HAK report 22:06Z |
 | Poller | `ai.brightwire.axle-assistant` heartbeating `up`; harness path fixed to `/opt/homebrew/bin/claude`; has not yet taken a live item (Grok claimed everything) | HAK report 18:38Z, 22:06Z |
 | Legacy wake job (D7) | `ai.brightwire.hub-admin-wake-claude` unloaded, plist renamed `.disabled-20261029`. Keychain Mattermost token and `tools/hub-admin-local-runner` still present | HAK report 22:06Z; PRD X3 |
-| Phase 7, 8, 9 | Cards HAK-P7 1896710990158890716, HAK-P8 1896711062644852446, HAK-P9 1896711066562332384 in Backlog, briefs written, none dispatched. No `hub-admins.js`, no `harnesses/` registry, no `responder-check.md` on `main` | HAK card; repo check |
+| Phase 7, 8, 9 | Cards HAK-P7 9000000000000001077, HAK-P8 9000000000000001078, HAK-P9 9000000000000001079 in Backlog, briefs written, none dispatched. No `hub-admins.js`, no `harnesses/` registry, no `responder-check.md` on `main` | HAK card; repo check |
 | Phase 10a, 10f | **Done.** An earlier fleet change merged 2026-10-30 09:39Z: `memory/archive/hub-admin-assistant/`, 364 files, 2.4 MB: Grok Bot export (2 passes, partial), 167 memory files, 194 session summaries, `README.md`, `RUN-LOG.md` (sample list, 28 secret-flagged, 93 tenant-named) | an earlier fleet change; HAK-MEM report 22:30Z |
 | Phase 10b to 10e, 10g | Not started. No `hub-memory-sources.js`, no `services/memory-archive`, no `hub_memory_search` or `hub_memory_note` in `services/mcp-axle/src/edge.js` | repo check |
-| MemPalace gates | MP09 (HTTP hub) in Human Review since the runner timeout of 2026-10-20; #926 (MP09.1-2) merged, MP09.3 canary and pins not done; hub still `transport: stdio`. MP19 (W2, label index) and MP20 (forget) in Backlog | MemPalace board 1882064390849562250 |
+| MemPalace gates | MP09 (HTTP hub) in Human Review since the runner timeout of 2026-10-20; #926 (MP09.1-2) merged, MP09.3 canary and pins not done; hub still `transport: stdio`. MP19 (W2, label index) and MP20 (forget) in Backlog | MemPalace board 9000000000000001056 |
 | HK-D6 memory port | Not run. The archive at fleet `main` is now the input (PRD 7.1 step 8) | HAK card NEXT |
 | Open defects | an earlier change: scheduler reads the docs proxy's first repo by default (fleet workaround #1191) | HAK card |
 | EC gates | an earlier change (Axle MCP not served on the Azure render) open; Azure unit 14 (hub-on-Teams relay) not proven; units 18, 19 (EC hub) not started | PRD 6.9; HAK card |
@@ -204,7 +204,7 @@ Open questions for a human: none. HK-D1 to HK-D12.1 are decided. Casey's remaini
 - `brightwire-ai/axle:docs/plan/mempalace-memory-plan.md`: MP09, MP13, MP19, MP20 units and their definitions of done
 - `brightwire-ai/axle:docs/runbooks/hub-admin-routines.md`, `hub-admin-kit-install.md`, `hub-admin-policy.md`; ADR-015
 - `brightwire-ai/axle:services/control-api/src/hub-admin-policy.js` (`hubAdminPolicyReader`), `assistant-scheduler.js`, `mention-queue.js`, `scopes.js`; `services/mcp-axle/src/edge.js`
-- Planka: HAK 1896625565977282123 (reports 2026-10-29 15:26Z to 22:06Z), HAK-MEM 1896829089226950645 (reports 22:05Z to 22:30Z), HAK-P7, HAK-P8, HAK-P9; MemPalace board 1882064390849562250 (MP09 Human Review; MP19, MP20 Backlog)
+- Planka: HAK 9000000000000001076 (reports 2026-10-29 15:26Z to 22:06Z), HAK-MEM 9000000000000001080 (reports 22:05Z to 22:30Z), HAK-P7, HAK-P8, HAK-P9; MemPalace board 9000000000000001056 (MP09 Human Review; MP19, MP20 Backlog)
 - Earlier fleet changes (policy, pins, shadow, live, archive) and earlier platform changes for the hub admin kit
 
 ## Implementation status

@@ -12,7 +12,7 @@
 //      account (Casey, 2026-10-08, MS04b), so the tenant sees its own account email too.
 // Audit never carries a device code, an email or a token.
 //
-// Subscription default-model picker (C90.1, parent card 1899324838560924916): each reported provider may carry
+// Subscription default-model picker (C90.1, parent card 9000000000000001091): each reported provider may carry
 // `models` (ids the signed-in subscription exposes, read by the sidecar from the gateway), `gatewayModels` (ids the
 // running gateway image serves for that family) and `defaultModel` (the fleet's modelAuthChain value). The Pulse
 // Integrations tab builds one picker per signed-in subscription from them; `POST .../model-auth/default-model`

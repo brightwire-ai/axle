@@ -237,7 +237,7 @@ test('initialize without a token is a 401 challenge so clients start OAuth', asy
       { authorization: 'Bearer mcp-token' },
     );
     assert.equal(ok.status, 200);
-    // Fixture initialize result shape, recorded on card 1889324158475569044.
+    // Fixture initialize result shape, recorded on card 9000000000000001060.
     assert.deepEqual((await ok.json()).result, {
       protocolVersion: '2025-06-18',
       capabilities: { tools: {} },

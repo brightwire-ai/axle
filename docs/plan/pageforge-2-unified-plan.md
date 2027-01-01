@@ -24,7 +24,7 @@ This plan consolidates **Editable Diagrams with draw.io** (`docs/prd/drawio-diag
 3. **Human editing roles vs. external publish (2026-12-22):** Viewing, folder organization, interactive draw.io editing/saving, revision restore, and downloads are open to **any signed-in tenant user** in the spoke realm (excluding read-only operator/viewer tickets). External collateral publish (`collateral-publish`) remains strictly **`spoke-admin`** (`spoke-admins` group) or **`hub-admin`** with version-specific human approval — never `pulse-admins` or agents.
 4. **Decoupled two-track execution (2026-12-20):** Track A proceeds immediately on the unified PageForge 2.0 spine without waiting on Track B (`C10`/`C11`/`C12`). Per the 2026-11-19 approach audit (`docs/reviews/pageforge-2-approach-audit.md` §§3–4), `C11 Go` keeps the pilot workflow only; building `C14`–`C17` requires a **separate explicit owner decision** after `C11 Go`.
 5. **T2 pass rule aligned (2026-12-22):** Standardized to **`≥ 52/57` total across the 3 synthetic drawings** (strict 100% on `.drawio` XML inputs — already 36/36 — and tolerant of minor visual ambiguity on the raster PNG sample), amended in `docs/prd/drawio-diagram-editing-prd.md` §8.1 to match before grading sample B.
-6. **Board & issue consolidation (2026-12-20):** Track all unified work on one `PageForge 2.0` Planka board (`1895166676014467033`) under `EPIC — PageForge 2.0` (`1895166683841038328`) and GitHub `#2632`. `LO-DRAWIO` (`1927831031432349524`) is in Done and the obsolete `PageForge module` board (`1871193638940181527`) is archived as superseded.
+6. **Board & issue consolidation (2026-12-20):** Track all unified work on one `PageForge 2.0` Planka board (`9000000000000001074`) under `EPIC — PageForge 2.0` (`9000000000000001075`) and GitHub `#2632`. `LO-DRAWIO` (`9000000000000001172`) is in Done and the obsolete `PageForge module` board (`9000000000000001023`) is archived as superseded.
 7. **Single PageForge specialist for v1 (2026-12-22):** Ship **one** `pageforge` runtime-specialist catalog template (default off, explicitly commissioned via `main`); run independent cross-model visual review as a **bounded review pass/tool** rather than a second persistent seat; defer multi-agent marketing bench architecture while multi-agent research continues. Default interaction is `main` delegating via `delegate_to_specialist` (an optional bound channel remains opt-in), and the testbed batch focuses on Track A visual assets while customer-facing brochures stay behind `C12`.
 
 ## 2. Current state (verified)
@@ -162,7 +162,7 @@ Gated by `featureFlags.pageforge` (default off; middleware returns `404` when of
 
 ## 5. Work breakdown
 
-Tracked on the `PageForge 2.0` Planka board (`1895166676014467033`) under `EPIC — PageForge 2.0` (`1895166683841038328`). No coding runners are dispatched until the hub owner approves `#2632`.
+Tracked on the `PageForge 2.0` Planka board (`9000000000000001074`) under `EPIC — PageForge 2.0` (`9000000000000001075`). No coding runners are dispatched until the hub owner approves `#2632`.
 
 | # | Unit | Owner | Depends on | Definition of done | Spoke check | Estimate |
 |---|---|---|---|---|---|---|

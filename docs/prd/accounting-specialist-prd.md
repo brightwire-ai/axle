@@ -4,10 +4,10 @@
 |---|---|
 | Status | draft v0.5, 2026-11-03, critic-reviewed against current main; a pull request at `docs/prd/accounting-specialist-prd.md`. Addition to the website-module and website-specialist PRD (v0.3), which names "accounting" as the second role template after website (its section 5.5, C5). Decided by Casey on 2026-11-02 (Mattermost #akaunting-books): A1 (with one change: destructive Akaunting tools are on the default allow list), A4, A8, A9 (decided, with memory carry), A11 (allow + audit for the accounting seat's deletes only). Defaults adopted 2026-11-03: A2, A3, A5, A6, A7, A10 (section 10) |
 | Owner | platform |
-| Author | Hub-admin assistant (Claude Code session `hub-acct-specialist-prd`), from the brief on hub card ACCT-SPECIALIST 1899496869650760766 |
+| Author | Hub-admin assistant (Claude Code session `hub-acct-specialist-prd`), from the brief on hub card ACCT-SPECIALIST 9000000000000001092 |
 | Critic | reviewer persona on `docs/**` (different model family) |
 | Parent | `docs/prd/website-module-and-website-specialist-prd.md` (merged during v0.5 final verification): the template pattern, runtime-specialists 1.2.0 (baseline skills, capable by default, gap check, verify turn, drift check), document parity D11/D12. [runtime-specialists-plan.md](../plan/runtime-specialists-plan.md): the registry, projection, guardrails, bound channel |
-| Hub card | `1899496869650760766` (ACCT-SPECIALIST) |
+| Hub card | `9000000000000001092` (ACCT-SPECIALIST) |
 | Landing | this file, cross-linked from #1251 section 5.5 (A10) |
 | Plan | draft implementation plan #1300, `docs/plan/accounting-specialist-plan.md` |
 | Cost estimate | dev: about 470 USD LLM, 72 runner/engineering hours plus 4 Casey hours · run: under 15 USD per month per Books spoke (section 9) |
@@ -105,7 +105,7 @@ Four spokes have Books today (Brightwire, Tenant C, Tenant D, Tenant F). Only Br
 - v0.2: `brightwire-ai/axle:services/sidecar/src/specialists.js`, `services/control-api/src/specialists.js` — `renderIdentity`, `writeSeatFiles`, retire handling.
 - v0.2: `brightwire-ai/axle:services/governed-gateway/src/policy.ts`, `src/server.ts` — tier evaluation per tenant, no persona dimension, 403 on `require-approval`.
 - v0.2: Casey's 2026-11-02 answers as relayed in the hub-admin workspace brief (A1 with the destructive change, A4, A8, A9 question); recorded on the hub card.
-- v0.3: an earlier PRD at head `a5d46868` (sections 3.2, 5.2, 5.5, 9) and the PR description; hub card 1899496869650760766 and its three comments (Casey's DECIDED entries for A1, A4, A8, A9, A11); `your-org/packs-repo` main `100e5ce7`: `departments/finance/pack.yaml`, `departments/finance/skills/mercury-books-sync/SKILL.md` (2.0.0), `spoke-base/skills/runtime-specialists/SKILL.md` (1.1.0), `spoke-base/skills/website-module/SKILL.md` (version line only, 1.4.1), the repo tree (no `spoke-base/specialists/`, no `finance` skill).
+- v0.3: an earlier PRD at head `a5d46868` (sections 3.2, 5.2, 5.5, 9) and the PR description; hub card 9000000000000001092 and its three comments (Casey's DECIDED entries for A1, A4, A8, A9, A11); `your-org/packs-repo` main `100e5ce7`: `departments/finance/pack.yaml`, `departments/finance/skills/mercury-books-sync/SKILL.md` (2.0.0), `spoke-base/skills/runtime-specialists/SKILL.md` (1.1.0), `spoke-base/skills/website-module/SKILL.md` (version line only, 1.4.1), the repo tree (no `spoke-base/specialists/`, no `finance` skill).
 - v0.3 corrections from those reads: `mercury-books-sync` is in the finance department pack, not spoke-base, and "finance 0.2.0" is a pack version, not a skill (section 2, T6, Q5); the sync skill needs a 2.1.0 (Q5); the Akaunting manifest has 32 tools, not 33 (section 2, section 13); on an actor-ACL spoke the seat's document client reads only `openSites` until #1251 P10 (section 2, A6, N5).
 
 ### 3.3 Exit
@@ -352,7 +352,7 @@ Verification at each step: the verify-turn transcript, the projected allow list 
 - `your-org/packs-repo:departments/finance/skills/mercury-books-sync/SKILL.md` (2.0.0), `departments/finance/pack.yaml` (0.2.21) — the sync skill and its home (agent-packs main `100e5ce7`; introduced in agent-packs #164)
 - `your-org/packs-repo:spoke-base/skills/runtime-specialists/SKILL.md` — 1.1.0 on main; 1.2.0 is #1251's R1
 - ADR-006 operating model; ADR-009 gateway agent shape (amended by the runtime specialists plan); ADR-012 generic canary
-- Hub card 1899496869650760766 (ACCT-SPECIALIST) — the brief and Casey's DECIDED entries
+- Hub card 9000000000000001092 (ACCT-SPECIALIST) — the brief and Casey's DECIDED entries
 
 ## 14. Changelog
 

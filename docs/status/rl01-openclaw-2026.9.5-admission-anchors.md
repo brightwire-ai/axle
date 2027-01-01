@@ -1,7 +1,7 @@
 # RL01 — OpenClaw 2026.9.5 admission anchors (research record)
 
 > **Design-only / no runtime effect.** This file is a research record for card RL01
-> (Hub Operations, card `1878438989057230593`). Nothing in this file is rendered,
+> (Hub Operations, card `9000000000000001045`). Nothing in this file is rendered,
 > configured, packaged, or applied. No runtime key, chart value, schema change, or
 > patch is proposed for landing from this document; any implementation derived from
 > it requires its own reviewed change.
@@ -12,11 +12,11 @@
 
 Runner sandboxes cannot reach the npm registry (RL02 `bfca6616`), so the anchors
 below come from a **verified** `npm pack openclaw@2026.9.5` performed outside the
-sandbox (Hub Admin Assistant, 2026-10-04 22:26Z, card comment `1878722744116315968`):
+sandbox (Hub Admin Assistant, 2026-10-04 22:26Z, card comment `9000000000000001050`):
 
 - tarball sha256: `1fb6ef4fae447af14f1e3b1028334f39146d181a66a4cce2848d4f741c636340`
 - registry `dist.integrity` matched at pack time
-- the full extracted package and hash packet is attached to RL02 (card `1878439133156738819`)
+- the full extracted package and hash packet is attached to RL02 (card `9000000000000001046`)
 
 All line numbers and per-file sha256 values below are quoted from that packet, not
 re-derived in the sandbox.
@@ -119,9 +119,9 @@ recorded, every thread eventually answered).
 
 ## Sources
 
-- Card RL01 `1878438989057230593`: P0 research report (13:07Z), deterministic-route
-  assessment (16:33Z), Casey decisions `1878692928797279868` (research-first slice)
-  and `1878753521952621873` (option A: `docs/status/**` path).
-- Verified anchor packet: card comment `1878722744116315968`; full extracted
-  package on RL02 card `1878439133156738819`.
+- Card RL01 `9000000000000001045`: P0 research report (13:07Z), deterministic-route
+  assessment (16:33Z), Casey decisions `9000000000000001049` (research-first slice)
+  and `9000000000000001051` (option A: `docs/status/**` path).
+- Verified anchor packet: card comment `9000000000000001050`; full extracted
+  package on RL02 card `9000000000000001046`.
 - `brightwire-ai/axle:charts/axle-spoke/templates/configmaps.yaml` (render point).

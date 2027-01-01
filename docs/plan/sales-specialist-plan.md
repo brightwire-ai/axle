@@ -6,7 +6,7 @@
 | Source draft | Draft #1356, head `1c0d2e6`, v0.1 2026-11-05; this revision leaves #1356 untouched and a human may close it once this draft is reviewed |
 | Owner | Platform engineering; spoke main owns its sales workflow |
 | PRD | Sales specialist PRD, `docs/prd/sales-specialist-prd.md`, separate draft branch `agent/sales-specialist-prd-20261105` |
-| Parent card | [SALES-SPECIALIST](https://boards.axle.example.com/cards/1901720573390620343) |
+| Parent card | [SALES-SPECIALIST](https://boards.axle.example.com/cards/9000000000000001120) |
 | Precedents | Accounting plan #1300, [accounting plan (merged)](accounting-specialist-plan.md), [accounting PRD](../prd/accounting-specialist-prd.md), [website PRD](../prd/website-module-and-website-specialist-prd.md) |
 | Canary | Tenant C first, per Casey's Nov 5 #twenty-crm instruction |
 | Decisions | D1–D5 Casey-approved; see section 1 |

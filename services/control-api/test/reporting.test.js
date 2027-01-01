@@ -30,18 +30,18 @@ import { GatewayToolClient } from '../src/sweep.js';
 import { FakeAudit, FakeGitHubApp, FakeKube, MemPool } from './fakes.js';
 
 const NOW = () => Date.parse('2026-09-22T10:00:00Z');
-const CARD = 'https://boards.example.test/cards/1869359967958467778';
+const CARD = 'https://boards.example.test/cards/9000000000000001011';
 const BASE = {
   id: '0123abcd-4567-89ef-0123-456789abcdef',
   slug: 'canary',
   requester: 'tenant:canary/francisco-finance',
   repo: 'example-org/canary-content',
   base: 'main',
-  branch: 'card/1869359967958467778-datasets-projects-manifest',
+  branch: 'card/9000000000000001011-datasets-projects-manifest',
   title: 'datasets: projects manifest',
   body: `From card C50.\n\nCard: ${CARD}`,
   card: CARD,
-  cardId: '1869359967958467778',
+  cardId: '9000000000000001011',
   budgetUsd: 8,
   tier: 'premium',
   timeoutSeconds: 600,
@@ -63,26 +63,26 @@ class FakeClient {
 }
 
 test('C63 extractCardRef: record fields first, else the Card: line of the brief, else null', () => {
-  assert.deepEqual(extractCardRef(BASE), { card: CARD, cardId: '1869359967958467778' });
+  assert.deepEqual(extractCardRef(BASE), { card: CARD, cardId: '9000000000000001011' });
   assert.deepEqual(extractCardRef({ body: `why\n\nCard: ${CARD}\n` }), {
     card: CARD,
-    cardId: '1869359967958467778',
+    cardId: '9000000000000001011',
   });
   assert.deepEqual(extractCardRef({ body: `see ${CARD} please` }), {
     card: CARD,
-    cardId: '1869359967958467778',
+    cardId: '9000000000000001011',
   });
   assert.equal(extractCardRef({ body: 'no card here', card: null, cardId: null }), null);
   assert.equal(extractCardRef({ body: 'http://boards.example.test/cards/1' }), null, 'https only');
   assert.equal(extractCardRef({}), null);
   assert.equal(extractCardRef(null), null);
-  assert.deepEqual(extractCardRef({ card: null, cardId: '1893261600193003322', body: 'no url' }), {
+  assert.deepEqual(extractCardRef({ card: null, cardId: '9000000000000001072', body: 'no url' }), {
     card: null,
-    cardId: '1893261600193003322',
+    cardId: '9000000000000001072',
   });
   assert.deepEqual(
-    extractCardRef({ card: '1893261600193003322', cardId: '1893261600193003322', body: '' }),
-    { card: null, cardId: '1893261600193003322' },
+    extractCardRef({ card: '9000000000000001072', cardId: '9000000000000001072', body: '' }),
+    { card: null, cardId: '9000000000000001072' },
   );
   const other = 'https://boards.example.test/cards/99';
   assert.equal(
@@ -198,9 +198,9 @@ test('C63 renderRunnerReport: one snapshot per state', () => {
   const head = (state) => [
     '## REPORT coding-agent',
     'runner: 0123abcd-4567-89ef-0123-456789abcdef',
-    'card: 1869359967958467778',
+    'card: 9000000000000001011',
     `state: **${state}**`,
-    'repo: `example-org/canary-content` · branch: `card/1869359967958467778-datasets-projects-manifest` · base: `main`',
+    'repo: `example-org/canary-content` · branch: `card/9000000000000001011-datasets-projects-manifest` · base: `main`',
     'title: datasets: projects manifest',
     'requested_by: tenant:canary/francisco-finance · tier: premium · budget_usd: 8 · timeout: 600 s',
   ];
@@ -418,7 +418,7 @@ test('C63 RunnerReporter.report: posts planka_create_comment as coding-agent on 
   const out = await reporter.report(BASE, 'queued');
   assert.deepEqual(out, {
     posted: true,
-    cardId: '1869359967958467778',
+    cardId: '9000000000000001011',
     state: 'queued',
     seated: false,
     mirror: null,
@@ -426,7 +426,7 @@ test('C63 RunnerReporter.report: posts planka_create_comment as coding-agent on 
   assert.equal(client.calls.length, 1);
   assert.deepEqual(
     { slug: client.calls[0].slug, name: client.calls[0].name, cardId: client.calls[0].args.cardId },
-    { slug: 'canary', name: 'planka_create_comment', cardId: '1869359967958467778' },
+    { slug: 'canary', name: 'planka_create_comment', cardId: '9000000000000001011' },
   );
   assert.match(client.calls[0].args.text, /^## REPORT coding-agent\n/);
   const ev = audit.events.find((e) => e.event === 'runner.reported');
@@ -434,7 +434,7 @@ test('C63 RunnerReporter.report: posts planka_create_comment as coding-agent on 
   assert.equal(ev.slug, 'canary');
   assert.deepEqual(
     { state: ev.data.state, cardId: ev.data.cardId, runnerId: ev.subject },
-    { state: 'queued', cardId: '1869359967958467778', runnerId: BASE.id },
+    { state: 'queued', cardId: '9000000000000001011', runnerId: BASE.id },
   );
   assert.deepEqual(
     await reporter.report({ ...BASE, card: null, cardId: null, body: 'no card' }, 'running'),
@@ -450,11 +450,11 @@ test('C63 RunnerReporter.report: posts planka_create_comment as coding-agent on 
     ),
   );
   const idOnly = await reporter.report(
-    { ...BASE, card: null, cardId: '1893261600193003322', body: 'no url' },
+    { ...BASE, card: null, cardId: '9000000000000001072', body: 'no url' },
     'running',
   );
   assert.equal(idOnly.posted, true);
-  assert.equal(client.calls[1].args.cardId, '1893261600193003322');
+  assert.equal(client.calls[1].args.cardId, '9000000000000001072');
   assert.equal(audit.events.filter((e) => e.event === 'runner.reported').at(-1).data.card, null);
   client.fail = new Error('Planka HTTP 404: Card not found');
   const missing = await reporter.report(BASE, 'failed', {
@@ -594,9 +594,9 @@ test('a comment 404 does not add a board member', async () => {
     isPlankaCardNotFound(new Error('gateway 403 on planka_create_comment: persona not allowed')),
     false,
   );
-  assert.equal(boardIdOf({ item: { boardId: '1893127328955893001' } }), '1893127328955893001');
+  assert.equal(boardIdOf({ item: { boardId: '9000000000000001069' } }), '9000000000000001069');
   assert.equal(
-    boardIdOf({ item: { boardId: Number('1893127328955893449') } }),
+    boardIdOf({ item: { boardId: Number('9000000000000001070') } }),
     null,
     'a rounded snowflake is not a board id',
   );

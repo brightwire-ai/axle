@@ -1,4 +1,4 @@
-// Spoke issue filing, Control API side (card 1906931252812842192). A spoke tenant token (the
+// Spoke issue filing, Control API side (card 9000000000000001141). A spoke tenant token (the
 // sidecar's loopback proxy, or the hub_issue_file MCP tool on the edge, which forwards the same
 // tenant token) files one issue on the platform repo through the fleet GitHub App. The spoke holds
 // no GitHub credential. The repo is fixed to cfg.repo (SPOKE_ISSUE_REPO, default axle, itself

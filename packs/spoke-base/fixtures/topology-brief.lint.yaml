@@ -130,7 +130,7 @@ cases:
   - id: protected-with-card
     expect: allow
     brief: |
-      human_review_card: https://boards.example/cards/1869885065022932371
+      human_review_card: https://boards.example/cards/9000000000000001019
       ## Directive
       "Consolidate the two canaries under the demo spoke."
       ## OWNS
@@ -142,6 +142,6 @@ cases:
   - id: card-id-link
     expect: allow
     brief: |
-      human_review_card: card:1869885065022932371
+      human_review_card: card:9000000000000001019
       ## OWNS
       - roster.yaml

@@ -1,5 +1,5 @@
 /**
- * teams_read_attachment (card 1901176023404250255, plan DR04): a Word file
+ * teams_read_attachment (card 9000000000000001118, plan DR04): a Word file
  * attached to a Teams thread is read as text. Three turns against the tool
  * handler, the way no-chats.test.ts drives every tool:
  *  1. a .docx attachment is resolved through Graph (site → drive → item) and

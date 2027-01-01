@@ -7,7 +7,7 @@
 | Critic | reviewer (Gabriela), different model family |
 | Plan | `docs/plan/azure-enterprise-deployment-plan.md` |
 | Date | 2026-10-20; cross-hub release adoption decisions 2026-11-04 |
-| Amendment | [HUB2HUB-PRD](https://boards.axle.example.com/cards/1900454989378094322), section 13: D1-D7 DECIDED 2026-11-04 by Casey |
+| Amendment | [HUB2HUB-PRD](https://boards.axle.example.com/cards/9000000000000001111), section 13: D1-D7 DECIDED 2026-11-04 by Casey |
 | Cost estimate | dev: 25-40k USD equivalent (8-12 engineering weeks, see section 9) · run: about 1,430 USD/month platform (production), 930 lean, 860 small profile, before model tokens (section 9) |
 
 ## 1. Problem and goals
@@ -263,7 +263,7 @@ Decisions D1-D21 are taken (section 6). The Tenant A Energy Azure subscription e
 | Status | D1-D7 DECIDED 2026-11-04 by Casey; docs only, implementation and rollout remain separate work |
 | Owner / decider | Platform / Casey |
 | Ask | Casey selected option 1, GitHub code and releases, in Hub Mattermost `#azure-tenant-a-hub`, thread `ewk7kbgby7gy389c4mbat9prqh`, 2026-11-03 16:03 America/Chicago (brief supplied with card); “go with recs”, 2026-11-04 05:55 America/Chicago, with D1-D7 decisions supplied in the follow-up brief |
-| Card | [1900454989378094322](https://boards.axle.example.com/cards/1900454989378094322) |
+| Card | [9000000000000001111](https://boards.axle.example.com/cards/9000000000000001111) |
 | Scope | Tenant A Energy first; repeat for Tenant D (EC) after acceptance |
 | Relationship | Specifies G5/G7, F7/F15/F16 and D4/D15 above; reuses the [hub admin kit](hub-admin-kit.md), [release architecture](../architecture/release-and-deploy.md), [Azure install runbook](../runbooks/azure-hub-install.md) section 7 and [MSP access](../runbooks/msp-access.md). An amendment avoids a second PRD owning the same release and perimeter contract |
 

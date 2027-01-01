@@ -127,7 +127,7 @@ name: hub
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
 # 0.3.106: spoke-onboarding 1.2.1 cites test-spoke.sh §3c (agent-to-agent core seats) and §3d
 #   (channel DM/group policy); any FAIL blocks Stage 5, including those checks.
-version: 0.3.106
+version: 0.3.107
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
   fronted seat), and six backplane seats: Sonya (service desk), Mateo (reliability), Diego (deployment),
@@ -998,7 +998,7 @@ files:
   - path: skills/k8s-fault-tree/SKILL.md
     sha256: d87322e248527e43e4c5380b01a7318b94b5b9d28b8c3ca788395306605d181a
   - path: skills/lesson-distiller/SKILL.md
-    sha256: 8da41fabe4cf183495fb172c7f417f810d9bf4becce944bfad8f8e0119663322
+    sha256: 0110e7aa6f1d7eaf9c514da4d9a050034ac75233a4028f807d101ce1b759a28a
   - path: skills/mcp-tool-description-testing/SKILL.md
     sha256: 47ca2fcf4e82b4af92c6b6c624cb9a306bc7dda61ffaaa86bc947ce1acd368ac
   - path: skills/model-perf-audit/SKILL.md

@@ -4,7 +4,7 @@ A shared, self-hosted [Firecrawl](https://github.com/firecrawl/firecrawl) servic
 
 The Firecrawl server is AGPL-3.0. Run the upstream image unmodified, as its own Deployment. Do not vendor, fork, or embed that code in this repo. The MIT SDKs are not used. Do not send traffic to Firecrawl Cloud.
 
-Card: FIRECRAWL-HUB `1915081426986861766`.
+Card: FIRECRAWL-HUB `9000000000000001153`.
 
 ## Tools
 

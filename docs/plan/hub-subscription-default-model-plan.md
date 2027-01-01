@@ -5,7 +5,7 @@
 | Status | implemented (this pull request) |
 | Author | The hub runner, 2026-11-19 |
 | Reviewer(s) | `reviewer` (routine `docs/**`); Casey (Class B: this plan's PR needs one human decision) |
-| Decision | Casey, 2026-11-19 (card 1911813875603342468) |
+| Decision | Casey, 2026-11-19 (card 9000000000000001146) |
 | Date | 2026-11-19 |
 | Cost estimate | dev: USD 120, about 5 runner cards · run: none (one extra Control API route and one Pulse route) |
 

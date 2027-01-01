@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Date | 2026-11-10 |
-| Card | C01, PageForge 2.0 board (1905221677369787872) |
+| Card | C01, PageForge 2.0 board (9000000000000001132) |
 | Spec | [PageForge 2.0 PRD](../../../docs/prd/pageforge-2-prd.md) section 4.4 (first spike task and risks) |
 | Run host | Mac Studio hub-admin workspace (runner sandbox has no network, so this probe ran locally; runner 2457d829 timed out on the same brief) |
 

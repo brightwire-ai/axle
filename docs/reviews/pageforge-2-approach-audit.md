@@ -6,7 +6,7 @@
 | For | Casey |
 | Status | Decided 2026-11-19. This file is the only change. No code, no flag, no fleet pin |
 | Question | Can this design, with agents, produce a high-quality marketing asset, how would we know, and should it be built as a Hub module? |
-| Read | `docs/prd/pageforge-2-prd.md`, `docs/plans/pageforge-implementation-plan.md`, `docs/plans/pageforge-quality-redesign.md`, `docs/plan/pageforge-reference-set.md`, `modules/pageforge/**` on main, revision 1 on the revision-1 draft pull request (branch `card/1905221845703984614-create-template-revision-1-of-2-replace-the-reje`, commit `b79b9d59`), PageForge 2.0 board `1895166676014467033` including card C04 `1905221845703984614` and this audit's card `1912014447312897437` |
+| Read | `docs/prd/pageforge-2-prd.md`, `docs/plans/pageforge-implementation-plan.md`, `docs/plans/pageforge-quality-redesign.md`, `docs/plan/pageforge-reference-set.md`, `modules/pageforge/**` on main, revision 1 on the revision-1 draft pull request (branch `card/9000000000000001133-create-template-revision-1-of-2-replace-the-reje`, commit `b79b9d59`), PageForge 2.0 board `9000000000000001074` including card C04 `9000000000000001133` and this audit's card `9000000000000001150` |
 | Not done | The checker was not re-run. The Mattermost thread was not re-opened. The rejection of round 1 is taken from the C04 card, which records it. Spend figures are the numbers already written on the cards, not a new ledger |
 
 ---

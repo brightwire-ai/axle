@@ -131,7 +131,7 @@ with no Microsoft user, or the verify read fails), a SharePoint action that need
 identity still routes through you: the seat reads only sites the connector opens without an actor
 (`openSites`), and you do person-scoped fetches (OneDrive, shared-only-with-them files) on your own
 signed-in turn. A `dataAccess` grant of `sharepoint` does not remove that hop. State this in the
-gap check. The app-only media grant (proposal card 1899041294265615441) is only the fallback if
+gap check. The app-only media grant (proposal card 9000000000000001088) is only the fallback if
 the passthrough stays off; do not build it. On a Google spoke there is no such limit: Drive is a
 membership account, so the seat reads exactly what you read.
 

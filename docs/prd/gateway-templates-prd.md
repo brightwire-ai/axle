@@ -249,7 +249,7 @@ closeout) follows.
 |---|---|
 | Status | Revised draft, 2026-11-09. Incorporates critic review 5773938204 (M1–M4, N1–N2). Casey decided D6, D7 and D8 on 2026-11-09 (option A), and D1 on 2026-12-04 (section 15). D2–D5 and D9 remain recommendations. No deployment authorized by this document |
 | Request | Casey, 2026-11-04 07:52 America/Chicago: plan the gateway configuration so EC spoke users receive a good experience |
-| Tracking | Parent Planka card `1900932444425553616`; revision card `1902454820959159991`; Hub Mattermost `#tenant-d` thread `3mrq3n9q8bgmmjwteimfa7cy8w` |
+| Tracking | Parent Planka card `9000000000000001113`; revision card `9000000000000001121`; Hub Mattermost `#tenant-d` thread `3mrq3n9q8bgmmjwteimfa7cy8w` |
 | Scope | EC main owns the request, private review, recovery and delivery; conformance applies to every gateway seat EC relies on, including runtime specialists |
 | Relationship | Extends G1/G3/G7, F5/F7/F10 and section 8 above. Sections 2–13 retain their dated historical baselines; this section is the newer EC baseline and takes precedence for EC completion behavior |
 | Home | Amend this Axle PRD: it already owns chief-of-staff delegation and gateway templates, and the review/delivery boundary crosses runtime, chart, sidecar and packs. Agent-packs owns subsequent doctrine and fixtures; fleet repos own subsequent pins. The Axle `docs/prd/` overlap search also found spoke-project-workflow (task packets), mempalace-memory (privacy) and spoke-user-assistant (human permissions); those remain parent contracts. Agent-packs has no `docs/prd/` tree at the inspected ref. A separate EC PRD would duplicate the existing product contract |
@@ -513,7 +513,7 @@ Reproduce without reading secrets: use explicit-context `kubectl get` projection
 |---|---|
 | Status | Decided in outline, 2026-12-04. Casey accepted the recommendations of the hub-admin session the same day ("proceed with your recommendations"). SS-D1 to SS-D6 are decided. SS-Q1 is open. No deployment authorized by this document |
 | Request | Casey, 2026-12-04: a spoke should cover the functions of a business department, or be a small business's whole back office, with dozens of people talking to `main` and many workflows and integrations. Which configuration scales, and what must change |
-| Tracking | Planka board "Specialist scaling" on the Axle platform project; research card `1922799056606725734` |
+| Tracking | Planka board "Specialist scaling" on the Axle platform project; research card `9000000000000001166` |
 | Scope | Every spoke gateway and the hub gateway; the catalog of specialist templates; the Control API directive path |
 | Relationship | Extends ADR-009 (amended the same day) and section 14. Section 14 keeps the request record, the review loop and the outbox. This section changes where a specialist's work runs and who holds authority |
 | Plan | `docs/plan/specialist-scaling-plan.md` |

@@ -9,7 +9,7 @@
 | Date | 2026-11-16 |
 | Cost estimate | dev: about USD 150 to 250 of agent spend, about 45 minutes of hub admin time · run: under USD 55 of decision-model calls for the whole pilot (section 9) |
 | Parent | [Platform PRD](axle-platform-prd.md) PRD 16 (every model call through the proxy, no content logged); [Model matrix PRD](model-matrix-prd.md) D9 (per-message routing gets its own PRD later); [Auto-router PRD](auto-router-prd.md) and [plan](../plan/auto-router-plan.md) |
-| Board | hub Planka, board `Model matrix`, card DM-EPIC (1909692912170435707) |
+| Board | hub Planka, board `Model matrix`, card DM-EPIC (9000000000000001142) |
 
 A decision model answers closed questions about an input (yes or no, pick one option, score on a rubric) and returns probabilities, not text. This PRD defines a pilot that tests one such model, Gemini Decision 1, in two places where the platform has no good answer today: choosing the model tier for a turn, and flagging prompt injection in untrusted content. The pilot runs offline first and then in shadow on Brightwire-owned traffic. It never changes what a user receives.
 

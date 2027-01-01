@@ -5,7 +5,7 @@
 | Date | 2026-09-29 |
 | Plan | `docs/plan/gateway-templates-plan.md` (phase P1) |
 | PRD / ADR | `docs/prd/gateway-templates-prd.md` F3–F8 · ADR-009 (Proposed; accepted at P2) |
-| Board | Gateway templates (EPIC 1871529165845431426, HR01 1871529172766033031) |
+| Board | Gateway templates (EPIC 9000000000000001032, HR01 9000000000000001033) |
 | Hub apply | none. P1 changes no running gateway |
 
 ## Merged

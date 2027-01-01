@@ -274,7 +274,7 @@ test('runner end never wakes closed, applied, or needs-human tickets, and never 
 
   // Runner linked to a non-existent / Planka card id does not error or wake.
   const unrelatedRun = await h.runners.create(
-    makeRunnerInput('1906931252812842192', { branch: 'card/non-ticket' }),
+    makeRunnerInput('9000000000000001141', { branch: 'card/non-ticket' }),
     HUB,
   );
   const done = await h.runners.complete(

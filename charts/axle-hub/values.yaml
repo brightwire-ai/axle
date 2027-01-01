@@ -251,7 +251,7 @@ chat:
     users: {}
     # authservice values the link may replace: '' = e-mail/password, gitlab = the legacy realm.
     fromServices: ["", "gitlab"]
-  # Daily pg_dump backup of the chat database (axle card 1904587618964735108) into
+  # Daily pg_dump backup of the chat database (axle card 9000000000000001127) into
   # the Terraform hub bucket chat-backups (365-day retention): plain-SQL gzip, the
   # exact format files/chat/restore.sh (chat.restore.fromObject) reads, plus a
   # .sha256 sidecar. The Job's GSA holds objectCreator only, so the script

@@ -10,7 +10,7 @@
 | Spec | [PageForge 2.0 PRD](../prd/pageforge-2-prd.md) (accepted R1 edit pass, 2026-11-05). Where this plan and the PRD disagree, the PRD is the spec |
 | Diagnosis | [Quality redesign](pageforge-quality-redesign.md). [Migration audit](pageforge-migration-audit.md) (#1085) |
 | Authorization | Casey accepted the R1 recommendations and the seven Oct 27 defaults on 2026-11-05 (PRD header). That approved the design, not a deployment or publish. Phase cards below carry their own gates |
-| Boards | EPIC card 1895166683841038328 on the PageForge 2.0 board. Work cards C01–C17 are created from section 3 of this plan |
+| Boards | EPIC card 9000000000000001075 on the PageForge 2.0 board. Work cards C01–C17 are created from section 3 of this plan |
 
 This plan makes the PRD's section 10 phases concrete: ordered tasks, dependencies, and the evidence each task must produce. It is a proposed execution order, not implementation authorization; each card is authorized by its own dispatch and review.
 

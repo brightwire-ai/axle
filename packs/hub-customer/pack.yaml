@@ -41,7 +41,7 @@ name: hub-customer
 #   hub-diagnostic 2.2.1. Bakes spoke-base 0.4.118.
 # 0.1.48: spoke-onboarding 1.3.1 cites test-spoke.sh §3c (agent-to-agent core seats) and §3d
 #   (channel DM/group policy); any FAIL blocks Stage 5, including those checks.
-version: 0.1.48
+version: 0.1.49
 description: >-
   The Axle hub agent team for a customer hub, built from the gateway template (ADR-009) and composed
   from the hub pack: three role seats, Hub Ops (`main`, the only fronted seat, which also runs support,

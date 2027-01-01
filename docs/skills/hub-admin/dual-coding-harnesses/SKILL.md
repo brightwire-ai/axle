@@ -69,7 +69,7 @@ A legacy alias for the same seat, if the hub has one, works the same. From any h
 
 ## Example
 
-On 2026-10-26 a process smoke on the first hub (card DUAL-E2E 1894440096623494562) showed a Cursor private worker and Claude Code CLI both reading the card through Axle MCP and posting `## REPORT`, with a dry-run pick-up line left on the card. That card is an example. The shape in this skill is the contract.
+On 2026-10-26 a process smoke on the first hub (card DUAL-E2E 9000000000000001073) showed a Cursor private worker and Claude Code CLI both reading the card through Axle MCP and posting `## REPORT`, with a dry-run pick-up line left on the card. That card is an example. The shape in this skill is the contract.
 
 ## Do not
 

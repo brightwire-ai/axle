@@ -44,7 +44,7 @@ const admin = {
 const poller = { kind: 'service-account', client: 'axle-responder-claude-code' };
 const callers = [{ kind: 'service-account', clientId: 'axle-responder-claude-code' }];
 const NOW = Date.parse('2026-10-30T12:00:00Z');
-const SOURCE = 'https://boards.example.test/cards/1897209877680358789';
+const SOURCE = 'https://boards.example.test/cards/9000000000000001081';
 
 function setup({ enabled = true, notesPerDay, now = () => NOW } = {}) {
   const pool = new MemPool({ hub_memory_notes: [] });
@@ -1105,8 +1105,8 @@ test('a finished hub runner queues one fact without a hub-admin caller or the fu
     'fact',
   );
   assert.equal(
-    runnerMemoryNote({ id, cardId: '1905376853388952683' }, { status: 'succeeded' }).source,
-    'card 1905376853388952683',
+    runnerMemoryNote({ id, cardId: '9000000000000001135' }, { status: 'succeeded' }).source,
+    'card 9000000000000001135',
   );
 });
 

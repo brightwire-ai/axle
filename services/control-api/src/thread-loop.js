@@ -1,4 +1,4 @@
-// Opt-in close of the hub thread loop (card 1911926773046577047).
+// Opt-in close of the hub thread loop (card 9000000000000001147).
 //
 // Off unless THREAD_LOOP_ENABLED=true. A responder reply or a card that names a
 // Planka card records one card-to-thread binding. A later list, state, pull-request,

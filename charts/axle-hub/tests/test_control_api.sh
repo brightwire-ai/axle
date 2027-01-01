@@ -369,7 +369,7 @@ render \
   --set controlApi.db.host=10.0.0.5 --set gcp.projectId=example-project --set gcp.cluster.name=c --set gcp.cluster.location=l --set domain=example.test \
   --set controlApi.sweep.tenants.alpha.enabled=true \
   --set controlApi.sweep.issueFollow.enabled=true \
-  --set controlApi.sweep.issueFollow.boardId=1912613691568686817 \
+  --set controlApi.sweep.issueFollow.boardId=9000000000000001152 \
   --set controlApi.sweep.issueFollow.mode=act \
   > "$out"
 python3 - "$out" <<'PYS' || fail "issue follow env"
@@ -378,7 +378,7 @@ docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 dep = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "control-api"][0]
 env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
 assert env["ISSUE_FOLLOW_ENABLED"] == "true", env.get("ISSUE_FOLLOW_ENABLED")
-assert env["ISSUE_FOLLOW_BOARD_ID"] == "1912613691568686817", env.get("ISSUE_FOLLOW_BOARD_ID")
+assert env["ISSUE_FOLLOW_BOARD_ID"] == "9000000000000001152", env.get("ISSUE_FOLLOW_BOARD_ID")
 assert env["ISSUE_FOLLOW_MODE"] == "act", env.get("ISSUE_FOLLOW_MODE")
 print("issue follow env ok")
 PYS

@@ -1507,17 +1507,17 @@ test('a work card whose parent is the placeholder EPIC still wakes the epic owne
 
 test('VIS-IMG-01 with no board epic is skipped, not woken; a comment hook records data.skipped and a schedule tick does not', async () => {
   const vis = card({
-    id: '1889744241735763724',
+    id: '9000000000000001061',
     name: 'VIS-IMG-01',
     list: 'Backlog',
     assignees: ['engineering'],
   });
   vis.state = { card: 'VIS-IMG-01', status: 'backlog', parent: 'EPIC' };
   const comments = {
-    '1889744241735763724': [
+    '9000000000000001061': [
       cm({
         id: 'c1',
-        cardId: '1889744241735763724',
+        cardId: '9000000000000001061',
         by: 'casey',
         text: 'Carlos, please rerun the proof',
         at: m(5),
@@ -1551,7 +1551,7 @@ test('VIS-IMG-01 with no board epic is skipped, not woken; a comment hook record
 
     const hooked = await fp.runTenant('canary', {
       trigger: 'hook:commentCreate',
-      focus: '1889744241735763724',
+      focus: '9000000000000001061',
     });
     assert.equal(hooked.counts.wakes, 0);
     assert.equal(directives.created.length, 0);
@@ -1560,23 +1560,23 @@ test('VIS-IMG-01 with no board epic is skipped, not woken; a comment hook record
         boardId: 'b1',
         boardName: 'Hub Operations',
         reason: 'noEpic',
-        cardId: '1889744241735763724',
+        cardId: '9000000000000001061',
       },
     ]);
     const row = audit.events.find((e) => e.event === 'fastpath.run');
     assert.equal(row.data.trigger, 'hook:commentCreate');
-    assert.equal(row.data.focus, '1889744241735763724');
+    assert.equal(row.data.focus, '9000000000000001061');
     assert.deepEqual(row.data.skipped, hooked.skipped);
 
     state.board = () =>
       makeBoard(last(cards, comments), { status: 'done', name: 'Hub Operations' });
     const done = await fp.runTenant('canary', {
       trigger: 'hook:commentCreate',
-      focus: '1889744241735763724',
+      focus: '9000000000000001061',
     });
     assert.equal(done.counts.wakes, 0);
     assert.deepEqual(done.skipped, [
-      { boardId: 'b1', boardName: 'Hub Operations', reason: 'done', cardId: '1889744241735763724' },
+      { boardId: 'b1', boardName: 'Hub Operations', reason: 'done', cardId: '9000000000000001061' },
     ]);
     assert.deepEqual(audit.events.at(-1).data.skipped, done.skipped);
   } finally {

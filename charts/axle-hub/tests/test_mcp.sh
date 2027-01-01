@@ -218,17 +218,17 @@ render --set controlApi.enabled=true \
   --set controlApi.db.host=10.0.0.1 \
   --set controlApi.serviceAccount.gsaEmail=control-api@example-project.iam.gserviceaccount.com \
   --set keycloak.hostname=auth.example.test \
-  --set-json 'hubPlanka.admins=[{"email":"casey@example.test","subject":"sub-casey","plankaUserId":"1869929279530206645"}]' > "$out"
+  --set-json 'hubPlanka.admins=[{"email":"casey@example.test","subject":"sub-casey","plankaUserId":"9000000000000001021"}]' > "$out"
 python3 - "$out" <<'PY' || fail "hub admin plankaUserId"
 import json, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 ca = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "control-api"][0]
 env = {e["name"]: e.get("value") for e in ca["spec"]["template"]["spec"]["containers"][0]["env"]}
 rows = json.loads(env["HUB_PLANKA_HUMAN_BINDINGS"])
-assert rows == [{"email": "casey@example.test", "subject": "sub-casey", "plankaUserId": "1869929279530206645"}], rows
+assert rows == [{"email": "casey@example.test", "subject": "sub-casey", "plankaUserId": "9000000000000001021"}], rows
 print("plankaUserId reaches HUB_PLANKA_HUMAN_BINDINGS as an exact string")
 PY
-! render --set-json 'hubPlanka.admins=[{"email":"casey@example.test","subject":"sub-casey","plankaUserId":1869929279530206645}]' >/dev/null 2>&1 \
+! render --set-json 'hubPlanka.admins=[{"email":"casey@example.test","subject":"sub-casey","plankaUserId":9000000000000001021}]' >/dev/null 2>&1 \
   || fail "a numeric plankaUserId must not render"
 ! render --set mcp.servers.planka.enabled=true --set mcp.servers.planka.image=$IMG \
   --set 'mcp.servers.planka.tenants[0]=example' \

@@ -1861,7 +1861,7 @@ test('behind head on a green routine path is updated; an unlisted path is not tr
   assert.equal(after.merge.mergeClass, 'green');
 });
 
-// The auto-merge review race (card 1902761267353879621): an approval is not the last word on the
+// The auto-merge review race (card 9000000000000001126): an approval is not the last word on the
 // head. After the verdict, while the checks are still pending, a reviewer may request changes on
 // this same head; when the checks then turn green the merge must refuse, with the reviewer named
 // in the recorded reason. A later approval by the same reviewer (superseding theirs) or a

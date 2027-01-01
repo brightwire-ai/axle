@@ -260,7 +260,7 @@ resource "google_service_account" "hub_pulse" {
 }
 
 # Chat database backup CronJob (charts/axle-hub chat.backup, axle card
-# 1904587618964735108): uploads the daily pg_dump of the hub chat database and
+# 9000000000000001127): uploads the daily pg_dump of the hub chat database and
 # its .sha256 sidecar into the hub chat-backups bucket. objectCreator there
 # only; the dump contains the chat database, so this account must never be able
 # to read or delete objects.

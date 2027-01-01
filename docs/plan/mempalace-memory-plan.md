@@ -7,7 +7,7 @@
 | Reviewer(s) | hub reviewer seat (routine `docs/**`); Casey marks the PR ready |
 | PRD | `docs/prd/mempalace-memory-prd.md` v0.8 (an earlier change): S1-S6 and D1-D23 decided |
 | P0 note | `docs/status/2026-10-20-mempalace-p0-spike.md` |
-| Board | "MemPalace parity" (Planka 1882064390849562250); EPIC card 1882064400681010857; strategy and decisions card MP08 1890087212012275203 |
+| Board | "MemPalace parity" (Planka 9000000000000001056); EPIC card 9000000000000001057; strategy and decisions card MP08 9000000000000001062 |
 | Date | 2026-10-20 |
 | Cost estimate | dev about USD 735 of agent spend over P1-P8 (section 7), cap USD 1 100; run about USD 8 per gateway per month at the end of P7 (W1 four times daily, rerank, W4), plus the one-time backfill review |
 

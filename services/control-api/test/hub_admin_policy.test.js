@@ -329,7 +329,7 @@ rice:
       repos: [your-org/fleet-repo, brightwire-ai/axle]
     issues: false
     planka_tickets:
-      board_id: "1871240827385152638"
+      board_id: "9000000000000001024"
   alters_merge_policy: false
   note: >-
     Sets review order only. Does not change merge classes, auto_when_green,
@@ -413,7 +413,7 @@ test('the fleet rice block validates and does not change merge modes', () => {
     'brightwire-ai/axle',
   ]);
   assert.equal(doc.rice.scope.issues, false);
-  assert.deepEqual(doc.rice.scope.planka_tickets, { board_id: '1871240827385152638' });
+  assert.deepEqual(doc.rice.scope.planka_tickets, { board_id: '9000000000000001024' });
   assert.deepEqual(doc.rice.gates, ['p0', 'sec', 'ci', 'commitment']);
   assert.deepEqual(doc.rice.impact.scale, [3, 2, 1, 0.5, 0.25]);
   assert.deepEqual(doc.rice.confidence.scale, [100, 80, 50]);
@@ -466,7 +466,7 @@ test('rice scope covers fleet and axle pull requests and hub Planka tickets', ()
     true,
     false,
     ['Review', 'Human Review', 'Triage'],
-    { board_id: '1871240827385152638' },
+    { board_id: '9000000000000001024' },
   ]) {
     const doc = {
       ...base,

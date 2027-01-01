@@ -31,7 +31,7 @@ const CONTENT = 'example-org/canary-content';
 const POLICIES = parseTenantPolicies({
   canary: [{ repo: CONTENT, paths: ['datasets/**', 'dashboards/**', 'wiki/**'], ops: ['write'] }],
 });
-const CARD = 'https://boards.example.test/cards/1869359967958467778';
+const CARD = 'https://boards.example.test/cards/9000000000000001011';
 const LLM = {
   kind: 'llm',
   brief:
@@ -225,7 +225,7 @@ test('C62 LitellmKeys: mint (soft_budget, no max_budget, duration, alias, tags i
   const minted = await keys.mint({
     runnerId: '0123abcd-4567-89ef-0123-456789abcdef',
     slug: 'canary',
-    cardId: '1869359967958467778',
+    cardId: '9000000000000001011',
     budgetUsd: 6,
     durationSeconds: 1200,
     model: 'coder',
@@ -245,8 +245,8 @@ test('C62 LitellmKeys: mint (soft_budget, no max_budget, duration, alias, tags i
     'job:runner-0123abcd',
     'runner:0123abcd-4567-89ef-0123-456789abcdef',
     'tenant:canary',
-    'card:1869359967958467778',
-    'project:1869359967958467778',
+    'card:9000000000000001011',
+    'project:9000000000000001011',
   ]);
   await keys.mint({
     runnerId: 'abcdef01-0000-0000-0000-000000000000',
@@ -374,7 +374,7 @@ test('C62 lifecycle through Runners: claim mints the key (only in the response, 
   assert.equal(gen.body.soft_budget, 6, 'budget_usd is the key soft budget (alert only)');
   assert.equal(gen.body.max_budget, undefined);
   assert.equal(gen.body.duration, '1200s', 'timeout_seconds + grace');
-  assert.ok(gen.body.metadata.tags.includes('card:1869359967958467778'));
+  assert.ok(gen.body.metadata.tags.includes('card:9000000000000001011'));
   const stored = await runners.get(rec.id);
   assert.equal(stored.llmKeyAlias, claimed.llm.alias);
   assert.ok(
@@ -519,7 +519,7 @@ test('a max card mints the opt-in aliases and tier tag; plan stays on coder', as
   const planIn = validateTenantRunnerInput(
     {
       ...BRIEF,
-      card: 'https://boards.example.test/cards/1869359967958467790',
+      card: 'https://boards.example.test/cards/9000000000000001015',
       task: { ...LLM, modelTier: 'plan' },
     },
     { slug: 'canary', tenantPolicies: POLICIES, maxTimeoutSeconds: 1800, llmEnabled: true },
@@ -702,7 +702,7 @@ test('a healthy subscription claim uses the coding alias; exhaustion stays on co
   };
   const tired = await runners.create(
     validateTenantRunnerInput(
-      { ...BRIEF, card: 'https://boards.example.test/cards/1869359967958467791' },
+      { ...BRIEF, card: 'https://boards.example.test/cards/9000000000000001016' },
       opts,
     ),
     tenant,
@@ -771,7 +771,7 @@ test('a healthy subscription claim uses the coding alias; exhaustion stays on co
   const maxIn = validateTenantRunnerInput(
     {
       ...BRIEF,
-      card: 'https://boards.example.test/cards/1869359967958467792',
+      card: 'https://boards.example.test/cards/9000000000000001017',
       task: { ...LLM, modelTier: 'max' },
     },
     opts,
@@ -1122,7 +1122,7 @@ test('exhausted, disconnected, unsupported, review, and max stay on LiteLLM and 
         },
       },
     });
-    const card = `https://boards.example.test/cards/18693599679584678${index}`;
+    const card = `https://boards.example.test/cards/91000000000000001${index}`;
     const task = item.tier ? { ...LLM, modelTier: item.tier } : LLM;
     const tenant = { kind: 'tenant', slug: 'canary', persona: 'francisco-finance' };
     const created = await runners.create(
@@ -1199,7 +1199,7 @@ test('an unsupported harness does not claim the subscription alias', async () =>
         },
       },
     });
-    const card = `https://boards.example.test/cards/18693599679584679${index}`;
+    const card = `https://boards.example.test/cards/91000000000000002${index}`;
     const tenant = { kind: 'tenant', slug: 'canary', persona: 'francisco-finance' };
     const created = await runners.create(
       validateTenantRunnerInput(
@@ -1267,7 +1267,7 @@ test('a healthy subscription stays on coder when the coding transport is not con
         },
       },
     });
-    const card = `https://boards.example.test/cards/18693599679584770${n++}`;
+    const card = `https://boards.example.test/cards/91000000000000003${n++}`;
     const created = await runners.create(
       validateTenantRunnerInput(
         { ...BRIEF, card },
@@ -1354,7 +1354,7 @@ test('claim follows the runner model and the coder command, and agrees with Puls
         },
       },
     });
-    const card = `https://boards.example.test/cards/18693599679584780${claimModel.n++}`;
+    const card = `https://boards.example.test/cards/91000000000000004${claimModel.n++}`;
     const created = await runners.create(
       validateTenantRunnerInput(
         { ...BRIEF, card },
@@ -1446,7 +1446,7 @@ test('a provider the gateway does not serve stays on coder for Pulse and for cla
   });
   const created = await runners.create(
     validateTenantRunnerInput(
-      { ...BRIEF, card: 'https://boards.example.test/cards/1869359967958478099' },
+      { ...BRIEF, card: 'https://boards.example.test/cards/9000000000000001018' },
       {
         slug: 'canary',
         tenantPolicies: POLICIES,

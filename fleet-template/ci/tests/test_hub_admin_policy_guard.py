@@ -118,10 +118,10 @@ class GuardTests(unittest.TestCase):
             "true",
             "false",
             "\n      - Review\n      - Human Review\n      - Triage",
-            '\n      board_id: "1871240827385152638"',
+            '\n      board_id: "9000000000000001024"',
         ):
             text = base.replace(
-                '    planka_tickets:\n      board_id: "1871240827385152638"\n',
+                '    planka_tickets:\n      board_id: "9000000000000001024"\n',
                 f"    planka_tickets: {tickets}\n",
                 1,
             )
@@ -149,17 +149,17 @@ class GuardTests(unittest.TestCase):
                 "    stale_days: 30\n", "    stale_days: 0\n", 1
             ),
             "planka string": text.replace(
-                '    planka_tickets:\n      board_id: "1871240827385152638"\n',
+                '    planka_tickets:\n      board_id: "9000000000000001024"\n',
                 "    planka_tickets: Review\n",
                 1,
             ),
             "planka empty": text.replace(
-                '    planka_tickets:\n      board_id: "1871240827385152638"\n',
+                '    planka_tickets:\n      board_id: "9000000000000001024"\n',
                 "    planka_tickets: []\n",
                 1,
             ),
             "planka dup": text.replace(
-                '    planka_tickets:\n      board_id: "1871240827385152638"\n',
+                '    planka_tickets:\n      board_id: "9000000000000001024"\n',
                 "    planka_tickets: [Review, Review]\n",
                 1,
             ),
@@ -310,7 +310,7 @@ rice:
       repos: [example-org/example-fleet, example-org/example-product]
     issues: false
     planka_tickets:
-      board_id: "1871240827385152638"
+      board_id: "9000000000000001024"
   alters_merge_policy: false
   note: >-
     Sets review order only. Does not change merge classes, auto_when_green,

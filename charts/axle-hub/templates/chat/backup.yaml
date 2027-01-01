@@ -1,5 +1,5 @@
 {{- /*
-Daily hub chat database backup (axle card 1904587618964735108): a CronJob in
+Daily hub chat database backup (axle card 9000000000000001127): a CronJob in
 chat.namespace runs files/chat/backup.sh on the module-tools image
 (chat.hooks.image, the same image the restore hook uses for pg tools and object
 storage). The datasource is the DSN Secret the Mattermost Deployment reads
