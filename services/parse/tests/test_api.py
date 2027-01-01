@@ -74,6 +74,34 @@ def test_over_size(client, monkeypatch):
     assert r.status_code == 413 and r.json()["reason"] == "over_size"
 
 
+def test_over_size_content_length_is_refused_before_convert(client, monkeypatch):
+    c, fake = client
+    monkeypatch.setattr(main, "MAX_BYTES", 4)
+    r = c.post(
+        "/convert",
+        content=b"12345",
+        headers={"X-File-Name": "a.pdf", "Content-Length": "5"},
+    )
+    assert r.status_code == 413 and r.json()["reason"] == "over_size"
+    assert fake.calls == []
+
+
+def test_over_size_stops_while_streaming(client, monkeypatch):
+    c, fake = client
+    monkeypatch.setattr(main, "MAX_BYTES", 4)
+    seen = {"chunks": 0}
+
+    def chunks():
+        for part in (b"12", b"34", b"56", b"78"):
+            seen["chunks"] += 1
+            yield part
+
+    r = c.post("/convert", content=chunks(), headers={"X-File-Name": "a.pdf"})
+    assert r.status_code == 413 and r.json()["reason"] == "over_size"
+    assert fake.calls == []
+    assert seen["chunks"] >= 2
+
+
 def test_extracted_text_limit_prevents_unbounded_response(client, monkeypatch):
     c, fake = client
     fake.out["markdown"] = "x" * 101

@@ -96,7 +96,8 @@ function world({ tools = {}, indexed = [], sse = true, mintExpired = false } = {
       text: async () => JSON.stringify(b),
     });
     if (u === 'http://rag/health') return ok({ embed_profile: 'm/768/default' });
-    if (u === 'http://rag/documents?include_unembedded=true&access_all=true') return ok(indexed);
+    if (u.startsWith('http://rag/documents?include_unembedded=true&access_all=true'))
+      return ok(indexed);
     if (u === 'http://rag/ingest') {
       calls.ingest.push(JSON.parse(opts.body));
       return ok({});

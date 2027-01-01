@@ -55,6 +55,17 @@ Item ACL (app/item_acl.py):
                              off the cluster proxy.
 Eval (app/eval.py):
   RAG_EVAL_SEED_MODEL        chat model for POST /eval/seed; default gemini-2.5-flash-lite
+Limits:
+  RAG_INGEST_MAX_CHUNKS      ingest chunk count; default 10000
+  RAG_INGEST_MAX_CHUNK_CHARS ingest chunk size in characters; default 100000
+  RAG_QUERY_MAX_CHARS        search query length; default 8192
+  RAG_DOCUMENTS_DEFAULT_LIMIT  GET /documents page size when limit is omitted and
+                             RAG_DOCUMENTS_PAGE_WHEN_UNLIMITED is on; default 100
+  RAG_DOCUMENTS_MAX_LIMIT      GET /documents maximum limit; default 1000
+  RAG_DOCUMENTS_PAGE_WHEN_UNLIMITED  1|0; default 0. Off keeps GET /documents
+                             unpaged when the caller sends no limit, so an older
+                             indexer that lists without limit still sees every row.
+                             Turn it on only after callers send limit and offset.
 Auth:
   RAG_API_TOKEN        bearer expected on every endpoint except /health. Required:
                        an empty token refuses to start (the legacy service was open
@@ -151,6 +162,14 @@ RERANK_POOL_VECTOR = _int("RAG_RERANK_POOL_VECTOR", 20)
 RERANK_POOL_LEXICAL = _int("RAG_RERANK_POOL_LEXICAL", 10)
 RERANK_POOL_MAX = _int("RAG_RERANK_POOL_MAX", 40)
 EVAL_SEED_MODEL = os.environ.get("RAG_EVAL_SEED_MODEL", "gemini-2.5-flash-lite").strip()
+INGEST_MAX_CHUNKS = max(1, _int("RAG_INGEST_MAX_CHUNKS", 10000))
+INGEST_MAX_CHUNK_CHARS = max(1, _int("RAG_INGEST_MAX_CHUNK_CHARS", 100000))
+QUERY_MAX_CHARS = max(1, _int("RAG_QUERY_MAX_CHARS", 8192))
+DOCUMENTS_MAX_LIMIT = max(1, _int("RAG_DOCUMENTS_MAX_LIMIT", 1000))
+DOCUMENTS_DEFAULT_LIMIT = min(
+    DOCUMENTS_MAX_LIMIT, max(1, _int("RAG_DOCUMENTS_DEFAULT_LIMIT", 100))
+)
+DOCUMENTS_PAGE_WHEN_UNLIMITED = _bool("RAG_DOCUMENTS_PAGE_WHEN_UNLIMITED", False)
 
 
 def _item_acl_mode() -> str:

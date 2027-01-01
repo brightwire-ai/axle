@@ -19,6 +19,9 @@ Endpoints:
                                    modified_at?, acl?, sync_run_id?, chunks: [str | {text, section_path?, page?, token_count?}]}
   POST   /search                  {query, top_k=5, min_score=0, mode?, filters?, rerank?, per_document?, candidates?}
   GET    /documents               ?collection= &include_unembedded=false &limit= &offset=
+                                  omitted limit stays unpaged unless
+                                  RAG_DOCUMENTS_PAGE_WHEN_UNLIMITED is on; a sent
+                                  limit is capped at RAG_DOCUMENTS_MAX_LIMIT (1000)
   GET    /documents/{id}          ?chunks=a-b   full text by chunk
   DELETE /documents/{id}
   GET    /status                  collections, sources (sync_state), last eval runs, search config
@@ -34,8 +37,10 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -539,6 +544,61 @@ class EvalRunRequest(BaseModel):
 # --- Helpers ---
 
 
+_WEEK_DATE = re.compile(r"^\d{4}-W\d{2}(-\d)?$", re.IGNORECASE)
+
+
+def parse_timestamptz(value: str | None, field: str) -> str | None:
+    """Return a timestamptz string, or raise 400 when the value is not usable."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(status_code=400, detail=f"{field} invalid")
+    text = value.strip()
+    # datetime.fromisoformat accepts ISO week dates; Postgres timestamptz does not.
+    if _WEEK_DATE.match(text.split("T", 1)[0].split(" ", 1)[0]):
+        raise HTTPException(status_code=400, detail=f"{field} invalid")
+    candidate = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        datetime.fromisoformat(candidate)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"{field} invalid") from exc
+    return text
+
+
+def check_ingest_limits(chunks: list[str | ChunkIn]) -> None:
+    if len(chunks) > config.INGEST_MAX_CHUNKS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"chunks exceed RAG_INGEST_MAX_CHUNKS={config.INGEST_MAX_CHUNKS}",
+        )
+    for chunk in chunks:
+        text = chunk if isinstance(chunk, str) else chunk.text
+        if len(text) > config.INGEST_MAX_CHUNK_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "chunk exceeds RAG_INGEST_MAX_CHUNK_CHARS="
+                    f"{config.INGEST_MAX_CHUNK_CHARS}"
+                ),
+            )
+
+
+def check_query_length(query: str) -> None:
+    if len(query) > config.QUERY_MAX_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"query exceeds RAG_QUERY_MAX_CHARS={config.QUERY_MAX_CHARS}",
+        )
+
+
+def public_document(doc: dict) -> dict:
+    """Document fields returned to callers; the acl column stays internal."""
+    out = dict(doc)
+    out.pop("acl", None)
+    out.pop("document_acl", None)
+    return out
+
+
 def _chunk_parts(chunks: list[str | ChunkIn]) -> list[dict]:
     out = []
     for c in chunks:
@@ -588,6 +648,8 @@ def _embed_query(q: str) -> str:
 
 
 def _do_search(conn, req: SearchRequest, item_keep=None) -> dict:
+    check_query_length(req.query)
+    parse_timestamptz(req.filters.modified_after, "modified_after")
     p = _search_params(req)
     if not p.query.strip():
         raise HTTPException(status_code=400, detail="query empty after sanitization")
@@ -647,6 +709,8 @@ def health():
 
 @app.post("/ingest")
 def ingest(req: IngestRequest, conn=Depends(get_db), _=Depends(verify_token)):
+    check_ingest_limits(req.chunks)
+    parse_timestamptz(req.modified_at, "modified_at")
     parts = _chunk_parts(req.chunks)
     document_name, source, metadata, texts, nul_hits, surrogate_hits = (
         _sanitize_ingest_payload(
@@ -778,7 +842,11 @@ def list_documents(
     request: Request,
     collection: str | None = None,
     include_unembedded: bool = False,
-    limit: int | None = Query(default=None, ge=1, le=1000),
+    limit: int | None = Query(
+        default=None,
+        ge=1,
+        le=config.DOCUMENTS_MAX_LIMIT,
+    ),
     offset: int = Query(default=0, ge=0),
     access_all: bool = False,
     access_site: list[str] = Query(default=[]),
@@ -800,10 +868,18 @@ def list_documents(
         where.append(acl_sql)
         args += acl_args
     having = "" if include_unembedded else "HAVING COUNT(c.embedding) > 0"
+    keep = item_acl.keep_for(request.headers)
+    page_limit = limit
+    if page_limit is None and config.DOCUMENTS_PAGE_WHEN_UNLIMITED:
+        page_limit = config.DOCUMENTS_DEFAULT_LIMIT
+    # Item ACL filtering happens after the query. Apply LIMIT only when that
+    # filter is off, otherwise a page can come back short and a caller that
+    # stops on a short page misses later rows.
     page = ""
-    if limit is not None:
+    sql_args = list(args)
+    if keep is None and page_limit is not None:
         page = "LIMIT %s OFFSET %s"
-        args += [limit, offset]
+        sql_args += [page_limit, offset]
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         f"""
@@ -813,10 +889,14 @@ def list_documents(
         {"WHERE " + " AND ".join(where) if where else ""}
         GROUP BY d.id {having} ORDER BY d.created_at DESC, d.id {page};
         """,
-        args,
+        sql_args,
     )
-    docs = item_acl.filter_listed(cur.fetchall(), item_acl.keep_for(request.headers))
+    docs = item_acl.filter_listed(cur.fetchall(), keep)
     cur.close()
+    if keep is not None and page_limit is not None:
+        docs = docs[offset : offset + page_limit]
+    elif keep is not None and offset:
+        docs = docs[offset:]
     return docs
 
 
@@ -877,7 +957,7 @@ def get_document(
     )
     rows = cur.fetchall()
     cur.close()
-    return {**doc, "chunks": rows, "range": [lo, hi]}
+    return {**public_document(dict(doc)), "chunks": rows, "range": [lo, hi]}
 
 
 @app.delete("/documents/{doc_id}")

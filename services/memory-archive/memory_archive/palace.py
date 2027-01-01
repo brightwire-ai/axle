@@ -24,12 +24,23 @@ import json
 import os
 import shutil
 import subprocess
+import urllib.error
 import urllib.request
 
 DEFAULT_WING = "hub-chat"
 DEFAULT_AGENT = "hub-chat-archive"
 SEARCH_LIMIT = 10
 PROTOCOL_VERSION = "2025-06-18"
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so a Location hop cannot receive the bearer token."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(newurl, code, msg, headers, fp)
+
+
+_HUB_OPENER = urllib.request.build_opener(_NoRedirectHandler)
 
 
 class PalaceHubError(RuntimeError):
@@ -160,7 +171,7 @@ class PalaceHub:
         request = urllib.request.Request(
             self.hub_url, data=json.dumps(payload).encode("utf-8"), headers=headers
         )
-        with urllib.request.urlopen(request, timeout=self.timeout_s) as reply:
+        with _HUB_OPENER.open(request, timeout=self.timeout_s) as reply:
             return (
                 reply.read().decode("utf-8"),
                 reply.headers.get("content-type", ""),

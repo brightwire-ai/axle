@@ -12,7 +12,7 @@ Documents telemetry verified through sidecar, Control API and Pulse.
 
 | Piece | Where | What it does |
 |---|---|---|
-| `rag-api` 0.4.x | `services/rag-api`, module `modules/rag-api` | Per-tenant Postgres + pgvector (schema v3). `/search` v2 is hybrid: vector plus IDF-weighted lexical, weighted RRF (lexical weight 0.5, k=60), optional rerank through LiteLLM `/rerank`, a cap of 3 chunks per document, filters, and citations. Also `/status`, `/eval/*` and `/maintenance/purge-unembedded`. |
+| `rag-api` 0.4.x | `services/rag-api`, module `modules/rag-api` | Per-tenant Postgres + pgvector (schema v3). `/search` v2 is hybrid: vector plus IDF-weighted lexical, weighted RRF (lexical weight 0.5, k=60), optional rerank through LiteLLM `/rerank`, a cap of 3 chunks per document, filters, and citations. Also `/status`, `/eval/*` and `/maintenance/purge-unembedded`. `GET /documents` accepts `limit` (maximum 1000). When the caller sends no `limit`, the list stays unpaged unless `RAG_DOCUMENTS_PAGE_WHEN_UNLIMITED` is on. Ingest chunk count and size, and search query length, have configurable limits with generous defaults. An invalid `modified_at` or `modified_after` returns 400. `GET /documents/{id}` omits `acl`, matching the list route. |
 | `rag-indexer` 0.4.x | `services/rag-indexer` | One image for every source. `gcs` reads the docs bucket. `fireflies`, `sharepoint` and `gdrive` are governed connectors. It also runs the nightly eval (`src/eval.js`) and uses chunker v2 (heading paths, whole tables, a `Title > Section` header, pages). |
 | `parse` | `services/parse` | Docling: PDF text plus OCR, DOCX, PPTX, XLSX and images to markdown by page. It runs as a native sidecar of the indexer and connector Jobs (`indexer.parse.enabled`). |
 | `rag-mcp` 0.2 | `services/gateway-image/tools/rag-mcp.py` | The agents' tools: `rag_search` (filters, citations), `rag_fetch_document` and `rag_list_documents`. The tool description lists the tenant's collections. |
@@ -53,6 +53,7 @@ follow `nextPageToken`, and reconciliation runs only after a complete crawl.
 | Read results | Job logs: `gcs: indexed= skipped= unchanged= reconciled=`, `skip <path>: <reason>`, and `rag.eval.run` lines with recall@5, MRR and p95 per configuration |
 | Status | `GET /status` (sidecar telemetry `body.documents`): collections, sources (`sync_state`), and the last eval runs |
 | Re-embed after a model or task-type change | Nothing to run. The next index run re-embeds every document whose `embed_profile` differs. |
+| Roll out `GET /documents` paging | Leave `RAG_DOCUMENTS_PAGE_WHEN_UNLIMITED` off (the default) until every caller sends `limit`. An older indexer that lists without `limit` still receives the full set. The module verify hook counts `GET /documents` with no `limit`, so that count stays complete. After callers page, the flag can be turned on so an omitted `limit` uses `RAG_DOCUMENTS_DEFAULT_LIMIT` (100). |
 
 Acceptance evidence must include the connector Job's final count line, `/status` source state, a
 collection-filtered retrieval that names the intended document, and the governed-gateway read-tier audit.

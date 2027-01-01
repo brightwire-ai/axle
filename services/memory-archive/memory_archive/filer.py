@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .palace import hit_names_root
+from .storage import manifest_target, resolve_under
 
 DEFAULT_SCHEDULE = "30 5 * * *"
 DEFAULT_POLL_SECONDS = 300
@@ -151,13 +152,19 @@ def file_run(
         return None
 
     run_dir = out.materialize(runid, rows, work_dir)
+    run_root = Path(run_dir).resolve()
 
     # One mine per channel directory: the run dir also holds manifest.jsonl,
     # which is not a session file, so mining stops one level above it.
-    channel_dirs = sorted(
-        {run_dir / row["file"].split("/", 1)[1].split("/", 1)[0] for row in rows}
-    )
-    for channel_dir in channel_dirs:
+    channel_dirs = set()
+    for row in rows:
+        target = manifest_target(run_root, runid, row.get("file"))
+        relative = target.relative_to(run_root)
+        channel = relative.parts[0] if relative.parts else ""
+        if not channel:
+            raise ValueError("manifest file entry is invalid")
+        channel_dirs.add(resolve_under(run_root, channel))
+    for channel_dir in sorted(channel_dirs):
         mine.mine(channel_dir)
 
     unverified = []

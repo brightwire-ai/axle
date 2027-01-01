@@ -379,6 +379,36 @@ def healthz():
     }
 
 
+class BodyTooLarge(Exception):
+    def __init__(self, size: int):
+        super().__init__(size)
+        self.size = size
+
+
+async def read_body_capped(request: Request, max_bytes: int) -> bytes:
+    """Read the request body, stopping once it would pass `max_bytes`.
+
+    A Content-Length above the cap is refused before the body is read.
+    """
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            declared = int(raw_len)
+        except ValueError:
+            pass
+        else:
+            if declared > max_bytes:
+                raise BodyTooLarge(declared)
+    buf = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > max_bytes:
+            raise BodyTooLarge(len(buf) + len(chunk))
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 @app.post("/convert")
 async def convert(request: Request, x_file_name: str | None = Header(default=None)):
     name = (x_file_name or "").strip()
@@ -395,12 +425,13 @@ async def convert(request: Request, x_file_name: str | None = Header(default=Non
             },
             status_code=415,
         )
-    data = await request.body()
-    if len(data) > MAX_BYTES:
+    try:
+        data = await read_body_capped(request, MAX_BYTES)
+    except BodyTooLarge as exc:
         return JSONResponse(
             {
                 "reason": "over_size",
-                "detail": f"{len(data)} bytes > PARSE_MAX_BYTES={MAX_BYTES}",
+                "detail": f"{exc.size} bytes > PARSE_MAX_BYTES={MAX_BYTES}",
             },
             status_code=413,
         )
