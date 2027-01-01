@@ -31,7 +31,7 @@ indexer:
 connectors:
   fireflies: { enabled: true, sinceDays: 90 }
   sharepoint: { enabled: true, sites: "https://<tenant>.sharepoint.com/sites/<site>" }
-  gdrive: { enabled: true }
+  gdrive: { enabled: true, fullAudienceApproved: true }
 embedding: { taskTypes: false }        # true re-embeds the corpus (embed profile changes)
 maintenance: { purgeUnembedded: false }  # true once: the verify hook purges legacy NULL-vector rows
 ```
@@ -42,6 +42,13 @@ module reads only `tenant--<slug>--CONTROL_API_TOKEN`, and uses it to mint the t
 uses the governed `gdrive_download_file` read tool for bounded binary downloads. Google Sheets and
 Slides export as XLSX/PPTX; PDFs, Office files and images pass through the parse sidecar. Listings
 follow `nextPageToken`, and reconciliation runs only after a complete crawl.
+
+Drive ingestion has a staged full-audience approval, like Teams and Mattermost.
+`connectors.gdrive.fullAudienceApproved` defaults to unset. Confirm that every tenant RAG user may
+read the allowlisted Drive folders, then set the value explicitly: `true` records that approval,
+and `false` refuses the crawl before any provider call. While the value is unset, the connector
+logs `Drive audience not approved` and continues indexing so existing tenants keep running. A
+future release will treat unset as refuse.
 
 ## 3. Operations
 
@@ -79,6 +86,8 @@ Curated eval questions: a content repo file `documents/rag-eval.yaml`
 | `rerank_error` in `retrieval` | LiteLLM `/rerank` failed or the key lacks `semantic-ranker` | Sync the key allowlist. Search falls back to the fused order. |
 | A connector fails with `mcp-token mint -> HTTP 401` | `tenant--<slug>--CONTROL_API_TOKEN` is missing or rotated | Re-mint it (Control API tokens runbook) |
 | Drive says `gdrive not configured for this tenant` | The tenant has no delegated identity secret; a folder allowlist is also required before reads | Create `int--gdrive--<slug>--DWD_GSA_EMAIL` (or `SERVICE_ACCOUNT_JSON`) and `FOLDER_ALLOWLIST`, share the folder, then enable the connector. It fails closed before reads. |
+| Drive Job log or `/status` shows `Drive audience not approved` | `connectors.gdrive.fullAudienceApproved` is unset | Confirm every tenant RAG user may read the allowlisted folders, then set the value to `true` or `false`. Unset currently warns and continues; a future release will refuse. |
+| Drive fails with `Drive needs full-audience approval` | `connectors.gdrive.fullAudienceApproved` is `false` | Leave Drive disabled, or set the value to `true` only after confirming the allowlisted folders are readable by every tenant RAG user. |
 | Drive returns `not available on Google's Restricted VIPs` | The private `googleapis.com` zone routes Workspace APIs to `restricted.googleapis.com`, which supports only VPC-SC services | Keep the restricted wildcard for cloud APIs, but add exact Drive/Docs/Sheets/Gmail/Calendar records to `private.googleapis.com` (`199.36.153.8/30`); see `terraform/gcp/modules/network`. |
 | SharePoint DOCX reports `uncompressed data size mismatch` | The file is not a valid ZIP-based DOCX (often a small access-test placeholder) | Open and re-save it as a real DOCX, or remove it from the indexed library. Other files continue and the skip is recorded as `fetch_failed`. |
 | `parse` sidecar repeatedly OOMKills during a connector crawl | A compact scanned PDF or Office file can expand far beyond its download size in Docling. | Lower `indexer.parse.maxBytes` for the affected tenant, which sets the same preflight cap in the indexer and sidecar. PDFs and DOCX files above the cap use the in-image text fallback where possible; other large formats are counted as skips. Review skip counts and rerun targeted files with a larger parser after the main crawl. |

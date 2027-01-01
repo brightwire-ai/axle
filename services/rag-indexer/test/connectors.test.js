@@ -1298,3 +1298,83 @@ test('gdrive: transient reads retry with a bound, authorization failures do not 
   );
   assert.strictEqual(calls, 1);
 });
+
+function gdriveDocTools() {
+  return {
+    gdrive: {
+      gdrive_status: { call: () => JSON.stringify({ configured: true, folderIds: ['ROOT'] }) },
+      gdrive_list_folder: {
+        call: () =>
+          JSON.stringify({
+            items: [
+              {
+                id: 'G1',
+                name: 'Pricing',
+                mimeType: 'application/vnd.google-apps.document',
+                modifiedTime: '2026-09-20T00:00:00Z',
+                webViewLink: 'https://docs.google.com/document/d/G1',
+              },
+            ],
+          }),
+      },
+      gdrive_get_doc: {
+        call: (a) =>
+          JSON.stringify({
+            id: a.fileId,
+            text: `# ${a.fileId}\n\n${'Pricing tiers and discounts for renewals. '.repeat(6)}`,
+            textSource: 'export',
+          }),
+      },
+    },
+  };
+}
+
+test('gdrive: refuses false approval before any provider call', async () => {
+  process.env.RAG_API_TOKEN = 'tok';
+  const w = world({ tools: gdriveDocTools() });
+  await assert.rejects(
+    () =>
+      gdrive.run({
+        ragUrl: 'http://rag',
+        env: { ...ENV, GDRIVE_FULL_AUDIENCE_APPROVED: 'false' },
+        fetchImpl: w.fetchImpl,
+      }),
+    /approv/i,
+  );
+  assert.strictEqual(w.calls.mint, 0);
+  assert.strictEqual(w.calls.rpc.length, 0);
+});
+
+test('gdrive: unset approval warns, proceeds, and records the warning', async () => {
+  process.env.RAG_API_TOKEN = 'tok';
+  const logs = [];
+  const w = world({ tools: gdriveDocTools() });
+  const r = await gdrive.run({
+    ragUrl: 'http://rag',
+    env: ENV,
+    fetchImpl: w.fetchImpl,
+    log: (m) => logs.push(m),
+  });
+  assert.strictEqual(r.indexed, 1);
+  assert.strictEqual(r.warning, 'Drive audience not approved');
+  assert.ok(
+    logs.some((m) => String(m).includes('Drive audience not approved')),
+    'structured warning is logged',
+  );
+  assert.ok(w.calls.rpc.length > 0, 'unset approval still crawls');
+});
+
+test('gdrive: true approval proceeds without an audience warning', async () => {
+  process.env.RAG_API_TOKEN = 'tok';
+  const logs = [];
+  const w = world({ tools: gdriveDocTools() });
+  const r = await gdrive.run({
+    ragUrl: 'http://rag',
+    env: { ...ENV, GDRIVE_FULL_AUDIENCE_APPROVED: 'true' },
+    fetchImpl: w.fetchImpl,
+    log: (m) => logs.push(m),
+  });
+  assert.strictEqual(r.indexed, 1);
+  assert.strictEqual(r.warning, undefined);
+  assert.ok(!logs.some((m) => String(m).includes('Drive audience not approved')));
+});

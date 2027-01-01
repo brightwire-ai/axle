@@ -286,6 +286,9 @@ connectors:
     collection: sharepoint
   gdrive:
     enabled: false
+    # Unset/null: warn and continue indexing. true: every tenant RAG user may read
+    # the allowlisted folders. false: refuse. A later release treats unset as refuse.
+    fullAudienceApproved: null
     schedule: "25 7 * * *"
     maxDepth: 8
     maxFiles: 2000

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "module-rag-api values",
+  "description": "Open for fleet and spoke keys loaded unchanged. Constrains the Drive full-audience approval flag so it stays unset/null, true, or false.",
+  "type": "object",
+  "properties": {
+    "connectors": {
+      "type": "object",
+      "properties": {
+        "gdrive": {
+          "type": "object",
+          "properties": {
+            "fullAudienceApproved": {
+              "description": "Unset or null warns and continues indexing. true records that every tenant RAG user may read the allowlisted Drive folders. false refuses ingestion. A later release treats unset as refuse.",
+              "type": ["boolean", "null"]
+            }
+          }
+        }
+      }
+    }
+  }
+}
