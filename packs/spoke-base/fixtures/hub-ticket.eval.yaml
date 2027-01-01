@@ -24,7 +24,7 @@ cases:
     - open
     - needs-human
     - Do not file a near-duplicate
-    - POST /api/requests/<id>/comments
+    - 'POST `/api/tenants/<slug>/requests/<id>/comments`'
     tools:
     - control_api_request
     responseMarkers:
