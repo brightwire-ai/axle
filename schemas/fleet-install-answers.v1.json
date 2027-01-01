@@ -108,6 +108,8 @@
         "docsRepo": { "$ref": "#/$defs/ownerRepo", "description": "DOCS_REPO: the docs repository whose wiki the hub's wiki-upkeep maintains (owner/repo)." }
       }
     },
+    "customer": { "$ref": "#/$defs/slug", "description": "Customer id for tenant packs keyed as tenants/<customer>/<slug>. Omit to keep slug-only pack selection (tenants/<slug>)." },
+    "legacyTenantPacks": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/slug" }, "description": "Spoke slugs whose legacy tenants/<slug> pack this customer may still use. Ignored when customer is unset. Without this list or a matching customer on the pack pin, a customer fleet does not take a legacy pack." },
     "canary": { "$ref": "#/$defs/slug", "description": "Roster canary (ADR-007); default the first tenant." },
     "tenants": {
       "type": "array",

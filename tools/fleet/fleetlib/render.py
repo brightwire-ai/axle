@@ -219,6 +219,8 @@ class Ctx:
         self.revision = g.get("fleetRevision") or "main"
         self.tenants = answers.get("tenants") or []
         self.slugs = [t["slug"] for t in self.tenants]
+        self.customer = answers.get("customer") or None
+        self.legacy_tenant_packs = list(answers.get("legacyTenantPacks") or [])
         self.canary = answers.get("canary") or (self.slugs[0] if self.slugs else None)
         self.admin_group = answers["admin"]["group"]
         self.admin_emails = answers["admin"].get("emails") or []
@@ -2894,12 +2896,14 @@ def spoke_values(c: Ctx, t: dict) -> dict:
         # (the token the module already reads) in gateway-tokens. Previously nothing was rendered: when a spoke runs
         # rag-api and its indexer, the pack grants main rag__rag_search, and the gateway logged it as an unknown tool.
         values["gateway"].setdefault("memory", {})["rag"] = {"enabled": True}
-    # The tenant's own pack (agent-packs tenants/<slug>, named tenant-<slug> as on the GKE fleet) when the release
-    # carries one, else spoke-base (U17: a tenant with its own pack in the release was rendered on spoke-base).
+    # The tenant's own pack (agent-packs tenants/<slug> or tenants/<customer>/<slug>, named tenant-<slug> as on
+    # the GKE fleet) when the release carries one, else spoke-base (U17: a tenant with its own pack in the
+    # release was rendered on spoke-base).
     packs = c.p.get("packs") or {}
+    pack_key = tenant_pack_key(c, slug, packs)
     name, pack = (
-        (f"tenant-{slug}", packs[f"tenants/{slug}"])
-        if f"tenants/{slug}" in packs
+        (f"tenant-{slug}", packs[pack_key])
+        if pack_key
         else ("spoke-base", packs.get("spoke-base"))
     )
     if pack:
@@ -3065,11 +3069,65 @@ def spoke_modules(c: Ctx, t: dict) -> dict:
 # ---------------------------------------------------------------------------------------------------- repo files
 
 
+def legacy_pack_bound(c: Ctx, slug: str, packs: dict) -> bool:
+    """True when a legacy tenants/<slug> pack is explicitly bound to this fleet's customer."""
+    customer = getattr(c, "customer", None)
+    if not customer:
+        return True
+    allow = set(getattr(c, "legacy_tenant_packs", None) or [])
+    if slug in allow or f"tenants/{slug}" in allow:
+        return True
+    entry = packs.get(f"tenants/{slug}") or {}
+    return entry.get("customer") == customer
+
+
+def tenant_pack_key(c: Ctx, slug: str, packs: dict) -> str | None:
+    """Pin key of this fleet's pack for <slug>, or None when the release has none.
+
+    With a customer id, tenants/<customer>/<slug> wins. A legacy tenants/<slug> key is used only when
+    that pack is explicitly bound to this customer (pin customer or legacyTenantPacks). Otherwise the
+    spoke stays on spoke-base. Without a customer id, only the two-segment legacy key is selected.
+    """
+    customer = getattr(c, "customer", None)
+    if customer:
+        qualified = f"tenants/{customer}/{slug}"
+        if qualified in packs:
+            return qualified
+        legacy = f"tenants/{slug}"
+        if legacy in packs and legacy_pack_bound(c, slug, packs):
+            return legacy
+        return None
+    legacy = f"tenants/{slug}"
+    if legacy in packs:
+        return legacy
+    return None
+
+
 def own_pack(c: Ctx, name: str) -> bool:
-    """A shared pack, or the tenant pack (tenants/<slug>[/...]) of one of this fleet's tenants: what
+    """A shared pack, or the tenant pack of one of this fleet's tenants: what
     tools/release/import-release.sh --tenants copies, so versions.yaml lists exactly the imported packs. A template's
-    release-pins.yaml names every tenant pack of the release; another customer's never reaches the fleet."""
-    return not name.startswith("tenants/") or name.split("/")[1] in c.slugs
+    release-pins.yaml names every tenant pack of the release; another customer's never reaches the fleet.
+
+    Without a customer id, only two-segment tenants/<slug> names match. With a customer id,
+    tenants/<customer>/<slug> matches that customer and slug; a legacy tenants/<slug> pack matches
+    only when it is explicitly bound to this customer and no customer-qualified pack exists."""
+    if not name.startswith("tenants/"):
+        return True
+    customer = getattr(c, "customer", None)
+    packs = (getattr(c, "p", None) or {}).get("packs") or {}
+    parts = name.split("/")
+    if not customer:
+        return len(parts) == 2 and parts[1] in c.slugs
+    if len(parts) == 3:
+        return parts[1] == customer and parts[2] in c.slugs
+    if len(parts) == 2:
+        slug = parts[1]
+        if slug not in c.slugs:
+            return False
+        if f"tenants/{customer}/{slug}" in packs:
+            return False
+        return legacy_pack_bound(c, slug, packs)
+    return False
 
 
 def versions(c: Ctx) -> dict:
@@ -3159,7 +3217,7 @@ def merge_classes(c: Ctx) -> dict:
             {
                 "pattern": "tool-grant",
                 "repos": [pr],
-                "paths": ["tenants/*/pack.yaml"],
+                "paths": ["tenants/*/pack.yaml", "tenants/*/*/pack.yaml"],
                 "label": "tool-grant",
                 "class": "a",
                 "kind": "pack-allow",
@@ -3195,7 +3253,7 @@ def delegation_pulls(c: Ctx) -> dict:
         pulls.append(
             {
                 "repo": f"{c.org}/{c.a['github']['packsRepo']}",
-                "paths": ["tenants/*/pack.yaml"],
+                "paths": ["tenants/*/pack.yaml", "tenants/*/*/pack.yaml"],
             }
         )
     pulls.append({"repo": f"{c.org}/{c.repo}", "paths": ["spokes/*/values.yaml"]})
@@ -3216,6 +3274,12 @@ def fleet_meta(c: Ctx, hashes: dict, blocks: list[str]) -> dict:
             "provider": "azure",
             "profile": c.profile,
             "tenants": c.slugs,
+            **({"customer": c.customer} if c.customer else {}),
+            **(
+                {"legacyTenantPacks": c.legacy_tenant_packs}
+                if c.customer and c.legacy_tenant_packs
+                else {}
+            ),
             "inputs": hashes,
             # What .github/workflows/install.yml and adopt-release.yml address (ids and names, no secret).
             "install": install_facts(c),

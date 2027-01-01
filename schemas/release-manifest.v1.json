@@ -122,14 +122,15 @@
         "provenance": { "$ref": "#/$defs/attestation" },
         "sbom": { "$ref": "#/$defs/attestation" },
         "kind": {
-          "description": "Who may receive the pack: shared (hub, spoke-base: every installation) or tenant (one customer's persona pack: only an installation that declares that tenant). Set by release_manifest.py from the name (tenants/<slug> is a tenant pack). A manifest without it is read the same way by tools/release/import-release.sh.",
+          "description": "Who may receive the pack: shared (hub, spoke-base: every installation) or tenant (one customer's persona pack: only an installation that declares that tenant). Set by release_manifest.py from the name (tenants/<slug> or tenants/<customer>/<slug> is a tenant pack). A manifest without it is read the same way by tools/release/import-release.sh.",
           "enum": ["shared", "tenant"]
         },
-        "tenant": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", "maxLength": 63, "description": "The tenant slug of a tenant pack." }
+        "tenant": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", "maxLength": 63, "description": "The tenant slug of a tenant pack." },
+        "customer": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", "maxLength": 63, "description": "The customer id of a tenant pack. Required by name on tenants/<customer>/<slug>. On a legacy tenants/<slug> pack, set only to bind that pack to one customer." }
       },
       "if": { "properties": { "kind": { "const": "tenant" } }, "required": ["kind"] },
       "then": { "required": ["tenant"] },
-      "else": { "not": { "required": ["tenant"] } }
+      "else": { "not": { "anyOf": [{ "required": ["tenant"] }, { "required": ["customer"] }] } }
     }
   }
 }

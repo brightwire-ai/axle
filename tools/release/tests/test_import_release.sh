@@ -320,6 +320,63 @@ if [ "$mode" = mock ]; then
   ! run_import --tenants "Acme" "$V4" "$T4" > "$work/err" 2>&1 || fail "bad slug accepted"
   grep -q "Acme is not a tenant slug" "$work/err" || fail "bad slug message: $(cat "$work/err")"
   ok "tenant packs: shared and declared tenants' packs imported; another tenant's pack and an unknown kind skipped, not copied, pinned or posted"
+
+  # 3c2. Customer-qualified tenant packs: two customers may share a spoke slug.
+  # --customer selects tenants/<customer>/<slug>; without --customer the slug-only
+  # layout stays in force and a customer-qualified pack is not copied.
+  V5=0.0.0-dev.20261028130000
+  jq -n --arg r "$DIST" --arg v "$V5" --arg h "$(dg 21)" --arg s "$(dg 22)" \
+    --arg a "$(dg 26)" --arg b "$(dg 27)" --arg l "$(dg 28)" '{
+    schemaVersion: 1, version: $v, commit: ("1" * 40), registry: $r, images: [], charts: [],
+    packs: [{name: "hub", version: "0.3.30", repository: "\($r)/packs/hub", digest: $h, kind: "shared"},
+            {name: "spoke-base", version: "0.4.45", repository: "\($r)/packs/spoke-base", digest: $s, kind: "shared"},
+            {name: "tenants/tenant-a/operations", version: "0.2.0", repository: "\($r)/packs/tenants/tenant-a/operations", digest: $a, kind: "tenant", tenant: "operations", customer: "tenant-a"},
+            {name: "tenants/tenant-b/operations", version: "0.2.0", repository: "\($r)/packs/tenants/tenant-b/operations", digest: $b, kind: "tenant", tenant: "operations", customer: "tenant-b"},
+            {name: "tenants/operations", version: "0.1.0", repository: "\($r)/packs/tenants/operations", digest: $l, kind: "tenant", tenant: "operations"}]}' > "$store/$(f "$DIST/releases@$(dg 29)").json"
+  put "$DIST/releases:$V5" "$(dg 29)"; put "$DIST/releases@$(dg 29)" "$(dg 29)"
+  for e in hub:21 spoke-base:22 tenants/tenant-a/operations:26 tenants/tenant-b/operations:27 tenants/operations:28; do
+    put "$DIST/packs/${e%:*}@$(dg "${e##*:}")" "$(dg "${e##*:}")"
+  done
+  : > "$store/log"
+  out=$(run_import --customer tenant-a --tenants operations "$V5" "$TARGET/cust-a")
+  grep -q "copied   pack tenants/tenant-a/operations " <<< "$out" || fail "customer tenant-a pack not copied: $out"
+  ! grep -q "tenants/tenant-b/operations" "$store/log" || fail "the other customer's pack was copied: $(cat "$store/log")"
+  ! grep -q "copied   pack tenants/operations " <<< "$out" || fail "legacy pack copied while a customer-qualified pack exists: $out"
+  grep -qx "  tenants/tenant-a/operations:" "$pins" || fail "customer pack not pinned: $(cat "$pins")"
+  ! grep -q "tenants/tenant-b/operations\|tenants/operations:" "$pins" || fail "a skipped pack was pinned: $(cat "$pins")"
+  : > "$store/log"
+  out=$(run_import --customer tenant-b --tenants operations "$V5" "$TARGET/cust-b")
+  grep -q "copied   pack tenants/tenant-b/operations " <<< "$out" || fail "customer tenant-b pack not copied: $out"
+  ! grep -q "tenants/tenant-a/operations" "$store/log" || fail "tenant-a pack reached tenant-b: $(cat "$store/log")"
+  : > "$store/log"
+  out=$(run_import --tenants operations "$V5" "$TARGET/legacy-ops")
+  grep -q "copied   pack tenants/operations " <<< "$out" || fail "legacy slug-only pack not copied without --customer: $out"
+  ! grep -q "tenants/tenant-a/operations\|tenants/tenant-b/operations" "$store/log" || fail "customer-qualified pack copied without --customer: $(cat "$store/log")"
+  # Customer set, unbound legacy pack: skip it rather than guessing the owner.
+  V6=0.0.0-dev.20261028140000
+  jq -n --arg r "$DIST" --arg v "$V6" --arg h "$(dg 21)" --arg l "$(dg 28)" '{
+    schemaVersion: 1, version: $v, commit: ("1" * 40), registry: $r, images: [], charts: [],
+    packs: [{name: "hub", version: "0.3.30", repository: "\($r)/packs/hub", digest: $h, kind: "shared"},
+            {name: "tenants/operations", version: "0.1.0", repository: "\($r)/packs/tenants/operations", digest: $l, kind: "tenant", tenant: "operations"}]}' > "$store/$(f "$DIST/releases@$(dg 30)").json"
+  put "$DIST/releases:$V6" "$(dg 30)"; put "$DIST/releases@$(dg 30)" "$(dg 30)"
+  out=$(run_import --customer tenant-a --tenants operations "$V6" "$TARGET/mixed-legacy")
+  ! grep -q "copied   pack tenants/operations " <<< "$out" || fail "unbound legacy pack copied for a customer fleet: $out"
+  grep -q "skipped  pack tenants/operations:" <<< "$out" || fail "unbound legacy pack not skipped: $out"
+  # Explicit binding on the manifest lets the same customer take the legacy pack.
+  V7=0.0.0-dev.20261028150000
+  jq -n --arg r "$DIST" --arg v "$V7" --arg h "$(dg 21)" --arg l "$(dg 28)" '{
+    schemaVersion: 1, version: $v, commit: ("1" * 40), registry: $r, images: [], charts: [],
+    packs: [{name: "hub", version: "0.3.30", repository: "\($r)/packs/hub", digest: $h, kind: "shared"},
+            {name: "tenants/operations", version: "0.1.0", repository: "\($r)/packs/tenants/operations", digest: $l, kind: "tenant", tenant: "operations", customer: "tenant-a"}]}' > "$store/$(f "$DIST/releases@$(dg 31)").json"
+  put "$DIST/releases:$V7" "$(dg 31)"; put "$DIST/releases@$(dg 31)" "$(dg 31)"
+  out=$(run_import --customer tenant-a --tenants operations "$V7" "$TARGET/bound-legacy")
+  grep -q "copied   pack tenants/operations " <<< "$out" || fail "manifest-bound legacy pack not copied: $out"
+  grep -qx "    customer: tenant-a" "$pins" || fail "bound legacy customer not pinned: $(cat "$pins")"
+  out=$(run_import --customer tenant-a --tenants operations --legacy-packs operations "$V6" "$TARGET/allow-legacy")
+  grep -q "copied   pack tenants/operations " <<< "$out" || fail "allowlisted legacy pack not copied: $out"
+  ! run_import --customer "Tenant-A" --tenants operations "$V5" "$TARGET/cust-a" > "$work/err" 2>&1 || fail "bad customer accepted"
+  grep -q "Tenant-A is not a customer id" "$work/err" || fail "bad customer message: $(cat "$work/err")"
+  ok "customer-qualified tenant packs: each customer gets only its own pack; legacy slug-only keys still resolve"
 fi
 
 # 3d. Split Artifact Registry layout (e.g. GCP axle-images + axle-charts via --no-axle-suffix + --charts-registry).

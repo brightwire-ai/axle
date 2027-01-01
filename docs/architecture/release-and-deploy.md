@@ -192,6 +192,27 @@ A customer fleet (generated from `fleet-template/`, plan unit A16) keeps one sou
 
 `versions.yaml` `packs.<name>` records the pack version the fleet has adopted. The digest each spoke runs stays on that spoke's `pack.image`. The Control API reads `roster.yaml` `canary` as the spoke where a pack pin lands first (`services/control-api/src/config.js`). The operations guide names Brightwire Cloud's canary `tenant-a` ([ADR-007](../adr/ADR-007-demo-spoke-is-the-canary.md), [glossary](../glossary.md)). This repo does not contain the fleet file, so the live name is whatever `roster.yaml` says.
 
+### Tenant packs keyed by customer
+
+A spoke slug only has to be unique within one hub. Tenant packs can be keyed by customer as well as slug:
+
+| Layout | Manifest name | When it is used |
+|---|---|---|
+| Legacy | `tenants/<slug>` | Default. Import and fleet render match on the slug alone. |
+| Customer-qualified | `tenants/<customer>/<slug>` | The release manifest carries `customer` and `tenant`. Import and render match both. |
+
+Install answers may set `customer` (`schemas/fleet-install-answers.v1.json`). The generator records it as `.axle-fleet.yaml` `generated.customer`. `import.sh` and `adopt.sh` pass `--customer` to `tools/release/import-release.sh` when that field is present. Until a fleet sets a customer id, behavior stays the slug-only layout, and a customer-qualified pack is not copied.
+
+Migration, per fleet:
+
+1. Keep existing `tenants/<slug>` packs and pins. Fleets without `customer` continue to resolve those keys.
+2. Publish the same spoke pack as `tenants/<customer>/<slug>` (for example `tenants/tenant-a/operations`).
+3. Set `customer` in the install answers and re-render. Import then copies `tenants/<customer>/<slug>` when that pack is in the release.
+4. A fleet with `customer` set does not take an unbound legacy `tenants/<slug>` pack. Bind that pack by setting `customer` on the manifest entry, or list the slug in answers `legacyTenantPacks`. Otherwise the spoke stays on `spoke-base`.
+5. A release must not list both `tenants/<slug>` and `tenants/<customer>/<slug>` for the same slug. After every fleet that shares a slug has moved, the legacy pack can be retired.
+
+Two customers may use the same spoke slug once each pack is customer-qualified. A fleet never receives another customer's pack.
+
 New gateway, sidecar, and pulse digests land on that canary first, soak, then move spoke by spoke. A pack follows the same shape from `agent-packs`: merge, signed image, then a fleet pull request on `pack.image`. The canary soaks the tenant pack composed for `tenant-a`, not a raw `spoke-base` pin.
 
 `charts/axle-platform` rejects an image reference that is not `@sha256:` plus 64 hex characters (`templates/admission/vap-image-digest.yaml`). Spoke and module charts fail the render on the same pattern, so a bad pin is caught before Argo applies it. With `admission.imageDigest.allowedRegistries` set, the same policy also rejects an image whose reference does not start with one of those `host[/path]` prefixes; empty (the default) admits any host.
