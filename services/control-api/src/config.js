@@ -1944,7 +1944,7 @@ export function loadConfig(env = process.env) {
       defaultWindowHours: Math.max(1, intOr(env, 'LITELLM_SPEND_DEFAULT_WINDOW_HOURS', 24)),
     },
     // LiteLLM management for hub personas (docs/plan/llm-proxy-management-plan.md; PRD 12.1 policies):
-    // GET /api/llm-proxy/{health,models,keys,allowlist}, POST reconcile and probe. LITELLM_ADMIN_KEY is the
+    // GET /api/llm-proxy/{health,models,keys,allowlist}, POST reconcile, probe and preflight. LITELLM_ADMIN_KEY is the
     // same secret the llm runner tasks use (platform--control-api--LITELLM_ADMIN_KEY); empty = routes 503.
     // The reconciler copies the fleet allowlist tier onto the keys whose alias matches LLM_PROXY_MANAGED_ALIASES
     // minus LLM_PROXY_EXCLUDE_ALIASES (`reviewer` keeps its own alias map; exclusion wins). Sync modes: `off`
@@ -1957,6 +1957,7 @@ export function loadConfig(env = process.env) {
       ),
       adminKey: env.LITELLM_ADMIN_KEY || '',
       allowlistPath: env.LLM_PROXY_ALLOWLIST_PATH || 'policies/model-allowlist.yaml',
+      catalogPath: env.LLM_PROXY_CATALOG_PATH || 'llm/models.yaml',
       tier: env.LLM_PROXY_ALLOWLIST_TIER || 'default',
       managedAliases: splitList(env.LLM_PROXY_MANAGED_ALIASES || 'tenant-*,hub-agents'),
       excludeAliases: splitList(env.LLM_PROXY_EXCLUDE_ALIASES || 'reviewer'),

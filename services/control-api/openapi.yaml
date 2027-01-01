@@ -5777,6 +5777,19 @@ paths:
         LLM_PROXY_PROBE_PER_HOUR per actor (429 beyond). Audited as llmproxy.probe {model, ok, status, latencyMs}.
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [model], properties: { model: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$' }, maxTokens: { type: integer, minimum: 1, maximum: 32, default: 1 } } } } } }
       responses: { '200': { description: probe result, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, status: { type: [integer, 'null'] }, latencyMs: { type: integer }, model: { type: string }, id: { type: [string, 'null'] }, usage: { type: [object, 'null'], properties: { promptTokens: { type: [integer, 'null'] }, completionTokens: { type: [integer, 'null'] }, totalTokens: { type: [integer, 'null'] } } }, error: { type: [string, 'null'] } } } } } }, '400': { description: model missing, malformed or unknown; maxTokens out of range }, '403': { description: no scope }, '429': { description: probe rate limit reached }, '502': { description: llm-proxy unavailable (catalog lookup) }, '503': { description: LITELLM_ADMIN_KEY not configured } }
+  /api/llm-proxy/preflight:
+    post:
+      summary: verify catalog aliases and fallback rungs before adoption (hub, llmproxy:reconcile; older policy:propose)
+      description: >-
+        Reads LLM_PROXY_CATALOG_PATH (default llm/models.yaml) and live /model/info, plans at most maxProbes
+        (1..20, default 20) one-token completions, and returns a fail-closed adoption verdict. dryRun true
+        returns the plan with unknown verdicts and spends nothing. {} covers only aliases that have a
+        fallback chain; pass aliases to check a chainless model. A refused plan, dry run, or 429 charges
+        zero slots and sends zero /chat/completions. Each planned name is probed once, never retried, with
+        disable_fallbacks and num_retries 0, tagged job:preflight and control-api:preflight. A 2xx served
+        by a fallback is a fail. Audited as llmproxy.preflight without per-name error text.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { aliases: { type: array, maxItems: 50, items: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$' } }, maxProbes: { type: integer, minimum: 1, maximum: 20, default: 20 }, dryRun: { type: boolean, default: false } } } } } }
+      responses: { '200': { description: adoption verdict, content: { application/json: { schema: { type: object, properties: { adoptable: { type: boolean }, aliases: { type: array, items: { type: object, properties: { alias: { type: [string, 'null'] }, verdict: { type: string, enum: [pass, degraded, fail, unknown] }, primary: { type: object }, rungs: { type: array } } } }, summary: { type: object }, probeCost: { type: object }, catalog: { type: object, properties: { path: { type: string }, ref: { type: string }, sha: { type: string } } }, dryRun: { type: boolean }, planned: { type: integer }, reason: { type: string } } } } } }, '400': { description: maxProbes, aliases or dryRun invalid }, '403': { description: no scope }, '429': { description: probe rate limit reached; zero slots charged }, '502': { description: llm-proxy unavailable (live catalog lookup) }, '503': { description: catalog source or LITELLM_ADMIN_KEY not configured } }
   /api/llm-proxy/budgets:
     get:
       summary: budget reconcile plan, fleet budgets vs LiteLLM teams and key caps (hub, llmproxy:read; older cost:read or directives:diagnostic)

@@ -15,6 +15,7 @@ needs a shell, kubectl or a secret value; if a step seems to, it is a human step
 | `GET /api/llm-proxy/keys` | every virtual key by alias: models, budget, spend, expiry, whether it is **managed** (`tenant-*`, `hub-agents`) and its **drift** against the allowlist; never the key itself | same |
 | `POST /api/llm-proxy/reconcile {"dryRun": true}` / `{}` | what the allowlist would change on the managed keys / apply it | `llmproxy:reconcile` (Model Ops; older `policy:propose`) |
 | `POST /api/llm-proxy/probe {"model": "<name>"}` | one-token completion through the proxy; the answer is the verdict | same |
+| `POST /api/llm-proxy/preflight {"aliases": ["<name>"]}` / `{"dryRun": true}` | named aliases, or with `{}` only aliases that have a fallback chain: plan and cost, then a fail-closed adoption verdict | same |
 | `GET /api/diagnostics/argocd/applications?name=llm-proxy` | Argo CD sync and health of the proxy Application, last operation message | `diagnostics:read` |
 | `GET /api/diagnostics/namespaces/platform/pods` and `.../pods/{pod}/logs?tailLines=200` | the proxy pods, restarts, last-state reasons, redacted logs (audited) | `diagnostics:read` |
 
@@ -37,9 +38,13 @@ needs a shell, kubectl or a secret value; if a step seems to, it is a human step
 6. **Reconcile the keys**: `POST /api/llm-proxy/reconcile {"dryRun": true}` lists the managed keys where the model is
    `missing`. The automatic loop applies it within five minutes; if the loop is unhealthy, use
    `POST /api/llm-proxy/reconcile {}` to apply it and quote the `llmproxy.reconciled` audit id.
-7. **Probe**: `POST /api/llm-proxy/probe {"model": "<name>"}` -> `ok: true, latencyMs`. A failure names the upstream
+7. **Preflight**: for a new model, `POST /api/llm-proxy/preflight {"aliases": ["<name>"], "dryRun": true}` to see
+   the plan and cost, then the same call without `dryRun`. `{}` checks only aliases that have a fallback chain, so
+   a chainless model must be named. Also name any alias whose chain should include the new model. Adopt only on
+   `adoptable: true`. `degraded`, `fail` and `unknown` block adoption.
+8. **Probe**: `POST /api/llm-proxy/probe {"model": "<name>"}` -> `ok: true, latencyMs`. A failure names the upstream
    status; section 4.
-8. **Report**: card comment with PR, Application state, reconcile id, probe result. The product wiki page follows
+9. **Report**: card comment with PR, Application state, reconcile id, preflight verdict, probe result. The product wiki page follows
    from `wiki-upkeep`.
 
 Removing a model is the same PR in reverse; the reconcile shows it as `extra` on the keys and removes it.
@@ -66,7 +71,9 @@ Never propose `store_prompts_in_spend_logs: true` (PRD 16) or a change to `gener
 
 The reconciler applies only the `default` tier to `tenant-*` and `hub-agents`; it never touches `reviewer`, never blanks
 a key, never changes budgets (until LP08), and audits every change. `probe` is rate-limited per persona and costs one
-token. You cannot read or mint keys' values; you cannot restart platform pods; you cannot change provider keys.
+token. A preflight spends at most 20 one-token completions, charged up front against the per-actor probe hour. It is
+never retried and never truncated. Each preflight request disables proxy fallbacks and retries; a 2xx served by a
+fallback is a fail. You cannot read or mint keys' values; you cannot restart platform pods; you cannot change provider keys.
 
 ## 6. Human steps (file a `support` request on `hub`, or comment the Human Review card)
 
