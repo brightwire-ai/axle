@@ -325,6 +325,124 @@ describe('word request preflight hook', () => {
     assert.equal(String(result.params.message).includes('http'), false);
     assert.equal(String(result.params.message).includes('example'), false);
   });
+
+  it('channel delivery actions are rewritten or held', () => {
+    const h = handlerFor(enabledPolicy());
+    const actions = ['broadcast', 'sendAttachment', 'sendWithEffect', 'edit', 'upload-file'];
+    for (const action of actions) {
+      const result = h.run(
+        {
+          toolName: 'message',
+          params: { action, channel: 'msteams', message: CANDIDATE },
+        },
+        { sessionKey: CHANNEL_SESSION, agentId: 'main' },
+      );
+      assert.ok(result, `${action} should be rewritten or held`);
+      if (result.block === true) {
+        assert.equal(String(result.blockReason || '').includes(SUPPLIER), false);
+        assert.equal(String(result.blockReason || '').includes(CANDIDATE), false);
+        continue;
+      }
+      assert.ok(result.params, `${action} rewrite returns params`);
+      const serialized = JSON.stringify(result.params);
+      assert.equal(serialized.includes(SUPPLIER), false);
+      assert.equal(serialized.includes(PERCENTAGE), false);
+      assert.equal(serialized.includes('Draft'), false);
+      assert.equal(
+        result.params.message === DEFAULT_NEUTRAL ||
+          result.params.text === DEFAULT_NEUTRAL ||
+          result.params.content === DEFAULT_NEUTRAL,
+        true,
+      );
+    }
+  });
+
+  it('unknown message actions that are not read-only are held', () => {
+    const h = handlerFor(enabledPolicy());
+    const result = h.run(
+      {
+        toolName: 'message',
+        params: { action: 'announce', channel: 'msteams', message: CANDIDATE },
+      },
+      { sessionKey: CHANNEL_SESSION, agentId: 'main' },
+    );
+    assert.ok(result && result.block === true);
+    assert.equal(String(result.blockReason || '').includes(SUPPLIER), false);
+  });
+
+  it('read-only message actions pass unchanged', () => {
+    const h = handlerFor(enabledPolicy());
+    const event = {
+      toolName: 'message',
+      params: { action: 'read', channel: 'msteams', target: 'conversation:19:room@thread.tacv2' },
+    };
+    assert.equal(h.run(event, { sessionKey: CHANNEL_SESSION, agentId: 'main' }), undefined);
+  });
+
+  it('caption and presentation do not survive a channel rewrite', () => {
+    const h = handlerFor(enabledPolicy());
+    const result = h.run(
+      messageEvent(CANDIDATE, {
+        caption: CANDIDATE,
+        presentation: { title: SUPPLIER, body: CANDIDATE },
+        interactive: { text: CANDIDATE },
+      }),
+      { sessionKey: CHANNEL_SESSION, agentId: 'main' },
+    );
+    assert.ok(result?.params, 'reply params rewritten');
+    const serialized = JSON.stringify(result.params);
+    assert.equal(serialized.includes(SUPPLIER), false);
+    assert.equal(serialized.includes(PERCENTAGE), false);
+    assert.equal(serialized.includes(CANDIDATE), false);
+    assert.equal(Object.hasOwn(result.params, 'caption'), false);
+    assert.equal(Object.hasOwn(result.params, 'presentation'), false);
+    assert.equal(Object.hasOwn(result.params, 'interactive'), false);
+    assert.equal(result.params.message, DEFAULT_NEUTRAL);
+  });
+
+  it('private session sending to a channel destination is rewritten', () => {
+    const h = handlerFor(enabledPolicy());
+    const destinations = [
+      { target: 'conversation:19:room@thread.tacv2' },
+      { to: 'channel:19:room@thread.tacv2' },
+      { channelId: '19:room@thread.tacv2' },
+    ];
+    for (const dest of destinations) {
+      const result = h.run(messageEvent(CANDIDATE, dest), {
+        sessionKey: DIRECT_SESSION,
+        agentId: 'main',
+      });
+      assert.ok(result?.params, `destination ${JSON.stringify(dest)} rewritten`);
+      assert.equal(result.params.message, DEFAULT_NEUTRAL);
+      assert.equal(JSON.stringify(result.params).includes(SUPPLIER), false);
+    }
+  });
+
+  it('string true enables the reply guard', () => {
+    const h = handlerFor(
+      enabledPolicy({
+        enabled: 'true',
+        channelAudienceGuard: 'true',
+      }),
+    );
+    const result = h.run(messageEvent(CANDIDATE), {
+      sessionKey: CHANNEL_SESSION,
+      agentId: 'main',
+    });
+    assert.ok(result?.params, 'string enabled still rewrites');
+    assert.equal(result.params.message, DEFAULT_NEUTRAL);
+  });
+
+  it('enabled policy with no known save fields refuses saves', () => {
+    for (const requiredSaveFields of [[], ['unknownField'], 'reviewer']) {
+      const h = handlerFor(enabledPolicy({ requiredSaveFields }));
+      const result = h.run(saveEvent(), { sessionKey: DIRECT_SESSION, agentId: 'main' });
+      assert.ok(result && result.block === true);
+      const reason = String(result.blockReason || '');
+      assert.equal(reason.includes('unknownField'), false);
+      assert.equal(reason.includes(SUPPLIER), false);
+    }
+  });
 });
 
 describe('word preflight parity with the sidecar module', () => {
