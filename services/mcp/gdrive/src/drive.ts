@@ -77,6 +77,37 @@ export class FolderNotAllowedError extends Error {
 
 // ─── HTTP ────────────────────────────────────────────────────────────────────
 
+/** A path segment the WHATWG URL parser treats as . or .. (also %2e forms). */
+function isDotSegment(seg: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(seg);
+  } catch {
+    decoded = seg;
+  }
+  return decoded === '.' || decoded === '..';
+}
+
+/**
+ * The path part of a request target, read before URL parsing: new URL() and fetch both
+ * resolve . and .. segments, so the check has to look at the original text.
+ */
+function rawPathname(target: string): string {
+  const m = /^https?:\/\/[^/?#]*([^?#]*)/i.exec(target);
+  return m ? (m[1] ?? '') : (target.split(/[?#]/, 1)[0] ?? '');
+}
+
+/** fetch resolves . and .. before sending; refuse those segments even after encoding. */
+export function assertNoDotSegments(target: string): void {
+  if (
+    rawPathname(target)
+      .split(/[\\/]/)
+      .some((seg) => seg !== '' && isDotSegment(seg))
+  ) {
+    throw new SafetyError('refusing a Google path with a . or .. segment; no Google call was made');
+  }
+}
+
 export async function googleFetch(
   creds: TenantCreds,
   step: string,
@@ -84,6 +115,7 @@ export async function googleFetch(
   init: RequestInit,
   opts: DriveOptions,
 ): Promise<Response> {
+  assertNoDotSegments(url);
   const token = await accessToken(creds, opts as AuthOptions);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,

@@ -21,6 +21,7 @@
  * accessToken includes scope and subject, so the organizer token is not the Drive token.
  */
 
+import { assertNoDotSegments } from './drive.js';
 import { type AuthOptions, accessToken, GoogleApiError } from './google-auth.js';
 import { getFetch } from './http.js';
 import {
@@ -223,7 +224,7 @@ async function meetToken(
   return accessToken({ ...creds, subject: organizer }, auth);
 }
 
-async function meetFetch(
+export async function meetFetch(
   creds: TenantCreds,
   organizer: string,
   step: string,
@@ -231,6 +232,7 @@ async function meetFetch(
   accept: string,
   opts: MeetOptions,
 ): Promise<Response> {
+  assertNoDotSegments(url);
   const token = await meetToken(creds, organizer, opts);
   const res = await getFetch()(url, {
     method: 'GET',
