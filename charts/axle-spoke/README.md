@@ -235,7 +235,10 @@ second hub Application (`bootstrap/hub-agents.yaml` in the fleet) sourcing this 
 | Kubernetes access | sidecar only | sidecar only. **Phase 6 decision:** the hub gateway gets no Kubernetes token and no kubectl; hub personas read cluster state through the Control API (`telemetry`, `tenants`, `audit`) and change it through PRs (Control API `runners`, GitHub App) |
 
 Everything else (pack verify, overlay seeding, profiles, NetworkPolicies, sidecar directives,
-backups to `sidecar.backupBucket`) is the spoke contract unchanged.
+backups to `sidecar.backupBucket`) is the spoke contract unchanged. Per-persona Control API
+tokens and Mattermost bot tokens reach the gateway as `secrets.extra` keys plus
+`gateway.extraEnv` `secretKeyRef`s. `tests/test_hub_mode.sh` asserts the table above and that
+the spoke defaults do not move.
 
 ## GitHub event turns (`sidecar.githubEventAllowPackPolicyEnforcement`)
 
@@ -251,10 +254,7 @@ as the enforced bound, which may be wider than the role's read-only tool list.
 Only the exact env string `true` enables the opt-in.
 
 Release note: with the chart default, chart-deployed spokes reject every
-`GITHUB_EVENT` turn. Per-persona Control API
-tokens and Mattermost bot tokens reach the gateway as `secrets.extra` keys plus
-`gateway.extraEnv` `secretKeyRef`s. `tests/test_hub_mode.sh` asserts the table above and that
-the spoke defaults do not move.
+`GITHUB_EVENT` turn.
 
 ## Mail -> CRM ingest (`mailCrmIngest`)
 
