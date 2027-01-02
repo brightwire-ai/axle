@@ -20,6 +20,7 @@ class GenSqlPrepare(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("AXLE_")}
+        self.env["MIGRATE_HOME"] = str(self.tmp)
 
     def render(self, *args, ok=True):
         out = self.tmp / "out.yaml"
@@ -155,6 +156,117 @@ class GenSqlPrepare(unittest.TestCase):
             "platform--sql--POSTGRES_PASSWORD",
         )
 
+    def test_rejects_an_invalid_slug(self):
+        for i, slug in enumerate(
+            ("../escape", "Alpha", "-lead", "has_under", "a" * 64, "a/b", "")
+        ):
+            with self.subTest(slug=slug):
+                out = self.tmp / f"bad-{i}.yaml"
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(GEN),
+                        slug,
+                        "planka",
+                        "--host",
+                        "10.0.0.5",
+                        "--out",
+                        str(out),
+                    ],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(proc.returncode, 0, slug)
+                self.assertFalse(out.exists(), slug)
+
+    def test_default_output_stays_inside_the_migration_folder(self):
+        home = self.tmp / "migrate-home"
+        home.mkdir()
+        self.env["MIGRATE_HOME"] = str(home)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                "alpha-one",
+                "planka",
+                "--host",
+                "10.0.0.5",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((home / "alpha-one" / "sql-prepare-alpha-one.yaml").is_file())
+
+    def test_explicit_out_path_is_honored_outside_the_migration_folder(self):
+        home = self.tmp / "migrate-home"
+        home.mkdir()
+        self.env["MIGRATE_HOME"] = str(home)
+        outside = self.tmp / "outside.yaml"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                "alpha-one",
+                "planka",
+                "--host",
+                "10.0.0.5",
+                "--out",
+                str(outside),
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(outside.is_file())
+
+    def test_explicit_out_refuses_a_symlink_or_missing_parent(self):
+        home = self.tmp / "migrate-home"
+        home.mkdir()
+        self.env["MIGRATE_HOME"] = str(home)
+        target = self.tmp / "real.yaml"
+        target.write_text("keep\n")
+        link = self.tmp / "link.yaml"
+        link.symlink_to(target)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                "alpha-one",
+                "planka",
+                "--host",
+                "10.0.0.5",
+                "--out",
+                str(link),
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(target.read_text(), "keep\n")
+        missing_parent = self.tmp / "no-such-dir" / "out.yaml"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                "alpha-one",
+                "planka",
+                "--host",
+                "10.0.0.5",
+                "--out",
+                str(missing_parent),
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(missing_parent.exists())
+
 
 class GenSqlPreparePlatform(unittest.TestCase):
     """--platform (plan unit A9): roles and grants of the Terraform-created platform databases on Flexible Server."""
@@ -163,6 +275,7 @@ class GenSqlPreparePlatform(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("AXLE_")}
+        self.env["MIGRATE_HOME"] = str(self.tmp)
 
     def run_gen(self, *args):
         out = self.tmp / "out.yaml"
@@ -327,6 +440,7 @@ class GenSqlPrepareRoles(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("AXLE_")}
+        self.env["MIGRATE_HOME"] = str(self.tmp)
 
     def run_gen(self, modules, *args):
         out = self.tmp / "out.yaml"

@@ -30,6 +30,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import failover as _failover  # noqa: E402
+import http_safe as _http_safe  # noqa: E402
 
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 MODEL_REF_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}/[A-Za-z0-9._:-]{1,120}$")
@@ -151,7 +152,7 @@ _MODEL_LIST_IGNORE_TOKENS = frozenset(
 )
 
 # The MCP URL is explicit. An ambient HTTP_PROXY must not see the bearer token.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_OPENER = _http_safe.build_opener()
 
 
 class ModelAuthTransportError(Exception):
@@ -315,7 +316,7 @@ def model_auth_http(
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with _OPENER.open(req, timeout=timeout) as res:
-            raw = res.read()
+            raw = _http_safe.read_capped(res)
             if not raw:
                 return int(res.status), None
             try:
@@ -325,11 +326,12 @@ def model_auth_http(
             return int(res.status), parsed if isinstance(parsed, dict) else None
     except urllib.error.HTTPError as err:
         try:
-            err.read()
-        except OSError:
+            _http_safe.read_capped(err)
+        except (OSError, ValueError):
+            # Error responses only need the status; drain failures are ignored.
             pass
         return int(err.code), None
-    except (urllib.error.URLError, TimeoutError, OSError) as err:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as err:
         raise ModelAuthTransportError(f"{method} {path} transport failed") from err
 
 

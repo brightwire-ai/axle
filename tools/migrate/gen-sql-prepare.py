@@ -104,6 +104,9 @@ if a.roles:
         "--roles is azure only (Terraform modules/postgres creates the tenant databases there)"
     )
 slug, mods, azure = a.slug, a.modules.split(","), a.provider == "azure"
+re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", slug or "") or sys.exit(
+    f"slug {slug!r} is not a tenant slug (^[a-z0-9][a-z0-9-]{{0,62}}$)"
+)
 if azure:
     host = a.host or os.environ.get("AXLE_PG_HOST")
     host or sys.exit(
@@ -453,14 +456,30 @@ if (
     not rows
 ):  # akaunting only: no Postgres database, no psql container, no hardening SQL
     yaml = re.sub(r"  harden\.sql: \|\n(?:    .*\n|\n)*", "", yaml)
-out = a.out or os.path.join(
-    os.environ.get("MIGRATE_HOME", os.path.expanduser("~/axle-migrate")),
-    slug,
-    f"sql-prepare-{slug}.yaml",
+migrate_home = os.path.realpath(
+    os.environ.get("MIGRATE_HOME", os.path.expanduser("~/axle-migrate"))
 )
-os.makedirs(os.path.dirname(out), exist_ok=True)
-with open(out, "w") as f:
+if a.out:
+    abs_out = os.path.abspath(a.out)
+    if os.path.lexists(abs_out) and os.path.islink(abs_out):
+        sys.exit("output path must not be a symlink")
+    parent = os.path.dirname(abs_out) or os.curdir
+    if not os.path.isdir(parent):
+        sys.exit("output parent directory does not exist")
+    out_real = os.path.join(os.path.realpath(parent), os.path.basename(abs_out))
+    if os.path.lexists(out_real) and os.path.islink(out_real):
+        sys.exit("output path must not be a symlink")
+else:
+    out_real = os.path.join(migrate_home, slug, f"sql-prepare-{slug}.yaml")
+    out_real = os.path.realpath(out_real)
+    if out_real != migrate_home and not out_real.startswith(migrate_home + os.sep):
+        sys.exit("output path must stay inside the migration folder")
+    os.makedirs(os.path.dirname(out_real), exist_ok=True)
+if os.path.isdir(out_real):
+    sys.exit("output path must be a file")
+with open(out_real, "w") as f:
     f.write(yaml)
+out = out_real
 print(
     out,
     "| provider:",

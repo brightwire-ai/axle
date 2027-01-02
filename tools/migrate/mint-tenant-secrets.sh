@@ -117,12 +117,12 @@ sec_read_var() { # <name> <varname>
   if [ "$PROVIDER" = azure ]; then local v; v=$(kv_read "$1") || return 1; printf -v "$2" '%s' "$v"; else sm_read_var axle "$1" "$2"; fi
 }
 sec_read() { if [ "$PROVIDER" = azure ]; then kv_read "$1"; else axle gcloud secrets versions access latest --secret "$1"; fi; } # <name> -> stdout
-sec_add_version() { if [ "$PROVIDER" = azure ]; then kv_set_file "$1" "$2"; else axle gcloud secrets versions add "$1" --data-file="$2" >/dev/null; fi; } # <name> <file>
+sec_add_version() { if [ "$PROVIDER" = azure ]; then kv_set_file "$1" "$2"; else axle gcloud secrets versions add "$1" --data-file=- < "$2" >/dev/null; fi; } # <name> <file>
 sm_create_from_file() { # <name> <file> <labels>
   if sm_has "$1"; then log "exists  $1"; return 0; fi
   [ $DRY = 1 ] && { log "would create $1"; return 0; }
   if [ "$PROVIDER" = azure ]; then kv_set_file "$1" "$2" "$3"
-  else axle gcloud secrets create "$1" --replication-policy=automatic --data-file="$2" --labels="$3" >/dev/null; fi
+  else axle gcloud secrets create "$1" --replication-policy=automatic --data-file=- --labels="$3" < "$2" >/dev/null; fi
   log "created $1 (sha256 $(sha256sum "$2" | cut -c1-16))"
 }
 rand_alnum() { openssl rand -base64 96 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
@@ -381,7 +381,7 @@ if [ "$MP_HTTP" = true ]; then
         log "would add 32-byte MemPalace bearer version to $mp_sec"
       else
         (umask 077; rand_b64url > "$T/mp_tok")
-        axle gcloud secrets versions add "$mp_sec" --data-file="$T/mp_tok" >/dev/null
+        axle gcloud secrets versions add "$mp_sec" --data-file=- < "$T/mp_tok" >/dev/null
         rm -f "$T/mp_tok"
         log "added initial version to $mp_sec (32-byte bearer)"
       fi
@@ -390,7 +390,7 @@ if [ "$MP_HTTP" = true ]; then
     else
       (umask 077; rand_b64url > "$T/mp_tok")
       create_err=""
-      if create_err=$(axle gcloud secrets create "$mp_sec" --replication-policy=automatic --data-file="$T/mp_tok" --labels="axle-managed-by=bootstrap,axle-tenant=$SLUG,axle-purpose=mempalace" 2>&1); then
+      if create_err=$(axle gcloud secrets create "$mp_sec" --replication-policy=automatic --data-file=- --labels="axle-managed-by=bootstrap,axle-tenant=$SLUG,axle-purpose=mempalace" < "$T/mp_tok" 2>&1); then
         rm -f "$T/mp_tok"
         log "created $mp_sec (32-byte bearer)"
       elif axle gcloud secrets describe "$mp_sec" >/dev/null 2>&1; then
@@ -403,7 +403,7 @@ if [ "$MP_HTTP" = true ]; then
           rm -f "$T/mp_tok"
           log "exists  $mp_sec (concurrent create kept existing version)"
         else
-          axle gcloud secrets versions add "$mp_sec" --data-file="$T/mp_tok" >/dev/null
+          axle gcloud secrets versions add "$mp_sec" --data-file=- < "$T/mp_tok" >/dev/null
           rm -f "$T/mp_tok"
           log "added initial version to $mp_sec (32-byte bearer)"
         fi

@@ -35,6 +35,11 @@ import urllib.request
 from pathlib import Path
 
 KIT_DIR = Path(__file__).resolve().parent
+if str(KIT_DIR) not in sys.path:
+    sys.path.insert(0, str(KIT_DIR))
+
+import http_safe as _http_safe  # noqa: E402
+
 TEMPLATES = KIT_DIR / "templates"
 LAUNCHD_TEMPLATE = KIT_DIR / "launchd" / "axle-assistant.plist.template"
 SYSTEMD_TEMPLATE = KIT_DIR / "systemd" / "axle-assistant.service"
@@ -500,7 +505,7 @@ def write_files(directory: Path, files: dict[str, str], force: bool) -> list[str
 # ---------------------------------------------------------------- first check
 
 # The MCP URL is explicit. An ambient HTTP_PROXY must not see the bearer.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_OPENER = _http_safe.build_opener()
 
 
 def http_get_json(url: str, token: str, timeout: int = 30):
@@ -511,9 +516,14 @@ def http_get_json(url: str, token: str, timeout: int = 30):
     )
     try:
         with _OPENER.open(req, timeout=timeout) as res:
-            return res.status, json.loads(res.read().decode() or "null")
+            raw = _http_safe.read_capped(res)
+            return res.status, json.loads(raw.decode() or "null")
     except urllib.error.HTTPError as err:
-        err.read()
+        try:
+            _http_safe.read_capped(err)
+        except ValueError:
+            # Error responses only need the status; a body over the cap is ignored.
+            pass
         return err.code, None
     except (
         urllib.error.URLError,

@@ -31,7 +31,7 @@ SERVER_TOOLS = [
 
 def config(**extra):
     base = {
-        "mcpBase": "http://mcp.example",
+        "mcpBase": "https://mcp.example",
         "responder": "claude-code",
         "tokenCommand": ["print-token"],
         "harness": ["claude", "-p", "--tools", ""],

@@ -237,6 +237,8 @@ for i, x in enumerate(a):
             auth = hashlib.sha256(a[i + 1].split(':', 1)[-1].strip().encode()).hexdigest()[:12]
             hdr_flag = ' cli_hdr=1'
 cfg_path = opt(a, '-K')
+if cfg_path is None:
+    cfg_path = opt(a, '--config')
 if cfg_path is not None:
     cfg_txt = sys.stdin.read() if cfg_path == '-' else Path(cfg_path).read_text()
     for line in cfg_txt.splitlines():
