@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,7 +20,63 @@ import * as patchQueue from './axle-session-admission-queue.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sidecarQueuePath = path.resolve(here, '../../../sidecar/src/session-admission-queue.js');
-const upstreamDist = process.env.OPENCLAW_DIST;
+const resolveVectorsPath = path.join(here, 'session-concurrency-resolve-vectors.json');
+const OPENCLAW_VERSION = '2026.10.35';
+const PINNED_DIST_CACHES = [
+  '/tmp/openclaw-2026.10.35/dist',
+  '/tmp/openclaw-pristine/dist',
+  '/tmp/openclaw-2026.10.35-package/package/dist',
+];
+
+function distLooksPinned(dist) {
+  if (!dist || !fs.existsSync(dist)) return false;
+  return fs
+    .readdirSync(dist)
+    .some((name) => name.startsWith('zod-schema-') && name.endsWith('.mjs'));
+}
+
+function failDist(message) {
+  const ci = process.env.CI ? ' CI requires the pinned OpenClaw dist.' : '';
+  throw new Error(`${message}${ci}`);
+}
+
+function ensureOpenclawDist() {
+  const preset = process.env.OPENCLAW_DIST;
+  if (preset) {
+    if (!distLooksPinned(preset)) {
+      failDist(`OPENCLAW_DIST=${preset} is not an extracted openclaw@${OPENCLAW_VERSION} dist`);
+    }
+    return preset;
+  }
+  for (const cached of PINNED_DIST_CACHES) {
+    if (distLooksPinned(cached)) return cached;
+  }
+  const packDir = '/tmp/openclaw-2026.10.35-package';
+  fs.rmSync(packDir, { recursive: true, force: true });
+  fs.mkdirSync(packDir, { recursive: true });
+  const packed = spawnSync('npm', ['pack', `openclaw@${OPENCLAW_VERSION}`], {
+    cwd: packDir,
+    encoding: 'utf8',
+  });
+  if (packed.status !== 0) {
+    failDist(
+      `failed to fetch openclaw@${OPENCLAW_VERSION}: ${packed.stderr || packed.stdout || packed.error}`,
+    );
+  }
+  const tarball = fs.readdirSync(packDir).find((name) => name.endsWith('.tgz'));
+  if (!tarball) failDist(`npm pack openclaw@${OPENCLAW_VERSION} produced no tarball`);
+  const extracted = spawnSync('tar', ['xzf', tarball], { cwd: packDir, encoding: 'utf8' });
+  if (extracted.status !== 0) {
+    failDist(
+      `failed to extract openclaw@${OPENCLAW_VERSION}: ${extracted.stderr || extracted.stdout}`,
+    );
+  }
+  const dist = path.join(packDir, 'package', 'dist');
+  if (!distLooksPinned(dist)) {
+    failDist(`extracted openclaw@${OPENCLAW_VERSION} dist is missing zod-schema modules`);
+  }
+  return dist;
+}
 
 function deferred() {
   let resolve;
@@ -169,6 +225,15 @@ test('config resolution supports shorthand, object, entries fallback, and kill s
   assert.equal(resolved.maxWaitMs, 15_000);
   assert.equal(resolved.maxQueuePerAgent, 12);
   assert.deepEqual(resolved.invalid, ['entries.Bad Id.sessionConcurrency']);
+
+  const invalidEntry = resolveSessionConcurrencyFromConfig(
+    makeConfig({ default: 2 }, { coder: { sessionConcurrency: -1 } }),
+    {},
+  );
+  assert.equal(invalidEntry.default, 2);
+  assert.deepEqual(invalidEntry.overrides, {});
+  assert.deepEqual(invalidEntry.invalid, ['entries.coder.sessionConcurrency']);
+  assert.equal(patchQueue.capForAgent(invalidEntry, 'coder'), 2);
 
   const disabled = resolveSessionConcurrencyFromConfig(makeConfig(1), {
     AXLE_SESSION_CONCURRENCY_DISABLED: '1',
@@ -547,9 +612,22 @@ test('burst above limit bounds peak active sessions and memory while unrelated a
   );
 });
 
-test('pinned openclaw 2026.10.35 patch anchors, Zod schema validation, and runtime call site', {
-  skip: !upstreamDist,
+test('shared resolve vectors match the sidecar queue module', {
+  skip: !fs.existsSync(sidecarQueuePath),
 }, async () => {
+  const sidecarQueue = await import(pathToFileURL(sidecarQueuePath).href);
+  const vectors = JSON.parse(fs.readFileSync(resolveVectorsPath, 'utf8'));
+  assert.ok(vectors.length > 0);
+  for (const vector of vectors) {
+    const gateway = resolveSessionConcurrencyFromConfig(vector.config, vector.env);
+    const sidecar = sidecarQueue.resolveSessionConcurrencyFromConfig(vector.config, vector.env);
+    assert.deepEqual(gateway, vector.expect, vector.name);
+    assert.deepEqual(sidecar, vector.expect, vector.name);
+  }
+});
+
+test('pinned openclaw 2026.10.35 patch anchors, Zod schema validation, and runtime call site', async () => {
+  const upstreamDist = ensureOpenclawDist();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'axle-session-concurrency-'));
   try {
     const dist = path.join(tmp, 'dist');

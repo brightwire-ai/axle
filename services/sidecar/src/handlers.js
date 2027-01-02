@@ -16,11 +16,7 @@ import { log } from './log.js';
 import { guardOptIn, MODEL_TIER_IDS } from './model-tiers.js';
 import { observeOpenclawVersion } from './openclaw-version.js';
 import { applyOverlayPatch, OverlayPolicyError, rollbackOverlay } from './overlay.js';
-import {
-  DEFAULT_MAX_QUEUE_PER_AGENT,
-  DEFAULT_MAX_WAIT_MS,
-  normalizeSessionConcurrency,
-} from './session-admission-queue.js';
+import { resolveSessionConcurrencyFromConfig } from './session-admission-queue.js';
 import { reconcileSpecialists } from './specialists.js';
 import { createVerifyTurn, toolCallFromEvent } from './verifyturn.js';
 import { probeWebScrape } from './web-smoke.js';
@@ -293,44 +289,10 @@ export function createHandlers({
       trees[t] = await treeSize(join(cfg.stateDir, t));
     }
     const base = await baseConfig();
-    const rawSc = base?.agents?.defaults?.sessionConcurrency;
-    const scInput =
-      typeof rawSc === 'number' && Number.isInteger(rawSc) && rawSc >= 0
-        ? { default: rawSc }
-        : rawSc;
-    const scNorm = normalizeSessionConcurrency(scInput);
-    const scIsObj = rawSc !== null && typeof rawSc === 'object' && !Array.isArray(rawSc);
-    const scMaxWaitMs =
-      scIsObj &&
-      typeof rawSc.maxWaitMs === 'number' &&
-      Number.isFinite(rawSc.maxWaitMs) &&
-      rawSc.maxWaitMs > 0
-        ? Math.floor(rawSc.maxWaitMs)
-        : DEFAULT_MAX_WAIT_MS;
-    const scMaxQueuePerAgent =
-      scIsObj && Number.isInteger(rawSc.maxQueuePerAgent) && rawSc.maxQueuePerAgent >= 0
-        ? rawSc.maxQueuePerAgent
-        : DEFAULT_MAX_QUEUE_PER_AGENT;
-    const scInvalid = [...scNorm.invalid];
-    if (
-      scIsObj &&
-      rawSc.maxWaitMs !== undefined &&
-      !(
-        typeof rawSc.maxWaitMs === 'number' &&
-        Number.isFinite(rawSc.maxWaitMs) &&
-        rawSc.maxWaitMs > 0
-      )
-    ) {
-      scInvalid.push('maxWaitMs');
-    }
-    if (
-      scIsObj &&
-      rawSc.maxQueuePerAgent !== undefined &&
-      !(Number.isInteger(rawSc.maxQueuePerAgent) && rawSc.maxQueuePerAgent >= 0)
-    ) {
-      scInvalid.push('maxQueuePerAgent');
-    }
-    const scActive = scNorm.default > 0 || Object.values(scNorm.overrides).some((cap) => cap > 0);
+    const scNorm = resolveSessionConcurrencyFromConfig(base ?? {});
+    const scActive =
+      scNorm.disabled !== true &&
+      (scNorm.default > 0 || Object.values(scNorm.overrides).some((cap) => cap > 0));
     const out = {
       pod: cfg.pod.name,
       gateway: {
@@ -350,9 +312,9 @@ export function createHandlers({
       sessionConcurrency: {
         default: scNorm.default,
         overrides: scNorm.overrides,
-        maxWaitMs: scMaxWaitMs,
-        maxQueuePerAgent: scMaxQueuePerAgent,
-        invalid: scInvalid,
+        maxWaitMs: scNorm.maxWaitMs,
+        maxQueuePerAgent: scNorm.maxQueuePerAgent,
+        invalid: scNorm.invalid,
         active: scActive,
       },
       layers: {

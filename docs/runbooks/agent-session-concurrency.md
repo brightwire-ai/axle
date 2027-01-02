@@ -51,7 +51,7 @@ The runtime also accepts a non-negative integer shorthand directly on `agents.de
 - **Idempotent release:** active and queued tickets are released on completion, synchronous/asynchronous error, `AbortSignal` cancellation, wait timeout, and suspend/resume boundaries.
 - **Re-entrancy safe:** same-session and `:active-memory:` nested helper runs on the same async stack pass through without self-deadlocking.
 - **Dynamic config reload:** raising a cap or setting `default: 0` on hybrid config reload immediately drains matching queued waiters.
-- **Fail-closed malformed values:** invalid values are recorded in `invalid` and normalize to `0` (unlimited) rather than inventing a cap; chart schema validation rejects invalid values before rendering.
+- **Fail-closed malformed values:** invalid values are recorded in `invalid` and are not applied. A bad default stays `0` (unlimited). A bad override or per-entry cap is dropped so the default applies. Chart schema validation rejects invalid values before rendering.
 
 ## Verification and observability
 
@@ -61,7 +61,7 @@ The runtime also accepts a non-negative integer shorthand directly on `agents.de
   - `agent-session-concurrency: rejected agent=<id> reason=<reason> maxQueue=<n>`
 - **Sidecar `run-diagnostic`:** reports normalized `sessionConcurrency` state (`default`, `overrides`, `maxWaitMs`, `maxQueuePerAgent`, `invalid`, `active`).
 - **Local tests:**
-  - `node --test services/gateway-image/patches/agent-session-concurrency/concurrency.test.mjs`
+  - `node --test services/gateway-image/patches/agent-session-concurrency/concurrency.test.mjs` (fetches pinned `openclaw@2026.10.35` when `OPENCLAW_DIST` is unset)
   - `OPENCLAW_DIST=<openclaw>/dist node --test services/gateway-image/patches/agent-session-concurrency/concurrency.test.mjs`
   - `bash charts/axle-spoke/tests/test_session_concurrency.sh`
   - `cd services/sidecar && npm test`

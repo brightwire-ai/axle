@@ -33,6 +33,7 @@ test-charts:
 test-services:
 	@for s in control-api sidecar; do (cd services/$$s && npm test); done
 	@(cd services/governed-gateway && npm run build >/dev/null && npm test)
+	@node --test services/gateway-image/patches/agent-session-concurrency/concurrency.test.mjs
 
 test-python:
 	@python3 -m pytest -q services/llm-proxy-hooks/tests

@@ -1,0 +1,118 @@
+[
+  {
+    "name": "unconfigured stays unlimited",
+    "config": {},
+    "env": {},
+    "expect": {
+      "default": 0,
+      "overrides": {},
+      "maxWaitMs": 60000,
+      "maxQueuePerAgent": 100,
+      "invalid": [],
+      "disabled": false
+    }
+  },
+  {
+    "name": "integer shorthand sets the default cap",
+    "config": { "agents": { "defaults": { "sessionConcurrency": 2 } } },
+    "env": {},
+    "expect": {
+      "default": 2,
+      "overrides": {},
+      "maxWaitMs": 60000,
+      "maxQueuePerAgent": 100,
+      "invalid": [],
+      "disabled": false
+    }
+  },
+  {
+    "name": "object config and entry fallback; explicit override wins",
+    "config": {
+      "agents": {
+        "defaults": {
+          "sessionConcurrency": {
+            "default": 1,
+            "overrides": { "main": 2 },
+            "maxWaitMs": 15000,
+            "maxQueuePerAgent": 12
+          }
+        },
+        "entries": {
+          "main": { "sessionConcurrency": 9 },
+          "coder": { "sessionConcurrency": 3 }
+        }
+      }
+    },
+    "env": {},
+    "expect": {
+      "default": 1,
+      "overrides": { "main": 2, "coder": 3 },
+      "maxWaitMs": 15000,
+      "maxQueuePerAgent": 12,
+      "invalid": [],
+      "disabled": false
+    }
+  },
+  {
+    "name": "invalid per-entry cap is flagged and dropped",
+    "config": {
+      "agents": {
+        "defaults": { "sessionConcurrency": { "default": 2 } },
+        "entries": {
+          "coder": { "sessionConcurrency": -1 },
+          "reviewer": { "sessionConcurrency": "3" },
+          "Bad Id": { "sessionConcurrency": 4 }
+        }
+      }
+    },
+    "env": {},
+    "expect": {
+      "default": 2,
+      "overrides": {},
+      "maxWaitMs": 60000,
+      "maxQueuePerAgent": 100,
+      "invalid": [
+        "entries.coder.sessionConcurrency",
+        "entries.reviewer.sessionConcurrency",
+        "entries.Bad Id.sessionConcurrency"
+      ],
+      "disabled": false
+    }
+  },
+  {
+    "name": "invalid maxWaitMs and maxQueuePerAgent keep built-in defaults",
+    "config": {
+      "agents": {
+        "defaults": {
+          "sessionConcurrency": {
+            "default": 1,
+            "maxWaitMs": 0,
+            "maxQueuePerAgent": -1
+          }
+        }
+      }
+    },
+    "env": {},
+    "expect": {
+      "default": 1,
+      "overrides": {},
+      "maxWaitMs": 60000,
+      "maxQueuePerAgent": 100,
+      "invalid": ["maxWaitMs", "maxQueuePerAgent"],
+      "disabled": false
+    }
+  },
+  {
+    "name": "kill switch disables caps",
+    "config": { "agents": { "defaults": { "sessionConcurrency": 4 } } },
+    "env": { "AXLE_SESSION_CONCURRENCY_DISABLED": "1" },
+    "expect": {
+      "default": 0,
+      "overrides": {},
+      "maxWaitMs": 60000,
+      "maxQueuePerAgent": 100,
+      "invalid": [],
+      "disabled": true
+    }
+  }
+]

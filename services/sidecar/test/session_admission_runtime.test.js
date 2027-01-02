@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, promises as fs } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -11,6 +12,7 @@ const here = resolve(fileURLToPath(import.meta.url), '..');
 const gatewayPatchDir = resolve(here, '../../gateway-image/patches/agent-session-concurrency');
 const gatewayControllerPath = join(gatewayPatchDir, 'axle-agent-session-concurrency.mjs');
 const gatewayQueuePath = join(gatewayPatchDir, 'axle-session-admission-queue.mjs');
+const resolveVectorsPath = join(gatewayPatchDir, 'session-concurrency-resolve-vectors.json');
 
 async function makeDiagnosticHandlers(baseConfig) {
   const dir = await fs.mkdtemp(join(tmpdir(), 'diag-sc-'));
@@ -106,6 +108,51 @@ test('run-diagnostic handles integer shorthand sessionConcurrency', async () => 
     });
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('run-diagnostic flags invalid per-entry sessionConcurrency without clamping to unlimited', async () => {
+  const { dir, handlers } = await makeDiagnosticHandlers({
+    agents: {
+      defaults: { sessionConcurrency: { default: 2 } },
+      entries: {
+        coder: { sessionConcurrency: -1 },
+        reviewer: { sessionConcurrency: 3 },
+      },
+    },
+  });
+  try {
+    const out = await handlers['run-diagnostic']({ id: 'd4', type: 'run-diagnostic', params: {} });
+    assert.deepEqual(out.sessionConcurrency, {
+      default: 2,
+      overrides: { reviewer: 3 },
+      maxWaitMs: sidecarQueue.DEFAULT_MAX_WAIT_MS,
+      maxQueuePerAgent: sidecarQueue.DEFAULT_MAX_QUEUE_PER_AGENT,
+      invalid: ['entries.coder.sessionConcurrency'],
+      active: true,
+    });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('shared resolve vectors match the gateway queue module', {
+  skip: !existsSync(gatewayQueuePath),
+}, async () => {
+  const gwQueue = await import(pathToFileURL(gatewayQueuePath).href);
+  const vectors = JSON.parse(await readFile(resolveVectorsPath, 'utf8'));
+  assert.ok(vectors.length > 0);
+  for (const vector of vectors) {
+    assert.deepEqual(
+      sidecarQueue.resolveSessionConcurrencyFromConfig(vector.config, vector.env),
+      vector.expect,
+      vector.name,
+    );
+    assert.deepEqual(
+      gwQueue.resolveSessionConcurrencyFromConfig(vector.config, vector.env),
+      vector.expect,
+      vector.name,
+    );
   }
 });
 

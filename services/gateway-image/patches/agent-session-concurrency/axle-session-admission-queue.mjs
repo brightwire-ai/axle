@@ -48,10 +48,10 @@ function setOwn(obj, key, value) {
 /**
  * Normalize the chart-shaped `{ default, overrides }` value. Only own
  * properties on `raw` and `raw.overrides` are read; inherited properties are
- * ignored. A malformed `default` or a malformed cap value on a valid override
- * key becomes 0 (unlimited, today's behavior) and is listed in `invalid`; a
- * malformed override value explicitly sets that key to 0 rather than falling
- * back to `default`. An invalid override key (not matching `AGENT_KEY_RE`) is
+ * ignored. A malformed `default` stays 0 (unlimited) and is listed in
+ * `invalid`. A malformed cap value on a valid override key is dropped from
+ * `overrides` and listed in `invalid`, so `capForAgent` falls back to
+ * `default`. An invalid override key (not matching `AGENT_KEY_RE`) is
  * dropped from `overrides` and listed in `invalid`, so `capForAgent` falls back
  * to `default`. A cap is never invented.
  */
@@ -81,7 +81,6 @@ export function normalizeSessionConcurrency(raw) {
         if (isCap(value)) {
           setOwn(out.overrides, key, value);
         } else {
-          setOwn(out.overrides, key, 0);
           out.invalid.push(`overrides.${key}`);
         }
       }
@@ -343,4 +342,91 @@ export function admissionSnapshot(state) {
   for (const [agentId, entry] of agentEntries(state)) setOwn(agents, agentId, entry);
   const peaks = ownProp(state, 'peaks') ?? createAdmissionState().peaks;
   return { ...counts(agents), peaks: structuredClone(peaks) };
+}
+
+/** Emergency env kill-switch: disables enforcement even if config sets caps. */
+export function isSessionConcurrencyDisabled(env = process.env) {
+  const raw = env?.AXLE_SESSION_CONCURRENCY_DISABLED;
+  if (typeof raw !== 'string') return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
+}
+
+/**
+ * Resolve effective per-agent session concurrency settings from OpenClaw config.
+ * Supports integer shorthand and object `{ default, overrides, maxWaitMs, maxQueuePerAgent }`
+ * under `agents.defaults.sessionConcurrency`, plus per-agent fallback under
+ * `agents.entries.<id>.sessionConcurrency`. Explicit base overrides win over entries.
+ * Invalid values are listed in `invalid` and are not applied: a bad default stays
+ * unlimited, a bad override or entry cap is dropped so `capForAgent` falls back,
+ * and a bad `maxWaitMs` or `maxQueuePerAgent` keeps the built-in default.
+ */
+export function resolveSessionConcurrencyFromConfig(cfg, env = process.env) {
+  if (isSessionConcurrencyDisabled(env)) {
+    return {
+      default: 0,
+      overrides: {},
+      maxWaitMs: DEFAULT_MAX_WAIT_MS,
+      maxQueuePerAgent: DEFAULT_MAX_QUEUE_PER_AGENT,
+      invalid: [],
+      disabled: true,
+    };
+  }
+
+  const defaults = ownProp(ownProp(cfg, 'agents'), 'defaults');
+  const rawDefault = ownProp(defaults, 'sessionConcurrency');
+  let normalized = { default: 0, overrides: {}, invalid: [] };
+  let maxWaitMs = DEFAULT_MAX_WAIT_MS;
+  let maxQueuePerAgent = DEFAULT_MAX_QUEUE_PER_AGENT;
+
+  if (typeof rawDefault === 'number' && Number.isInteger(rawDefault) && rawDefault >= 0) {
+    normalized.default = rawDefault;
+  } else if (rawDefault !== undefined && rawDefault !== null) {
+    normalized = normalizeSessionConcurrency(rawDefault);
+    if (isPlainObject(rawDefault)) {
+      const rawWait = ownProp(rawDefault, 'maxWaitMs');
+      if (rawWait !== undefined) {
+        if (typeof rawWait === 'number' && Number.isFinite(rawWait) && rawWait > 0) {
+          maxWaitMs = Math.floor(rawWait);
+        } else {
+          normalized.invalid.push('maxWaitMs');
+        }
+      }
+      const rawQueue = ownProp(rawDefault, 'maxQueuePerAgent');
+      if (rawQueue !== undefined) {
+        if (Number.isInteger(rawQueue) && rawQueue >= 0) {
+          maxQueuePerAgent = rawQueue;
+        } else {
+          normalized.invalid.push('maxQueuePerAgent');
+        }
+      }
+    }
+  }
+
+  const entries = ownProp(ownProp(cfg, 'agents'), 'entries');
+  if (isPlainObject(entries)) {
+    for (const rawId of Object.keys(entries)) {
+      if (Object.hasOwn(normalized.overrides, rawId)) continue;
+      const entryCap = ownProp(entries[rawId], 'sessionConcurrency');
+      if (entryCap === undefined) continue;
+      if (!AGENT_KEY_RE.test(rawId)) {
+        normalized.invalid.push(`entries.${rawId}.sessionConcurrency`);
+        continue;
+      }
+      if (Number.isInteger(entryCap) && entryCap >= 0) {
+        setOwn(normalized.overrides, rawId, entryCap);
+      } else {
+        normalized.invalid.push(`entries.${rawId}.sessionConcurrency`);
+      }
+    }
+  }
+
+  return {
+    default: normalized.default,
+    overrides: normalized.overrides,
+    maxWaitMs,
+    maxQueuePerAgent,
+    invalid: normalized.invalid,
+    disabled: false,
+  };
 }
