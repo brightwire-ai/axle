@@ -70,6 +70,33 @@ ALTER TABLE directives ADD COLUMN IF NOT EXISTS lane        text NOT NULL DEFAUL
 ALTER TABLE directives ADD COLUMN IF NOT EXISTS progress    jsonb;
 ALTER TABLE directives ADD COLUMN IF NOT EXISTS progress_at timestamptz;
 CREATE INDEX IF NOT EXISTS directives_slug_lane_status_idx ON directives (slug, lane, status, created_at);
+-- One open run-subagent directive per card lineage. Deduplicate first so a unique
+-- index build cannot fail startup when two replicas previously inserted overlapping
+-- open directives. Non-terminal statuses, including unknown ones, occupy the slot.
+UPDATE directives d
+   SET status = 'failed',
+       completed_at = COALESCE(d.completed_at, now()),
+       result = COALESCE(d.result, '{"status":"failed","error":"duplicate active subagent"}'::jsonb)
+ WHERE d.type = 'run-subagent'
+   AND d.status NOT IN ('done', 'failed', 'timed-out', 'rejected', 'cancelled')
+   AND COALESCE(d.params->>'rootCardId', d.params->>'cardId') IS NOT NULL
+   AND EXISTS (
+     SELECT 1 FROM directives newer
+      WHERE newer.slug = d.slug
+        AND newer.type = 'run-subagent'
+        AND newer.status NOT IN ('done', 'failed', 'timed-out', 'rejected', 'cancelled')
+        AND COALESCE(newer.params->>'rootCardId', newer.params->>'cardId')
+            = COALESCE(d.params->>'rootCardId', d.params->>'cardId')
+        AND (
+          newer.created_at > d.created_at
+          OR (newer.created_at = d.created_at AND newer.id > d.id)
+        )
+   );
+CREATE UNIQUE INDEX IF NOT EXISTS directives_active_subagent_card_idx
+  ON directives (slug, (COALESCE(params->>'rootCardId', params->>'cardId')))
+  WHERE type = 'run-subagent'
+    AND COALESCE(params->>'rootCardId', params->>'cardId') IS NOT NULL
+    AND status NOT IN ('done', 'failed', 'timed-out', 'rejected', 'cancelled');
 
 -- Model sign-in status per tenant (MS01), PUT by the sidecar: providers per agent, health, usage. One row per tenant.
 CREATE TABLE IF NOT EXISTS model_auth_status (
@@ -304,6 +331,66 @@ CREATE INDEX IF NOT EXISTS runners_repo_branch_created_idx ON runners (repo, bra
 CREATE UNIQUE INDEX IF NOT EXISTS runners_active_lease_idx
   ON runners (slug, card_id, branch)
   WHERE card_id IS NOT NULL AND status IN ('queued', 'running', 'partial');
+-- Cross-branch card-level active execution lock and dispatch correlation id:
+-- root_card_id groups a card and its fix-retry forks under one active slot across replicas,
+-- and dispatch_id correlates retries by original dispatch identity.
+-- COALESCE(root_card_id, card_id) covers rows written by replicas that omit root_card_id.
+-- Deduplicate active lineage rows before the unique index so startup cannot fail on
+-- pre-existing cross-branch duplicates, and so a later backfill cannot collide.
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS root_card_id text;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS dispatch_id text;
+UPDATE runners r
+   SET status = 'failed',
+       completed_at = COALESCE(r.completed_at, now()),
+       outcome = COALESCE(r.outcome, 'failed')
+ WHERE r.card_id IS NOT NULL
+   AND r.status IN ('queued', 'running', 'partial')
+   AND EXISTS (
+     SELECT 1 FROM runners newer
+      WHERE newer.slug = r.slug
+        AND newer.card_id IS NOT NULL
+        AND newer.status IN ('queued', 'running', 'partial')
+        AND COALESCE(newer.root_card_id, newer.card_id) = COALESCE(r.root_card_id, r.card_id)
+        AND (
+          newer.created_at > r.created_at
+          OR (newer.created_at = r.created_at AND newer.id > r.id)
+        )
+   );
+UPDATE runners SET root_card_id = card_id WHERE root_card_id IS NULL AND card_id IS NOT NULL;
+DO $cardidx$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE c.relname = 'runners_active_card_idx'
+       AND n.nspname = current_schema()
+       AND pg_get_indexdef(c.oid) NOT LIKE '%COALESCE%'
+  ) THEN
+    EXECUTE 'DROP INDEX runners_active_card_idx';
+  END IF;
+END
+$cardidx$;
+CREATE UNIQUE INDEX IF NOT EXISTS runners_active_card_idx
+  ON runners (slug, (COALESCE(root_card_id, card_id)))
+  WHERE card_id IS NOT NULL AND status IN ('queued', 'running', 'partial');
+CREATE OR REPLACE FUNCTION runners_assign_root_card_id()
+RETURNS trigger AS $fn$
+BEGIN
+  IF NEW.root_card_id IS NULL AND NEW.card_id IS NOT NULL THEN
+    NEW.root_card_id := NEW.card_id;
+  END IF;
+  RETURN NEW;
+END;
+$fn$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS runners_assign_root_card_id_trg ON runners;
+CREATE TRIGGER runners_assign_root_card_id_trg
+  BEFORE INSERT OR UPDATE OF root_card_id, card_id ON runners
+  FOR EACH ROW
+  EXECUTE FUNCTION runners_assign_root_card_id();
+CREATE INDEX IF NOT EXISTS runners_slug_dispatch_id_idx
+  ON runners (slug, dispatch_id)
+  WHERE dispatch_id IS NOT NULL;
 -- Write-time canonical GitHub issue ownership lock (#2408): at most one active runner per
 -- (slug, canonical_issue) regardless of card_id or branch, plus pre-card/pre-handoff reservations.
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS canonical_issue text;

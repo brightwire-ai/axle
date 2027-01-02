@@ -1452,6 +1452,7 @@ export class CheckFixLoop {
           correctionContext,
           principal,
           track,
+          ...(input?.submission ? { submission: input.submission } : {}),
         });
         const failedNames = (decision.failedChecks || [])
           .map((c) => cleanSingleLine(c?.name || '', 160))
@@ -1625,6 +1626,7 @@ export class CheckFixLoop {
     correctionContext,
     principal,
     track,
+    submission = null,
   }) {
     const prev = lineage.latestRunner || null;
     const parentRunId = prev?.id || review.runnerId || null;
@@ -1745,6 +1747,7 @@ export class CheckFixLoop {
       created = await this.runners.create(runnerInput, dispatchPrincipal, {
         slug: review.slug,
         expectedOwner,
+        ...(submission ? { submission } : {}),
       });
     } else {
       throw new HttpError(503, 'runners service is not configured for check-fix dispatch');

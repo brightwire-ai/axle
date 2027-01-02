@@ -3335,8 +3335,11 @@ test('cancel is hub-only: deletes the Job, leaves the branch and pull request, i
     'a second cancel does not write another audit line',
   );
   assert.equal(posts.filter((p) => p.text.includes('cancelled')).length, 1);
-  for (const status of ['succeeded', 'failed', 'timed-out']) {
-    const other = await runners.create(input, agent);
+  for (const [idx, status] of ['succeeded', 'failed', 'timed-out'].entries()) {
+    const other = await runners.create(
+      { ...input, cardId: String(BigInt(input.cardId) + BigInt(idx + 1)) },
+      agent,
+    );
     await pool.query(
       'UPDATE runners SET status = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1',
       [other.id, status],

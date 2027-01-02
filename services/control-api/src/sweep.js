@@ -47,6 +47,11 @@ import {
 import { assistantOwned, cardEventRow } from './card-events.js';
 import { SLUG_RE } from './config.js';
 import {
+  ACTIVE_STATES,
+  classifyDispatchOutcome,
+  normalizeRunnerStatus,
+} from './dispatch-outcome.js';
+import {
   classifyIssueFollow,
   issueUrlFromCard,
   parseFollowCursor,
@@ -1094,10 +1099,13 @@ export function planCardRecovery(
     listRole,
     pullStates = {},
     cardPulls = [],
+    linkedComplete = true,
+    recoveriesComplete = true,
   } = {},
 ) {
   if (!card?.id || cardIsDone(card, listRole)) return null;
-  if ((linked || []).some((r) => r.status === 'queued' || r.status === 'running')) return null;
+  if ((linked || []).some((r) => ACTIVE_STATES.includes(normalizeRunnerStatus(r?.status))))
+    return null;
   const ended = (linked || []).filter((r) => noPull(r) && r.completedAt);
   if (!ended.length) return null;
   const last = ended.reduce((a, b) =>
@@ -1151,7 +1159,40 @@ export function planCardRecovery(
   if (recoverable && attempts < 1) {
     if (last.cardHash && hash && hash !== last.cardHash) return { ...base, kind: 'edited' };
     if (!hash || !last.card) return { ...base, kind: 'handoff', reason: 'rebuild failed' };
-    return { ...base, kind: 'retry' };
+    const lastId = typeof last.id === 'string' ? last.id.trim() : '';
+    const decision = classifyDispatchOutcome({
+      cardId: String(card.id),
+      submission: {
+        acknowledged: Boolean(lastId),
+        runnerId: lastId || null,
+        transport: 'sweep-ledger',
+      },
+      inventory: (linked || []).map((r) => {
+        if (!r || typeof r !== 'object') return r;
+        const hasCardId = r.cardId != null && String(r.cardId).trim() !== '';
+        const hasTicket = typeof r.ticket === 'string' && r.ticket.trim() !== '';
+        return {
+          id: r.id,
+          cardId: hasCardId
+            ? String(r.cardId)
+            : r.cardId === undefined || hasTicket
+              ? String(card.id)
+              : r.cardId,
+          status: r.status,
+        };
+      }),
+      inventoryComplete: linkedComplete === true,
+      recoveryAttempts: recoveriesComplete === true ? attempts : null,
+      ownershipOk: true,
+      policyOk: true,
+    });
+    if (decision.action === 'retry-once') {
+      return { ...base, kind: 'retry', dispatchOutcome: decision };
+    }
+    if (decision.action === 'blocked') {
+      return { ...base, kind: 'handoff', reason: 'second no-PR ending', dispatchOutcome: decision };
+    }
+    return null;
   }
   if (terminal || attempts >= 1)
     return {
@@ -1608,6 +1649,8 @@ export function evaluateBoard(summary, ctx = {}) {
             listRole: role(c.list),
             pullStates,
             cardPulls: ctx.cardPulls || [],
+            linkedComplete: ctx.runnersComplete !== false,
+            recoveriesComplete: ctx.recoveriesComplete !== false,
           });
     if (recovery) {
       if (recovery.kind !== 'edited') recoveries.push(recovery);
@@ -2689,12 +2732,14 @@ export class Sweep {
         if (typeof doc?.item?.description === 'string') descriptions[c.id] = doc.item.description;
       }
     }
-    const runners = await this.runnersFor(slug);
+    const { rows: runners, complete: runnersComplete } =
+      await this.runnersForWithCompleteness(slug);
     await this.annotatePulls(runners);
     const pullStates = await this.annotateCardPulls(cards);
     await this.annotateBranchPulls(runners, cards, role);
     await this.descriptionsForRecovery(slug, cards, summary.epic?.id, runners, descriptions);
-    const recoveryRows = await this.recoveryRows(slug);
+    const { rows: recoveryRows, complete: recoveriesComplete } =
+      await this.recoveryRowsWithCompleteness(slug);
     for (const c of cards) {
       if (!c?.id || c.id === summary.epic?.id || comments[c.id]) continue;
       if (!linkedRunners(c, runners).some((r) => ENDED.has(r.status))) continue;
@@ -2738,6 +2783,8 @@ export class Sweep {
       reportFailures,
       listRoles: profile.roles,
       recoveries: recoveryRows,
+      runnersComplete,
+      recoveriesComplete,
       reportComments: reportComments || {},
       reportKinds: this.cfg.reportKinds,
       nudgedReports,
@@ -3390,12 +3437,18 @@ export class Sweep {
   }
 
   async runnersFor(slug) {
+    return (await this.runnersForWithCompleteness(slug)).rows;
+  }
+
+  async runnersForWithCompleteness(slug) {
+    const LIMIT = 200;
     try {
-      const { rows } = await this.pool.query(
-        `SELECT id, status, ticket, title, card_id AS "cardId", card, card_hash AS "cardHash", repo, branch, pr, result, budget_usd AS "budgetUsd", created_at AS "createdAt", completed_at AS "completedAt" FROM runners WHERE slug = $1 AND status IN ('queued', 'running', 'succeeded', 'failed', 'timed-out', 'cancelled') ORDER BY created_at DESC LIMIT 200`,
+      const { rows: rawRows } = await this.pool.query(
+        `SELECT id, status, ticket, title, card_id AS "cardId", card, card_hash AS "cardHash", repo, branch, pr, result, budget_usd AS "budgetUsd", created_at AS "createdAt", completed_at AS "completedAt" FROM runners WHERE slug = $1 AND status IN ('queued', 'running', 'partial', 'needs-input', 'succeeded', 'failed', 'timed-out', 'cancelled') ORDER BY created_at DESC LIMIT 201`,
         [slug],
       );
-      return rows.map((r) => {
+      const complete = rawRows.length <= LIMIT;
+      const rows = (complete ? rawRows : rawRows.slice(0, LIMIT)).map((r) => {
         const pr = asObject(r.pr);
         const doc = asObject(r.result) || {};
         const spend = doc.spendUsd ?? doc.keySpendUsd ?? null;
@@ -3429,9 +3482,10 @@ export class Sweep {
           failureReason,
         };
       });
+      return { rows, complete };
     } catch (err) {
       log.warn('sweep runner lookup failed', { slug, error: err.message });
-      return [];
+      return { rows: [], complete: false };
     }
   }
 
@@ -3875,19 +3929,26 @@ export class Sweep {
   }
 
   async recoveryRows(slug) {
+    return (await this.recoveryRowsWithCompleteness(slug)).rows;
+  }
+
+  async recoveryRowsWithCompleteness(slug) {
     try {
       const { rows } = await this.pool.query(
         `SELECT card_id AS "cardId", card_hash AS hash, attempts, handed_off AS "handedOff", handed_off_at AS "handedOffAt" FROM runner_recovery WHERE slug = $1`,
         [slug],
       );
-      return rows.map((r) => ({
-        ...r,
-        handedOffAt:
-          r.handedOffAt instanceof Date ? r.handedOffAt.toISOString() : r.handedOffAt || null,
-      }));
+      return {
+        rows: rows.map((r) => ({
+          ...r,
+          handedOffAt:
+            r.handedOffAt instanceof Date ? r.handedOffAt.toISOString() : r.handedOffAt || null,
+        })),
+        complete: true,
+      };
     } catch (err) {
       log.warn('sweep recovery lookup failed', { slug, error: err.message });
-      return [];
+      return { rows: [], complete: false };
     }
   }
 
@@ -3903,6 +3964,30 @@ export class Sweep {
           await this.recover({ slug, card: rec.card, previous: rec.previous });
           writes++;
         } catch (err) {
+          if (err?.status === 409 && err?.details?.code === 'dispatch_outcome_hold') {
+            if (err.details.action === 'blocked') {
+              writes += await this.postRecovery(
+                slug,
+                {
+                  ...rec,
+                  kind: 'handoff',
+                  human: null,
+                  reason: 'second no-PR ending',
+                  dispatchOutcome: err.details.classification,
+                },
+                byId.get(rec.cardId),
+                runId,
+              );
+              continue;
+            }
+            log.warn('sweep recovery held', {
+              slug,
+              cardId: rec.cardId,
+              reason: err.details.reason,
+              outcome: err.details.outcome,
+            });
+            continue;
+          }
           log.warn('sweep recovery dispatch failed', {
             slug,
             cardId: rec.cardId,
