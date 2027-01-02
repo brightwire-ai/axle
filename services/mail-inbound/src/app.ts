@@ -6,14 +6,14 @@
  * retry); anything else -> Mailgun retries for up to 8 hours.
  */
 import express, { type NextFunction, type Request, type Response } from 'express';
-import multer from 'multer';
 import { AttachmentStore, type FetchLike, type IncomingFile } from './attachments.js';
 import type { Config } from './config.js';
 import { checkAllowlist, checkMessageGuards, RateGuard } from './guards.js';
 import { domainOf, type FormFields, HeaderMap, normalizeRecipient } from './headers.js';
+import { contentLengthExceeds, parseInboundBody } from './parse-body.js';
 import { buildPayload, envelopeOf } from './payload.js';
 import { ReplayCache, verifySignature } from './signature.js';
-import { countTenants, loadTenant, SLUG_RE } from './tenants.js';
+import { loadTenant, SLUG_RE } from './tenants.js';
 
 export const VERSION = '0.1.0';
 
@@ -56,57 +56,74 @@ export function createApp(deps: AppDeps): express.Express {
       nowMs,
     });
 
-  const upload = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: cfg.maxBodyBytes, fieldSize: cfg.maxBodyBytes, files: 50, fields: 500 },
-  });
-  const urlencoded = express.urlencoded({ extended: true, limit: cfg.maxBodyBytes });
-
   const app = express();
   app.disable('x-powered-by');
 
   app.get('/healthz', (_req, res) => {
-    res.json({
-      ok: true,
-      service: 'mail-inbound',
-      version: VERSION,
-      tenantsConfigured: countTenants(cfg.tenantsDir),
-    });
+    res.json({ ok: true });
   });
 
   function audit(a: Omit<AuditLine, 'type' | 'ts'>): void {
     log({ type: 'mail.inbound', ts: new Date(nowMs()).toISOString(), ...a });
   }
 
+  function rejectAndClose(req: Request, res: Response, status: number, error: string): void {
+    res.setHeader('Connection', 'close');
+    res.status(status).json({ error });
+    res.on('finish', () => req.destroy());
+  }
+
   function parseBody(req: Request, res: Response, next: NextFunction): void {
-    const ct = (req.headers['content-type'] ?? '').toLowerCase();
-    if (ct.startsWith('multipart/form-data')) {
-      upload.any()(req, res, (err: unknown) => {
-        if (err) {
-          const code = (err as { code?: string }).code;
-          if (code === 'LIMIT_FILE_SIZE' || code === 'LIMIT_FIELD_VALUE')
-            res.status(413).json({ error: 'too large' });
-          else res.status(400).json({ error: 'bad multipart' });
-          return;
-        }
-        next();
-      });
+    if (contentLengthExceeds(req, cfg.maxBodyBytes)) {
+      rejectAndClose(req, res, 413, 'too large');
       return;
     }
-    if (ct.startsWith('application/x-www-form-urlencoded')) {
-      urlencoded(req, res, (err: unknown) => {
-        if (err) {
-          const status = (err as { status?: number }).status;
-          res
-            .status(status === 413 ? 413 : 400)
-            .json({ error: status === 413 ? 'too large' : 'bad form' });
+    void parseInboundBody(
+      req,
+      {
+        maxBodyBytes: cfg.maxBodyBytes,
+        maxFileBytes: cfg.maxFileBytes,
+        maxFiles: cfg.maxFiles,
+        maxFields: cfg.maxFields,
+        maxFieldBytes: cfg.maxFieldBytes,
+      },
+      { key: cfg.signingKey, skewSeconds: cfg.timestampSkewSeconds, nowMs },
+    )
+      .then((parsed) => {
+        if (!parsed.ok) {
+          if (parsed.status === 401) {
+            const fields = parsed.fields;
+            const headers = HeaderMap.fromFields(fields);
+            const recipient = normalizeRecipient(
+              typeof fields.recipient === 'string' ? fields.recipient : undefined,
+            );
+            const env = envelopeOf(fields, headers, recipient);
+            audit({
+              tenant: String(req.params.slug ?? ''),
+              decision: 'unauthorized',
+              reason: parsed.reason,
+              fromDomain: domainOf(env.from.address),
+              messageIdHash: env.msgHash.slice(0, 24),
+              attachments: 0,
+            });
+          }
+          const error =
+            parsed.status === 401
+              ? 'signature'
+              : parsed.status === 413
+                ? 'too large'
+                : parsed.error;
+          if (parsed.status === 413) rejectAndClose(req, res, 413, error);
+          else res.status(parsed.status).json({ error });
           return;
         }
+        req.body = parsed.fields;
+        (req as Request & { inboundFiles?: IncomingFile[] }).inboundFiles = parsed.files;
         next();
+      })
+      .catch(() => {
+        res.status(400).json({ error: 'bad form' });
       });
-      return;
-    }
-    res.status(415).json({ error: 'unsupported media type' });
   }
 
   app.post(
@@ -122,13 +139,8 @@ export function createApp(deps: AppDeps): express.Express {
     async (req: Request, res: Response) => {
       const slug = String(req.params.slug);
       const fields: FormFields = (req.body ?? {}) as FormFields;
-      const files: IncomingFile[] = ((req.files as Express.Multer.File[] | undefined) ?? [])
-        .filter((f) => /^attachment-\d+$/.test(f.fieldname))
-        .map((f) => ({
-          filename: f.originalname || f.fieldname,
-          contentType: f.mimetype,
-          buffer: f.buffer,
-        }));
+      const files: IncomingFile[] =
+        (req as Request & { inboundFiles?: IncomingFile[] }).inboundFiles ?? [];
 
       const headers = HeaderMap.fromFields(fields);
       const recipient = normalizeRecipient(
@@ -143,7 +155,7 @@ export function createApp(deps: AppDeps): express.Express {
         attachments: files.length,
       };
 
-      // 3. signature
+      // 3. signature (replay cache; cryptographic check already ran during parse)
       const sig = verifySignature(
         { timestamp: fields.timestamp, token: fields.token, signature: fields.signature },
         { key: cfg.signingKey, skewSeconds: cfg.timestampSkewSeconds, nowMs, replay },

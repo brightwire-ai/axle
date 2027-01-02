@@ -25,6 +25,10 @@ describe('loadConfig', () => {
     assert.equal(c.maxPerTenantHour, 200);
     assert.equal(c.maxTextChars, 20000);
     assert.equal(c.maxBodyBytes, 26214400);
+    assert.equal(c.maxFileBytes, 12582912);
+    assert.equal(c.maxFiles, 10);
+    assert.equal(c.maxFields, 200);
+    assert.equal(c.maxFieldBytes, 1048576);
     assert.equal(c.timestampSkewSeconds, 300);
     assert.equal(c.attachmentBucketTemplate, '');
     assert.equal(c.attachmentPrefix, 'inbound-mail/');

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import type { Server } from 'node:http';
+import { request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,6 +50,10 @@ function makeConfig(over: Partial<Config> = {}): Config {
     maxPerTenantHour: 200,
     maxTextChars: 50,
     maxBodyBytes: 1024 * 1024,
+    maxFileBytes: 1024 * 1024,
+    maxFiles: 10,
+    maxFields: 200,
+    maxFieldBytes: 64 * 1024,
     timestampSkewSeconds: 300,
     attachmentBucketTemplate: '',
     attachmentPrefix: 'inbound-mail/',
@@ -161,6 +165,36 @@ async function post(
   return { status: res.status, json: text ? JSON.parse(text) : null };
 }
 
+async function postRaw(
+  slug: string,
+  headers: Record<string, string>,
+  body: Buffer,
+  // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+): Promise<{ status: number; json: any }> {
+  const url = new URL(`${base}/inbound/${slug}`);
+  return await new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method: 'POST',
+        headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(c as Buffer));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve({ status: res.statusCode ?? 0, json: text ? JSON.parse(text) : null });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 function lastAudit(): Record<string, unknown> {
   const a = logs.filter((l) => l.type === 'mail.inbound').at(-1);
   assert.ok(a, 'audit line present');
@@ -193,16 +227,12 @@ describe('mail-inbound app', () => {
     clock += 2 * 60 * 60 * 1000; // step past the 1h rate window so tests do not share sender counts
   });
 
-  it('GET /healthz reports the tenant count and no secrets', async () => {
+  it('GET /healthz reports liveness only', async () => {
     const res = await fetch(`${base}/healthz`);
     const j = await res.json();
     assert.equal(res.status, 200);
-    assert.deepEqual(j, {
-      ok: true,
-      service: 'mail-inbound',
-      version: '0.1.0',
-      tenantsConfigured: 2,
-    });
+    assert.deepEqual(j, { ok: true });
+    assert.equal('tenantsConfigured' in j, false);
     assert.equal(JSON.stringify(j).includes('hooks-token'), false);
   });
 
@@ -300,6 +330,110 @@ describe('mail-inbound app', () => {
     const r = await post('alpha', JSON.stringify({ a: 1 }), 'application/json');
     assert.equal(r.status, 415);
     assert.equal(gwCalls.length, 0);
+  });
+
+  it('rejects an oversized Content-Length with 413 before accepting the body', async () => {
+    const r = await postRaw(
+      'alpha',
+      {
+        'content-type': 'application/x-www-form-urlencoded',
+        'content-length': String(2 * 1024 * 1024),
+      },
+      Buffer.from('timestamp=1'),
+    );
+    assert.equal(r.status, 413);
+    assert.deepEqual(r.json, { error: 'too large' });
+    assert.equal(gwCalls.length, 0);
+  });
+
+  it('rejects a chunked body that exceeds the overall size cap with 413', async () => {
+    const payload = Buffer.alloc(1024 * 1024 + 64, 97);
+    const r = await postRaw(
+      'alpha',
+      {
+        'content-type': 'application/x-www-form-urlencoded',
+        'transfer-encoding': 'chunked',
+      },
+      payload,
+    );
+    assert.equal(r.status, 413);
+    assert.deepEqual(r.json, { error: 'too large' });
+    assert.equal(gwCalls.length, 0);
+  });
+
+  it('rejects a streamed body that exceeds the overall size cap with 413', async () => {
+    const fd = multipart(baseFields({ 'attachment-count': '2' }), [
+      {
+        field: 'attachment-1',
+        name: 'a.bin',
+        type: 'application/octet-stream',
+        data: new Uint8Array(600 * 1024),
+      },
+      {
+        field: 'attachment-2',
+        name: 'b.bin',
+        type: 'application/octet-stream',
+        data: new Uint8Array(600 * 1024),
+      },
+    ]);
+    const encoded = new Response(fd);
+    const body = Buffer.from(await encoded.arrayBuffer());
+    const r = await postRaw(
+      'alpha',
+      {
+        'content-type': encoded.headers.get('content-type') ?? 'multipart/form-data',
+        'content-length': String(body.length),
+      },
+      body,
+    );
+    assert.equal(r.status, 413);
+    assert.deepEqual(r.json, { error: 'too large' });
+    assert.equal(gwCalls.length, 0);
+  });
+
+  it('rejects an invalid signature without storing attachments', async () => {
+    const r = await post(
+      'alpha',
+      multipart(baseFields({ signature: '00', 'attachment-count': '1' }), [
+        {
+          field: 'attachment-1',
+          name: 'secret.bin',
+          type: 'application/octet-stream',
+          data: new Uint8Array(64 * 1024),
+        },
+      ]),
+    );
+    assert.equal(r.status, 401);
+    assert.deepEqual(r.json, { error: 'signature' });
+    assert.equal(gwCalls.length, 0);
+    assert.equal(storageCalls.length, 0);
+  });
+
+  it('returns 401 when a file part arrives before an invalid signature', async () => {
+    const fields = baseFields({ signature: '00', 'attachment-count': '1' });
+    const boundary = '----axlefilefirst';
+    const chunks: Buffer[] = [
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="attachment-1"; filename="a.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      ),
+      Buffer.alloc(4096, 1),
+      Buffer.from('\r\n'),
+    ];
+    for (const [k, v] of Object.entries(fields)) {
+      chunks.push(
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`),
+      );
+    }
+    chunks.push(Buffer.from(`--${boundary}--\r\n`));
+    const r = await postRaw(
+      'alpha',
+      { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      Buffer.concat(chunks),
+    );
+    assert.equal(r.status, 401);
+    assert.deepEqual(r.json, { error: 'signature' });
+    assert.equal(gwCalls.length, 0);
+    assert.equal(storageCalls.length, 0);
   });
 
   it('404 for malformed slugs before any parsing', async () => {

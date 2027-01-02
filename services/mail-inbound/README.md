@@ -5,8 +5,9 @@ route for `agents@<slug>.<MAIL_DOMAIN_SUFFIX>` forwards each message as a
 "parsed message" HTTP POST (multipart/form-data or urlencoded) to
 `POST /inbound/<slug>`. This service:
 
-1. verifies the Mailgun webhook signature (HMAC-SHA256 over `timestamp + token`,
-   constant-time compare, skew window, 1h replay cache of tokens);
+1. caps the request body, then verifies the Mailgun webhook signature
+   (HMAC-SHA256 over `timestamp + token`, constant-time compare, skew window,
+   1h replay cache of tokens) before attachment parts are accepted;
 2. checks the tenant is enabled (token file mounted) and the `recipient` is
    exactly `<localpart>@<slug>.<suffix>`;
 3. applies loop/spam/allowlist/rate guards (our own `X-Axle-Agent-Email` loop
@@ -22,7 +23,12 @@ route for `agents@<slug>.<MAIL_DOMAIN_SUFFIX>` forwards each message as a
    and `X-Axle-Tenant: <slug>`.
 
 Single replica; stateless except for the in-memory replay cache and rate
-counters. Nothing is written to disk (works with `readOnlyRootFilesystem`).
+counters. File parts that arrive before `timestamp`, `token`, and `signature`
+are held in a bounded memory buffer. The webhook signature is checked as soon
+as those fields are parsed, and an invalid signature returns 401 regardless of
+part order. Attachment parts are written under `/tmp` only after that check
+succeeds and only within the request size caps, then removed before the
+response. The container root filesystem stays read-only.
 
 ## Mailgun response contract
 
@@ -32,6 +38,7 @@ counters. Nothing is written to disk (works with `readOnlyRootFilesystem`).
 | 401 `{error:"signature"}` | missing/invalid/stale/replayed signature | retries (harmless; never reaches the gateway) |
 | 404 | malformed slug | retries |
 | 406 `{error:"tenant not enabled"}` / `{rejected:true,reason}` | rejected permanently (guard, recipient mismatch, tenant not enabled) | does **not** retry |
+| 413 `{error:"too large"}` | request body, file, or field exceeds the configured cap | retries |
 | 415 | not a form content type | retries |
 | 502 `{error:"gateway"}` | gateway non-2xx or unreachable | retries for up to 8 hours |
 
@@ -41,7 +48,7 @@ Guard reasons: `loop-stamp`, `auto-submitted`, `precedence`, `list-mail`,
 
 ## Endpoints
 
-- `GET /healthz` -> `{ok:true, service:"mail-inbound", version, tenantsConfigured}` (no secrets).
+- `GET /healthz` -> `{ok:true}` (liveness only).
 - `POST /inbound/:slug` -> see above. Slug must match `^[a-z][a-z0-9-]{1,22}$`.
 
 ## Per-tenant configuration (read at request time)
@@ -71,7 +78,11 @@ typically a Secret synced by an ExternalSecret and mounted read-only:
 | `MAIL_INBOUND_MAX_PER_SENDER_HOUR` | `20` | in-memory sliding window; `0` disables |
 | `MAIL_INBOUND_MAX_PER_TENANT_HOUR` | `200` | in-memory sliding window; `0` disables |
 | `MAIL_INBOUND_MAX_TEXT_CHARS` | `20000` | `text` is capped; `textTruncated` set when cut |
-| `MAIL_INBOUND_MAX_BODY_BYTES` | `26214400` | multer/urlencoded limits (per file and per field) |
+| `MAIL_INBOUND_MAX_BODY_BYTES` | `26214400` | overall request body cap; `Content-Length` and streamed bytes above this return 413 |
+| `MAIL_INBOUND_MAX_FILE_BYTES` | `12582912` | per-file cap while parsing; larger parts return 413 |
+| `MAIL_INBOUND_MAX_FILES` | `10` | maximum file parts in one request |
+| `MAIL_INBOUND_MAX_FIELDS` | `200` | maximum text fields in one request |
+| `MAIL_INBOUND_MAX_FIELD_BYTES` | `1048576` | maximum size of one text field |
 | `MAIL_INBOUND_TIMESTAMP_SKEW_SECONDS` | `300` | signature timestamp window |
 | `MAIL_INBOUND_ATTACHMENT_BUCKET_TEMPLATE` | (empty) | e.g. `example-project-{slug}-docs`; empty = metadata only, no upload |
 | `MAIL_INBOUND_ATTACHMENT_PREFIX` | `inbound-mail/` | object name is `<prefix><sha256(messageId\|recipient)>/<sanitized filename>` |

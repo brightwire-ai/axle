@@ -17,6 +17,10 @@ export interface Config {
   maxPerTenantHour: number;
   maxTextChars: number;
   maxBodyBytes: number;
+  maxFileBytes: number;
+  maxFiles: number;
+  maxFields: number;
+  maxFieldBytes: number;
   timestampSkewSeconds: number;
   attachmentBucketTemplate: string;
   attachmentPrefix: string;
@@ -76,6 +80,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxPerTenantHour: intEnv(env, 'MAIL_INBOUND_MAX_PER_TENANT_HOUR', 200),
     maxTextChars: intEnv(env, 'MAIL_INBOUND_MAX_TEXT_CHARS', 20000),
     maxBodyBytes: intEnv(env, 'MAIL_INBOUND_MAX_BODY_BYTES', 26214400),
+    maxFileBytes: intEnv(env, 'MAIL_INBOUND_MAX_FILE_BYTES', 12582912),
+    maxFiles: intEnv(env, 'MAIL_INBOUND_MAX_FILES', 10),
+    maxFields: intEnv(env, 'MAIL_INBOUND_MAX_FIELDS', 200),
+    maxFieldBytes: intEnv(env, 'MAIL_INBOUND_MAX_FIELD_BYTES', 1048576),
     timestampSkewSeconds: intEnv(env, 'MAIL_INBOUND_TIMESTAMP_SKEW_SECONDS', 300),
     attachmentBucketTemplate: (env.MAIL_INBOUND_ATTACHMENT_BUCKET_TEMPLATE ?? '').trim(),
     attachmentPrefix:
