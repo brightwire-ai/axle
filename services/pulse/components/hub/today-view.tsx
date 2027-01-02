@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { formatAge, formatUsd } from '@/lib/hub/control-api';
-import { isTodayModuleEnabled, type Tile, type TodayModel } from '@/lib/hub/today';
+import { isTodayModuleEnabled, type Tile, type TodayModel } from '@/lib/hub/today-model';
 import { TenantLink } from './fleet-view';
 import { HubNotice, StateBadge } from './hub-ui';
 

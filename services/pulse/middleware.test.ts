@@ -111,6 +111,56 @@ describe('Pulse middleware session policy', () => {
     expect(res.cookies.get(SECURE)).toBeUndefined();
   });
 
+  it('does not slide sequential background refresh requests from one timer tick', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
+    };
+    for (const path of ['/api/hub/today', '/api/hub/queue', '/api/hub/fleet']) {
+      const res = await middleware(
+        req(path, { cookie: `${SECURE}=tok`, headers: { 'x-pulse-background': '1' } }),
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(jwtMock.encode).not.toHaveBeenCalled();
+  });
+
+  it('slides an interactive navigation during a background refresh', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
+    };
+    const background = await middleware(
+      req('/api/hub/today', { cookie: `${SECURE}=tok`, headers: { 'x-pulse-background': '1' } }),
+    );
+    expect(background.status).toBe(200);
+    expect(jwtMock.encode).not.toHaveBeenCalled();
+
+    const interactive = await middleware(
+      req('/queue', { cookie: `${SECURE}=tok`, headers: { rsc: '1' } }),
+    );
+    expect(interactive.status).toBe(200);
+    expect(jwtMock.encode).toHaveBeenCalledTimes(1);
+    expect(interactive.cookies.get(SECURE)?.value).toBe('reencoded-jwt');
+  });
+
+  it('slides an interactive navigation after a background refresh finishes', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
+    };
+    await middleware(
+      req('/api/hub/today', { cookie: `${SECURE}=tok`, headers: { 'x-pulse-background': '1' } }),
+    );
+    expect(jwtMock.encode).not.toHaveBeenCalled();
+    const interactive = await middleware(req('/models', { cookie: `${SECURE}=tok` }));
+    expect(interactive.status).toBe(200);
+    expect(jwtMock.encode).toHaveBeenCalledTimes(1);
+  });
+
   it('clears cookies and redirects pages / 401s APIs on idle timeout', async () => {
     jwtMock.tokens[SECURE] = {
       sub: 'u1',

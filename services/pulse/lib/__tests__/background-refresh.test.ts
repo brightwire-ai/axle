@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  BACKGROUND_REFRESH_WINDOW_MS,
+  fetchBackground,
+  isBackgroundRefresh,
   PULSE_BACKGROUND_HEADER,
   runBackgroundRefresh,
 } from '../background-refresh';
@@ -14,92 +15,110 @@ function headerOf(call: FetchCall, name: string): string | null {
 }
 
 let calls: FetchCall[];
-let fakeWindow: { fetch: typeof fetch; location: { pathname: string } };
+let originalFetch: typeof fetch;
 
 beforeEach(() => {
-  vi.useFakeTimers();
   calls = [];
-  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  originalFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ input, init });
     return new Response(null, { status: 200 });
   }) as unknown as typeof fetch;
-  fakeWindow = { fetch: fetchImpl, location: { pathname: '/models' } };
-  vi.stubGlobal('window', fakeWindow);
+  vi.stubGlobal('fetch', originalFetch);
+  vi.stubGlobal('window', {
+    fetch: originalFetch,
+    location: { pathname: '/models', href: 'http://pulse.test/models' },
+  });
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-describe('runBackgroundRefresh', () => {
-  it('marks a refresh fetch issued synchronously', async () => {
-    runBackgroundRefresh(() => {
-      void fakeWindow.fetch('/models', { headers: { RSC: '1' } });
-    });
+describe('fetchBackground', () => {
+  it('attaches the background header to that request only and leaves window.fetch unpatched', async () => {
+    const before = window.fetch;
+    await fetchBackground('/api/hub/today', { cache: 'no-store' });
+    expect(window.fetch).toBe(before);
     expect(calls).toHaveLength(1);
     expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBe('1');
-  });
+    expect(isBackgroundRefresh(new Headers(calls[0].init?.headers))).toBe(true);
 
-  it('marks the router.refresh() RSC fetch when it is issued after async scheduling', async () => {
-    // Mirrors Next.js: router.refresh() dispatches in startTransition and the RSC fetch happens
-    // only after an awaited cache-busting hash, i.e. in a later task.
-    runBackgroundRefresh(() => {
-      setTimeout(() => {
-        void Promise.resolve().then(() =>
-          fakeWindow.fetch('/models?_rsc=abc', {
-            headers: { rsc: '1', 'next-router-state-tree': '%5B%5D' },
-          }),
-        );
-      }, 0);
-    });
-    await vi.advanceTimersByTimeAsync(5);
-    expect(calls).toHaveLength(1);
-    expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBe('1');
-  });
-
-  it('marks a deferred RSC fetch passed as a Request object', async () => {
-    runBackgroundRefresh(() => {});
-    await vi.advanceTimersByTimeAsync(1);
-    void fakeWindow.fetch(new Request('http://pulse.test/models', { headers: { rsc: '1' } }));
-    expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBe('1');
-  });
-
-  it('does not mark an interactive RSC navigation during the refresh window', async () => {
-    runBackgroundRefresh(() => {});
-    await vi.advanceTimersByTimeAsync(1);
-    void fakeWindow.fetch('/queue', {
-      headers: { rsc: '1', 'next-router-state-tree': '%5B%5D' },
-    });
-    expect(calls).toHaveLength(1);
-    expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBeNull();
-  });
-
-  it('does not mark non-router requests or prefetches during the window', async () => {
-    runBackgroundRefresh(() => {});
-    await vi.advanceTimersByTimeAsync(1);
-    void fakeWindow.fetch('/api/models');
-    void fakeWindow.fetch('/other', { headers: { rsc: '1', 'next-router-prefetch': '1' } });
-    expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBeNull();
+    await fetch('/queue', { headers: { rsc: '1' } });
+    expect(calls).toHaveLength(2);
     expect(headerOf(calls[1], PULSE_BACKGROUND_HEADER)).toBeNull();
   });
 
-  it('stops marking router requests after the window, so later user activity slides the session', async () => {
-    runBackgroundRefresh(() => {});
-    await vi.advanceTimersByTimeAsync(BACKGROUND_REFRESH_WINDOW_MS + 1);
-    void fakeWindow.fetch('/queue', { headers: { rsc: '1' } });
-    expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBeNull();
+  it('marks every sequential request from one refresh run', async () => {
+    await runBackgroundRefresh(async () => {
+      await fetchBackground('/api/hub/today');
+      await fetchBackground('/api/hub/queue');
+      await fetchBackground('/api/hub/fleet');
+    });
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect(headerOf(call, PULSE_BACKGROUND_HEADER)).toBe('1');
+    }
+  });
+
+  it('keeps overlapping refresh runs marked independently of each other', async () => {
+    let releaseFirst: ((value: Response) => void) | undefined;
+    const first = new Promise<Response>((resolve) => {
+      releaseFirst = resolve;
+    });
+    originalFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ input, init });
+      if (calls.length === 1) return first;
+      return new Response(null, { status: 200 });
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', originalFetch);
+
+    const older = runBackgroundRefresh(async () => {
+      await fetchBackground('/api/hub/today');
+    });
+    const newer = runBackgroundRefresh(async () => {
+      await fetchBackground('/api/hub/today');
+    });
+    expect(calls).toHaveLength(2);
+    expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBe('1');
+    expect(headerOf(calls[1], PULSE_BACKGROUND_HEADER)).toBe('1');
+    releaseFirst?.(new Response(null, { status: 200 }));
+    await older;
+    await newer;
+    await fetchBackground('/api/hub/today');
+    expect(headerOf(calls[2], PULSE_BACKGROUND_HEADER)).toBe('1');
+  });
+
+  it('does not mark an interactive navigation during or after a refresh', async () => {
+    let release: ((value: Response) => void) | undefined;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    originalFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ input, init });
+      if (String(input).includes('/api/hub/today')) return pending;
+      return new Response(null, { status: 200 });
+    }) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', originalFetch);
+
+    const refresh = runBackgroundRefresh(async () => {
+      await fetchBackground('/api/hub/today');
+    });
+    await fetch('/queue', { headers: { rsc: '1', 'next-router-state-tree': '%5B%5D' } });
+    expect(headerOf(calls[1], PULSE_BACKGROUND_HEADER)).toBeNull();
+    release?.(new Response(null, { status: 200 }));
+    await refresh;
+    await fetch('/models', { headers: { rsc: '1' } });
+    expect(headerOf(calls[2], PULSE_BACKGROUND_HEADER)).toBeNull();
   });
 
   it('keeps caller-supplied headers and init fields on a marked request', async () => {
-    runBackgroundRefresh(() => {});
-    void fakeWindow.fetch('/models', {
+    await fetchBackground('/api/hub/today', {
       method: 'GET',
       credentials: 'same-origin',
-      headers: { rsc: '1' },
+      headers: { accept: 'application/json' },
     });
     expect(calls[0].init?.credentials).toBe('same-origin');
-    expect(headerOf(calls[0], 'rsc')).toBe('1');
+    expect(headerOf(calls[0], 'accept')).toBe('application/json');
     expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBe('1');
   });
 });

@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { runBackgroundRefresh } from '@/lib/background-refresh';
+import { fetchBackground, runBackgroundRefresh } from '@/lib/background-refresh';
 import { cn } from '@/lib/utils';
 
 const OPTIONS: Array<{ label: string; value: number }> = [
@@ -35,12 +35,15 @@ export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0 }: AutoRefreshP
     if (interval <= 0) return;
     const id = setInterval(() => {
       setRefreshing(true);
-      runBackgroundRefresh(() => router.refresh());
-      setLastTick(new Date());
-      setTimeout(() => setRefreshing(false), 600);
+      void runBackgroundRefresh(async () => {
+        await fetchBackground(window.location.href, { cache: 'no-store' });
+        setLastTick(new Date());
+      }).finally(() => {
+        setTimeout(() => setRefreshing(false), 600);
+      });
     }, interval * 1000);
     return () => clearInterval(id);
-  }, [interval, router]);
+  }, [interval]);
 
   const fetchedTime = updatedAt ? new Date(updatedAt) : lastTick;
 
