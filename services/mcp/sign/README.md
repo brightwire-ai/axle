@@ -4,15 +4,17 @@ Tenant-scoped Documenso v2 document tools, reached through the governed gateway 
 spoke's `sign-<persona>` clients. No engineering persona or shell is needed.
 
 `sign_list_documents`, `sign_get_document`, `sign_get_status` are read tier;
-`sign_create_document`, `sign_add_recipient`, `sign_add_field`, `sign_distribute` are write tier.
+`sign_create_document`, `sign_replace_pdf`, and `sign_add_field` are write tier;
+`sign_add_recipient` and `sign_distribute` are identity tier and go through gateway approval.
 Only one PDF per create, up to 10 MB. Prefer server-side `driveFileId`; inline `pdfBase64` requires the original `sourceSha256`. See [exact source transfer and draft repair](TRANSFER.md). Existing `gdrive_download_file`
 returns allowlisted PDF bytes, so no new Drive identity or URL fetching is needed.
 
-Writes require `confirmed: true`. This is the calling persona's assertion, not proof of human
-approval: the sign-module skill requires conversation confirmation before creation and a fresh
-approval after readback before distribution. `NONE` is the distribution default; `EMAIL` also
-requires `emailRequested: true`. All signers need signature fields and the document must be
-DRAFT before distribute. There are no bulk, delete, automatic retry or signing-link tools.
+Writes require `confirmed: true`. `sign_distribute` with `EMAIL` also requires `emailRequested: true`.
+Those fields are the calling persona's intent markers, not the control: gateway approval is what
+gates adding a recipient and distributing. The sign-module skill still requires conversation
+confirmation before creation and a fresh approval after readback before distribution. `NONE` is
+the distribution default. All signers need signature fields and the document must be DRAFT before
+distribute. There are no bulk, delete, automatic retry or signing-link tools.
 
 Responses use positive projections; raw response/error bodies, recipient tokens, signing URLs
 and API tokens never pass through MCP. Distribution/status return only id and status. No
