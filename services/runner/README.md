@@ -26,8 +26,9 @@ Flow (`src/runner.mjs`):
    Non-2xx: the status is logged (never the body) and the process exits **3**.
 2. `git clone --depth 50 --branch <base> https://github.com/<repo>.git /work/repo`.
    The GitHub token is passed only as
-   `-c http.https://github.com/.extraheader=AUTHORIZATION: basic base64(x-access-token:<token>)`;
-   never in the URL and never in a logged argv. `GIT_TERMINAL_PROMPT=0`,
+   `GIT_CONFIG_KEY_n=http.https://github.com/.extraheader` and
+   `GIT_CONFIG_VALUE_n=AUTHORIZATION: basic base64(x-access-token:<token>)`
+   on that git child; never in the URL and never on argv. `GIT_TERMINAL_PROMPT=0`,
    `user.name`/`user.email` from `author`, `commit.gpgsign=false`,
    `core.hooksPath=/dev/null`.
 3. Branch: `git checkout -b <branch>`. If the branch already exists on origin
@@ -260,8 +261,8 @@ emptyDir. Node 24's npm 11 did not run package install scripts (`allowScripts`);
 - **Repo-scoped GitHub token** from the claim (a GitHub App installation
   token limited to the target repository, minted by the Control API). It is
   held in process memory, sent only as an HTTP header (`fetch`) or a git
-  `extraheader`, and stripped from the child-process environment along with
-  the bootstrap token.
+  `extraheader` in the authenticated child's `GIT_CONFIG_*` environment, and
+  kept off argv. The bootstrap token stays out of child-process environments.
 - **Bootstrap token is single-use** and short-lived; it authorises exactly the
   claim and the result post for `RUNNER_JOB_ID`.
 - **Redaction.** Every log line and error message passes through

@@ -6,9 +6,9 @@
 //   claim -> clone base -> branch (a direct preview merges base into the existing tip) -> apply ops -> commit -> push -> open PR or preview push -> report
 //
 // Node 24 ESM, no npm dependencies. Secrets (bootstrap token, GitHub token)
-// only ever travel in HTTP headers or a git `-c http.<url>.extraheader`
-// argument; every log line and error message is redacted before it is
-// printed or posted. See README.md for the full contract.
+// only ever travel in HTTP headers or git GIT_CONFIG_* extraheader values on
+// the authenticated child; every log line and error message is redacted before
+// it is printed or posted. See README.md for the full contract.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +27,6 @@ import { heartbeatIntervalMs, postHeartbeat, startHeartbeat } from './heartbeat.
 import {
   applyOps,
   assertDirectPreviewPush,
-  authHeader,
   BLOB_RE,
   checkpointPushFailureNote,
   failedRunResult,
@@ -42,6 +41,7 @@ import {
   runnerCommitMessage,
   shrinkPolicy,
   tailText,
+  withGitHubAuthConfig,
 } from './lib.mjs';
 import { prepareCoderRoute } from './litellm-guard.mjs';
 import {
@@ -227,20 +227,17 @@ async function httpJson(method, url, { bearer, body, headers = {}, okStatuses } 
 }
 
 // ---------------------------------------------------------------- git helper
-// `auth` adds the GitHub token as an extraheader for github.com only. The
-// logged command line never includes the -c argument; redact() is the second
-// line of defence in case git echoes anything.
+// `auth` adds the GitHub token as an extraheader for github.com only, through
+// GIT_CONFIG_* on that child. The logged command line is `args`; redact() is
+// the second line of defence in case git echoes anything.
 function git(args, { cwd = REPO_DIR, auth, input, allowFail = false } = {}) {
   for (const arg of args) {
     if (typeof arg === 'string' && /^https?:\/\//.test(arg)) refuseUnlisted(arg);
   }
-  const full = auth
-    ? ['-c', `http.https://github.com/.extraheader=${authHeader(auth)}`, ...args]
-    : [...args];
   log(`git ${args.join(' ')}`);
-  const r = spawnSync('git', full, {
+  const r = spawnSync('git', args, {
     cwd,
-    env: GIT_ENV,
+    env: withGitHubAuthConfig(GIT_ENV, auth),
     input,
     encoding: 'utf8',
     timeout: GIT_TIMEOUT_MS,

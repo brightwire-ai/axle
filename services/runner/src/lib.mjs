@@ -23,6 +23,32 @@ export function authHeader(token) {
   return `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64')}`;
 }
 
+const GITHUB_EXTRAHEADER_KEY = 'http.https://github.com/.extraheader';
+
+function nextGitConfigIndex(env) {
+  const raw = env?.GIT_CONFIG_COUNT;
+  if (raw != null && /^\d+$/.test(String(raw).trim())) return Number(String(raw).trim());
+  let max = -1;
+  for (const key of Object.keys(env || {})) {
+    const match = /^GIT_CONFIG_(?:KEY|VALUE)_(\d+)$/.exec(key);
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return max + 1;
+}
+
+// Copy `env` and, when a token is present, pass the GitHub extraheader through
+// GIT_CONFIG_* on that child only. Existing GIT_CONFIG_* entries keep their
+// indexes; the header is appended at the next slot.
+export function withGitHubAuthConfig(env, token) {
+  const next = { ...(env || {}) };
+  if (typeof token !== 'string' || token.length === 0) return next;
+  const index = nextGitConfigIndex(next);
+  next[`GIT_CONFIG_KEY_${index}`] = GITHUB_EXTRAHEADER_KEY;
+  next[`GIT_CONFIG_VALUE_${index}`] = authHeader(token);
+  next.GIT_CONFIG_COUNT = String(index + 1);
+  return next;
+}
+
 // GitHub installation tokens last about an hour. Refresh inside the slack window.
 export function githubTokenNeedsRefresh(expiresAt, nowMs, slackMs = 600_000) {
   const expiryMs = Date.parse(expiresAt);

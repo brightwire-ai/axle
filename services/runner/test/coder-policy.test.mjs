@@ -282,7 +282,24 @@ test('the git proxy fetches another branch of origin and refuses other remotes, 
   const fake = path.join(root, 'git-fake');
   fs.writeFileSync(
     fake,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(record)}\nif [ "$1" = remote ]; then printf '%s\\n' "https://github.com/brightwire-ai/axle.git"; exit 0; fi\nexit 0\n`,
+    `#!/usr/bin/env node
+import fs from 'node:fs';
+const record = ${JSON.stringify(record)};
+const args = process.argv.slice(2);
+fs.appendFileSync(record, 'ARGV ' + args.join(' ') + '\\n');
+let envLine = 'ENV COUNT=' + (process.env.GIT_CONFIG_COUNT ?? '');
+const n = Number(process.env.GIT_CONFIG_COUNT || 0);
+for (let i = 0; i < n; i += 1) {
+  envLine += ' KEY' + i + '=' + (process.env['GIT_CONFIG_KEY_' + i] ?? '');
+  envLine += ' VALUE' + i + '=' + (process.env['GIT_CONFIG_VALUE_' + i] ?? '');
+}
+fs.appendFileSync(record, envLine + '\\n');
+if (args[0] === 'remote') {
+  process.stdout.write('https://github.com/brightwire-ai/axle.git\\n');
+  process.exit(0);
+}
+process.exit(0);
+`,
     { mode: 0o755 },
   );
   const fakeProxy = await startCoderGitProxy({
@@ -312,14 +329,28 @@ test('the git proxy fetches another branch of origin and refuses other remotes, 
     assert.equal(ok.stdout.includes(token) || ok.stderr.includes(token), false);
     const lines = fs.readFileSync(record, 'utf8').split('\n').filter(Boolean);
     assert.equal(
-      lines.some((l) => l.startsWith('remote get-url')),
+      lines.some((l) => l.startsWith('ARGV remote get-url')),
       true,
     );
-    const fetched = lines.find((l) => l.includes(' fetch '));
-    assert.ok(fetched.includes('extraheader'), fetched);
-    assert.equal(fetched.includes(token), false, 'the raw token is not on the git command line');
-    const b64 = fetched.split('basic ')[1].split(' ')[0];
-    assert.equal(Buffer.from(b64, 'base64').toString('utf8'), `x-access-token:${token}`);
+    const fetchAt = lines.findIndex((l) => l.startsWith('ARGV ') && l.includes(' fetch '));
+    assert.ok(fetchAt >= 0, lines.join('\n'));
+    const fetched = lines[fetchAt];
+    const fetchEnv = lines[fetchAt + 1] || '';
+    const header = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64')}`;
+    const b64 = header.slice(header.indexOf('basic ') + 'basic '.length);
+    for (const line of lines.filter((l) => l.startsWith('ARGV '))) {
+      assert.equal(line.includes('extraheader'), false, line);
+      assert.equal(line.includes(token), false, 'the raw token is not on the git command line');
+      assert.equal(line.includes(b64), false, 'the encoded header is not on the git command line');
+    }
+    assert.equal(fetched.includes('extraheader'), false, fetched);
+    assert.equal(fetchEnv.includes('http.https://github.com/.extraheader'), true, fetchEnv);
+    assert.equal(fetchEnv.includes(header), true, fetchEnv);
+    const remoteAt = lines.findIndex((l) => l.startsWith('ARGV remote get-url'));
+    const remoteEnv = lines[remoteAt + 1] || '';
+    assert.equal(remoteEnv.includes('extraheader'), false, remoteEnv);
+    assert.equal(remoteEnv.includes(token), false, remoteEnv);
+    assert.equal(remoteEnv.includes(b64), false, remoteEnv);
   } finally {
     await fakeProxy.close();
   }
