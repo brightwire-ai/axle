@@ -5,8 +5,8 @@
 # actions record what they did in ConfigMap argocd/axle-install-state, so a re-run on a healthy hub changes nothing.
 # No secret value is ever printed or passed in argv: values move through 0600 files under $RUN and stdin.
 #
-# Environment: FLEET (fleet checkout, default the repository root), RUN (work directory, default
-# $RUNNER_TEMP/axle-install), KUBECONFIG (written by credentials.sh). Binaries: az, kubectl, helm, python3; the steps
+# Environment: FLEET (fleet checkout, default the repository root), RUN (work directory; when unset, GitHub Actions
+# uses /tmp/axle-install and other seats use a private mktemp directory), KUBECONFIG (written by credentials.sh). Binaries: az, kubectl, helm, python3; the steps
 # name what else they need. AXLE (the vendored axle tools, default $FLEET/tools/axle) and the binary names
 # (AZ, KUBECTL, HELM, ARGOCD) can be overridden, which is how tests/ runs every step against stubs.
 set -euo pipefail
@@ -14,11 +14,110 @@ umask 077
 
 FLEET="${FLEET:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 AXLE="${AXLE:-$FLEET/tools/axle}"
-RUN="${RUN:-${RUNNER_TEMP:-/tmp}/axle-install}"
 AZ="${AZ:-az}" KUBECTL="${KUBECTL:-kubectl}" HELM="${HELM:-helm}"
 STATE_CM=axle-install-state
-mkdir -p "$RUN"
+
+# prepare_run  a private work directory: caller RUN if set; in GitHub Actions the legacy
+# /tmp/axle-install path that later workflow steps still read; otherwise a mktemp directory.
+prepare_run() {
+  python3 - <<'PY'
+import os, stat, sys, tempfile
+
+def die(msg):
+    sys.stderr.write(msg + "\n")
+    sys.exit(1)
+
+def check_dir(path):
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        die(f"RUN {path} is missing")
+    if stat.S_ISLNK(st.st_mode):
+        die(f"RUN {path} must not be a symlink")
+    if not stat.S_ISDIR(st.st_mode):
+        die(f"RUN {path} is not a directory")
+    if st.st_uid != os.getuid():
+        die(f"RUN {path} is not owned by the current user")
+    if st.st_mode & 0o022:
+        die(f"RUN {path} must not be group- or world-writable")
+
+def ensure_dir(path):
+    if os.path.lexists(path):
+        check_dir(path)
+        return path
+    os.mkdir(path, 0o700)
+    os.chmod(path, 0o700)
+    check_dir(path)
+    return path
+
+caller = os.environ.get("RUN", "").strip()
+if caller:
+    print(ensure_dir(caller))
+    sys.exit(0)
+
+# The adopt report step does not source this file and reads
+# ${RUN:-/tmp/axle-install}/adopt-result.json. Keep that path on the ephemeral
+# GitHub Actions runner, after the same ownership and mode checks.
+if os.environ.get("GITHUB_ACTIONS", "").strip() == "true":
+    print(ensure_dir("/tmp/axle-install"))
+    sys.exit(0)
+
+runner_temp = os.environ.get("RUNNER_TEMP", "").strip()
+if runner_temp:
+    check_dir(runner_temp)
+    marker = os.path.join(runner_temp, ".axle-install-run")
+    if os.path.lexists(marker):
+        st = os.lstat(marker)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            die("RUN marker is not a private file owned by the current user")
+        with open(marker, encoding="utf-8") as fh:
+            recorded = fh.read().strip()
+        if not recorded:
+            die("RUN marker is empty")
+        print(ensure_dir(recorded))
+        sys.exit(0)
+    path = tempfile.mkdtemp(prefix="axle-install.", dir=runner_temp)
+    os.chmod(path, 0o700)
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(path + "\n")
+    print(path)
+    sys.exit(0)
+
+path = tempfile.mkdtemp(prefix="axle-install.")
+os.chmod(path, 0o700)
+print(path)
+PY
+}
+
+RUN="$(prepare_run)" || exit 1
+export RUN
 export KUBECONFIG="${KUBECONFIG:-$RUN/kubeconfig}"
+
+# write_private <file>  copy stdin to a 0600 file without following a symlink.
+write_private() {
+  python3 -c '
+import os, stat, sys
+path = sys.argv[1]
+if os.path.lexists(path) and stat.S_ISLNK(os.lstat(path).st_mode):
+    sys.stderr.write("refusing to write through a symlink\n")
+    sys.exit(1)
+flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+fd = os.open(path, flags, 0o600)
+try:
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        fd = None
+        while True:
+            chunk = sys.stdin.buffer.read(65536)
+            if not chunk:
+                break
+            out.write(chunk)
+finally:
+    if fd is not None:
+        os.close(fd)
+' "$1"
+}
 
 log() { printf '[install %s] %s\n' "$(basename "$0" .sh)" "$*" >&2; }
 die() { log "ERROR: $*"; [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error::$(basename "$0" .sh): $*"; exit 1; }
@@ -61,7 +160,8 @@ kv_to_file() {
   # The value byte for byte: `-o tsv` appends a newline, which ended up in Kubernetes Secrets (U17: Argo CD parsed
   # githubAppID "5484882\n" and could not read the fleet repository).
   "$AZ" keyvault secret show --vault-name "$1" --name "$2" --query value -o json 2> /dev/null |
-    python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin))' > "$3" 2> /dev/null || return 1
+    python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin))' 2> /dev/null |
+    write_private "$3" || return 1
   [ -s "$3" ]
 }
 
@@ -91,10 +191,14 @@ acr_docker_login() {
 acr_login() {
   local acr; acr=$(meta acrLoginServer)
   [ -f "$RUN/.helm-acr" ] && return 0
-  "$AZ" acr login --name "${acr%%.*}" --expose-token --query accessToken -o tsv 2> /dev/null > "$RUN/acr-token" ||
+  "$AZ" acr login --name "${acr%%.*}" --expose-token --query accessToken -o tsv 2> /dev/null |
+    write_private "$RUN/acr-token" ||
     die "az acr login --expose-token failed for $acr (the installer needs AcrPush there)"
-  "$HELM" registry login "$acr" --username 00000000-0000-0000-0000-000000000000 --password-stdin < "$RUN/acr-token" > /dev/null 2>&1 ||
+  if ! "$HELM" registry login "$acr" --username 00000000-0000-0000-0000-000000000000 --password-stdin < "$RUN/acr-token" > /dev/null 2>&1; then
+    rm -f "$RUN/acr-token"
     die "helm registry login $acr failed"
+  fi
+  rm -f "$RUN/acr-token"
   : > "$RUN/.helm-acr"
 }
 
@@ -130,7 +234,7 @@ llm_mint() { # llm_mint <path> <request json file> <out file>: POST to LiteLLM w
   kv_to_file "$vault" platform--llm-proxy--MASTER-KEY "$RUN/mk" || die "platform--llm-proxy--MASTER-KEY is missing (secrets.sh)"
   local port="${LLM_PORT:-14000}" code
   forward llm-proxy "$port" 4000
-  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/mk"; printf '"\n'; } > "$RUN/mk.curl"; rm -f "$RUN/mk"
+  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/mk"; printf '"\n'; } | write_private "$RUN/mk.curl"; rm -f "$RUN/mk"
   code=$(curl -s -m 30 -K "$RUN/mk.curl" -H 'content-type: application/json' --data-binary @"$2" \
     -o "$RUN/mint.json" -w '%{http_code}' "http://127.0.0.1:$port$1" || true)
   stop; rm -f "$RUN/mk.curl" "$2"
@@ -140,7 +244,7 @@ try: e = json.load(open(sys.argv[1])); e = e.get("error", e); print(str(e.get("m
 except Exception: print("")' "$RUN/mint.json" 2> /dev/null)
     rm -f "$RUN/mint.json"; die "LiteLLM $1 answered HTTP $code${why:+: $why}"
   fi
-  python3 -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["key"])' "$RUN/mint.json" > "$3"; rm -f "$RUN/mint.json"
+  python3 -c 'import json,sys; sys.stdout.write(json.load(open(sys.argv[1]))["key"])' "$RUN/mint.json" | write_private "$3"; rm -f "$RUN/mint.json"
 }
 
 # A stored key is not proof the service still knows it: a destroy + re-apply recovers the soft-deleted vaults with
@@ -149,7 +253,7 @@ except Exception: print("")' "$RUN/mint.json" 2> /dev/null)
 llm_key_live() { # llm_key_live <vault secret name>: LiteLLM accepts the key (GET /key/info as that key)
   local port="${LLM_PORT:-14000}" code
   kv_to_file "$vault" "$1" "$RUN/lk" || return 1
-  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/lk"; printf '"\n'; } > "$RUN/lk.curl"; rm -f "$RUN/lk"
+  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/lk"; printf '"\n'; } | write_private "$RUN/lk.curl"; rm -f "$RUN/lk"
   forward llm-proxy "$port" 4000
   code=$(curl -s -m 20 -K "$RUN/lk.curl" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/key/info" || true)
   stop; rm -f "$RUN/lk.curl"
@@ -158,7 +262,7 @@ llm_key_live() { # llm_key_live <vault secret name>: LiteLLM accepts the key (GE
 capi_agent_live() { # capi_agent_live <vault secret name>: the Control API accepts the hub-agent token (GET /api/scopes needs no scope)
   local port="${CAPI_PORT:-18080}" code
   kv_to_file "$vault" "$1" "$RUN/ct" || return 1
-  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ct"; printf '"\n'; } > "$RUN/ct.curl"; rm -f "$RUN/ct"
+  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ct"; printf '"\n'; } | write_private "$RUN/ct.curl"; rm -f "$RUN/ct"
   forward control-api "$port" 8080
   code=$(curl -s -m 20 -K "$RUN/ct.curl" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/scopes" || true)
   stop; rm -f "$RUN/ct.curl"
@@ -167,7 +271,7 @@ capi_agent_live() { # capi_agent_live <vault secret name>: the Control API accep
 capi_token_live() { # capi_token_live <vault secret name> <slug>: the Control API accepts the tenant token
   local port="${CAPI_PORT:-18080}" code
   kv_to_file "$vault" "$1" "$RUN/ct" || return 1
-  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ct"; printf '"\n'; } > "$RUN/ct.curl"; rm -f "$RUN/ct"
+  { printf 'header = "authorization: Bearer '; tr -d '\n' < "$RUN/ct"; printf '"\n'; } | write_private "$RUN/ct.curl"; rm -f "$RUN/ct"
   forward control-api "$port" 8080
   code=$(curl -s -m 20 -K "$RUN/ct.curl" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/tenants/$2/audit?limit=1" || true)
   stop; rm -f "$RUN/ct.curl"

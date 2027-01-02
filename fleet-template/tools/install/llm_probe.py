@@ -20,8 +20,54 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urljoin, urlparse
 
 RETRIES = 3
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parsed = urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if parsed.port is not None:
+        port = parsed.port
+    elif scheme == "https":
+        port = 443
+    elif scheme == "http":
+        port = 80
+    else:
+        port = parsed.port
+    return scheme, host, port
+
+
+def _strip_authorization(req: urllib.request.Request) -> None:
+    for attr in ("headers", "unredirected_hdrs"):
+        store = getattr(req, attr, None)
+        if not store:
+            continue
+        for key in list(store):
+            if key.lower() == "authorization":
+                del store[key]
+
+
+class _StripAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        dest = new_req.full_url or urljoin(req.full_url, newurl)
+        if _origin(req.full_url) != _origin(dest):
+            _strip_authorization(new_req)
+        return new_req
+
+
+_OPENER = urllib.request.build_opener(_StripAuthRedirectHandler)
+
+
+def urlopen(req: urllib.request.Request, timeout: float = 30):
+    return _OPENER.open(req, timeout=timeout)
+
+
 SKIP_MODES = {
     "audio_transcription": "needs an audio payload",
     "audio_speech": "needs a voice choice",
@@ -59,7 +105,7 @@ def request(
         headers={"authorization": f"Bearer {key}", "content-type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urlopen(req, timeout=timeout) as r:
             text = r.read().decode(errors="replace")
             status = r.status
     except urllib.error.HTTPError as e:

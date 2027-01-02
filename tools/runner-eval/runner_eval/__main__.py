@@ -11,6 +11,7 @@ import urllib.request
 
 from . import adapters, compare, n5_guard, rubric, score, tasks
 from .card import card_markdown
+from .httputil import urlopen
 
 
 def _repo(args) -> str:
@@ -176,7 +177,7 @@ def cmd_hub(args) -> int:
     req.add_header("content-type", "application/json")
     req.add_header("authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urlopen(req, timeout=60) as resp:
             raw = resp.read(8192).decode("utf-8", "replace")
             print(score.redact(raw))
     except urllib.error.HTTPError as exc:

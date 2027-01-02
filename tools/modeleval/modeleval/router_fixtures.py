@@ -29,6 +29,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .httputil import urlopen
 from .packet import new_packet, now_iso, write_packet
 from .schemas import SchemaError, iter_jsonl, schema_problems
 from .tasks import select_split, task_set_id
@@ -107,7 +108,7 @@ def remote_classifier(
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urlopen(req, timeout=30) as resp:
                 out = json.loads(resp.read())
         except urllib.error.HTTPError as exc:
             raise RuntimeError(

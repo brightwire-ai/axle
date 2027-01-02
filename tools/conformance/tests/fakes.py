@@ -918,7 +918,7 @@ class Scenario:
                 else "",
             )
         if rest[:2] == ["sh", "-c"] and "kcadm" in rest[2]:
-            realm = re.search(r"-r (\S+)", rest[2])[1]
+            realm = rest[4] if len(rest) > 4 else re.search(r"-r (\S+)", rest[2])[1]
             return Res(0, "".join(f"{x},true\n" for x in self.brokers.get(realm, [])))
         if rest[:2] == ["bash", "-s"]:
             self.shell_scripts = getattr(self, "shell_scripts", []) + [input]

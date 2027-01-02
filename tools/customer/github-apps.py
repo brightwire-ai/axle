@@ -1168,7 +1168,27 @@ only the repositories listed under each App. This page refreshes itself.</p>
 <table>{"".join(rows)}</table>{finished}"""
 
 
-def serve(flow: Flow) -> None:
+def expected_setup_hosts(port: int, public_url: str) -> set[str]:
+    hosts = {
+        f"127.0.0.1:{port}",
+        f"localhost:{port}",
+        f"[::1]:{port}",
+    }
+    if port == 80:
+        hosts.update({"127.0.0.1", "localhost", "[::1]"})
+    parsed = urllib.parse.urlparse(public_url or "")
+    if parsed.netloc:
+        hosts.add(parsed.netloc.lower())
+    return hosts
+
+
+def request_host_allowed(host_header: str | None, port: int, public_url: str) -> bool:
+    if not host_header:
+        return False
+    return host_header.strip().lower() in expected_setup_hosts(port, public_url)
+
+
+def make_setup_handler(flow: Flow):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
@@ -1183,6 +1203,11 @@ def serve(flow: Flow) -> None:
             self.wfile.write(data)
 
         def do_GET(self):
+            port = int(self.server.server_address[1])
+            if not request_host_allowed(
+                self.headers.get("Host"), port, getattr(flow.a, "public_url", "")
+            ):
+                return self.send(400, "<p>Bad Host.</p>")
             u = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(u.query)
             if u.path == "/":
@@ -1210,8 +1235,13 @@ def serve(flow: Flow) -> None:
                 return None
             return self.send(404, "<p>Not found.</p>")
 
+    return H
+
+
+def serve(flow: Flow) -> None:
+    handler = make_setup_handler(flow)
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", flow.a.port), H)
+        srv = ThreadingHTTPServer(("127.0.0.1", flow.a.port), handler)
     except OSError as e:
         flow.cleanup()
         sys.exit(

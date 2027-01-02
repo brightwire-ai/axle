@@ -23,16 +23,19 @@ rm -f "$RUN/repo-fleet.yaml" "$RUN/repo-fleet.labelled.yaml"
 if "$KUBECTL" -n argocd get secret repo-axle-charts > /dev/null 2>&1; then
   log "repo-axle-charts present (the registry credential refresher keeps its password)"
 else
-  "$AZ" acr login --name "${acr%%.*}" --expose-token --query accessToken -o tsv 2> /dev/null > "$RUN/acr-token" ||
+  "$AZ" acr login --name "${acr%%.*}" --expose-token --query accessToken -o tsv 2> /dev/null |
+    write_private "$RUN/acr-token" ||
     die "az acr login --expose-token failed for $acr"
   "$KUBECTL" -n argocd create secret generic repo-axle-charts --dry-run=client -o yaml \
     --from-literal=type=helm --from-literal=name=axle-charts --from-literal=url="$acr/axle/charts" \
     --from-literal=enableOCI=true --from-literal=username=00000000-0000-0000-0000-000000000000 \
     --from-file=password="$RUN/acr-token" > "$RUN/repo-charts.yaml"
   "$KUBECTL" label --local -f "$RUN/repo-charts.yaml" argocd.argoproj.io/secret-type=repository -o yaml > "$RUN/repo-charts.labelled.yaml"
-  "$KUBECTL" apply --server-side --field-manager=axle-install -f "$RUN/repo-charts.labelled.yaml" > /dev/null ||
+  if ! "$KUBECTL" apply --server-side --field-manager=axle-install -f "$RUN/repo-charts.labelled.yaml" > /dev/null; then
+    rm -f "$RUN/acr-token" "$RUN/repo-charts.yaml" "$RUN/repo-charts.labelled.yaml"
     die "creating Secret argocd/repo-axle-charts failed"
-  rm -f "$RUN/repo-charts.yaml" "$RUN/repo-charts.labelled.yaml"
+  fi
+  rm -f "$RUN/acr-token" "$RUN/repo-charts.yaml" "$RUN/repo-charts.labelled.yaml"
   log "repo-axle-charts created with a first ACR token"
 fi
 log "repository Secrets in place for $url and $acr/axle/charts"

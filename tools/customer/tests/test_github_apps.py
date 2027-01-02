@@ -1135,5 +1135,53 @@ class ManifestWebhookTest(unittest.TestCase):
         self.assertNotIn("No webhook", self.mod.__doc__)
 
 
+class GithubAppsHostHeaderTest(unittest.TestCase):
+    def setUp(self):
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        self.mod = load()
+        self.flow = self.mod.Flow(
+            Args(), {"admin": "kv-admin", "platform": "kv-platform"}, (42, 7)
+        )
+        handler = self.mod.make_setup_handler(self.flow)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.flow.cleanup)
+        self.port = self.server.server_address[1]
+        self.flow.a.public_url = f"http://127.0.0.1:{self.port}"
+
+    def _get(self, host):
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.putrequest("GET", "/", skip_host=True)
+            if host is not None:
+                conn.putheader("Host", host)
+            conn.endheaders()
+            response = conn.getresponse()
+            body = response.read()
+            return response.status, body
+        finally:
+            conn.close()
+
+    def test_loopback_host_is_accepted(self):
+        status, body = self._get(f"127.0.0.1:{self.port}")
+        self.assertEqual(status, 200, body)
+        self.assertIn(b"GitHub Apps", body)
+
+    def test_unexpected_host_is_rejected(self):
+        status, body = self._get("evil.example")
+        self.assertEqual(status, 400, body)
+        self.assertNotIn(b"Create the", body)
+
+    def test_missing_host_is_rejected(self):
+        status, _body = self._get(None)
+        self.assertEqual(status, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .httputil import urlopen
 from .packet import new_packet, now_iso, write_packet
 from .tasks import task_set_id
 
@@ -81,7 +82,7 @@ def remote_call(proxy: str, key: str) -> Callable[[str, dict], dict]:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=180) as r:
+            with urlopen(req, timeout=180) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as exc:
             return {"error": exc.code, "detail": exc.read().decode()[:200]}

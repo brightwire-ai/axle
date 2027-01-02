@@ -10,6 +10,8 @@ import urllib.error
 import urllib.request
 from datetime import UTC, datetime
 
+from .httputil import StripAuthRedirectHandler
+
 
 class HttpResponse:
     def __init__(self, status, body=b"", headers=None, error=""):
@@ -41,7 +43,9 @@ class Net:
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             hdrs.setdefault("content-type", "application/json")
         req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
-        opener = urllib.request.build_opener(*([] if follow else [_NoRedirect()]))
+        opener = urllib.request.build_opener(
+            *([_NoRedirect()] if not follow else [StripAuthRedirectHandler()])
+        )
         try:
             with opener.open(req, timeout=timeout) as r:
                 return HttpResponse(r.status, r.read(), dict(r.headers))

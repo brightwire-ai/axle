@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import prompt_builder, scoring
+from .httputil import urlopen
 from .suite import EvalPrompt, EvalSuite
 
 # Conservative fallback token pricing ($/1M tokens) when provider omits explicit cost headers.
@@ -92,7 +93,7 @@ def make_openai_invoker(
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        with urlopen(req, timeout=timeout_seconds) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         choices = body.get("choices") or []
         msg = (

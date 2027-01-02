@@ -127,13 +127,31 @@ def edge_certificates(ctx, rec):
 
 def _kcadm_brokers(ctx, ns, pod, realm):
     script = (
-        "CFG=/tmp/kcadm-conf-$$.config; K=/opt/keycloak/bin/kcadm.sh; "
-        'U="${KEYCLOAK_ADMIN:-$KC_BOOTSTRAP_ADMIN_USERNAME}"; P="${KEYCLOAK_ADMIN_PASSWORD:-$KC_BOOTSTRAP_ADMIN_PASSWORD}"; '
-        '$K config credentials --server http://localhost:8080 --realm master --user "$U" --password "$P" --config $CFG >/dev/null 2>&1 '
-        "|| { echo LOGIN_FAILED; rm -f $CFG; exit 0; }; "
-        f"$K get identity-provider/instances -r {realm} --fields alias,enabled --format csv --noquotes --config $CFG; rm -f $CFG"
+        "set -eu; "
+        'DIR=$(mktemp -d /tmp/kcadm.XXXXXX); chmod 700 "$DIR"; '
+        'CFG="$DIR/kcadm.config"; K=/opt/keycloak/bin/kcadm.sh; '
+        'U="${KEYCLOAK_ADMIN:-$KC_BOOTSTRAP_ADMIN_USERNAME}"; '
+        'P="${KEYCLOAK_ADMIN_PASSWORD:-$KC_BOOTSTRAP_ADMIN_PASSWORD}"; '
+        'cleanup() { rm -rf "$DIR"; }; trap cleanup EXIT; '
+        'KC_CLI_PASSWORD="$P" "$K" config credentials --server http://localhost:8080 '
+        '--realm master --user "$U" --config "$CFG" >/dev/null 2>&1 '
+        "|| { echo LOGIN_FAILED; exit 0; }; "
+        '"$K" get identity-provider/instances -r "$1" --fields alias,enabled '
+        '--format csv --noquotes --config "$CFG"'
     )
-    r = ctx.kubectl("exec", "-n", ns, pod, "--", "sh", "-c", script, timeout=60)
+    r = ctx.kubectl(
+        "exec",
+        "-n",
+        ns,
+        pod,
+        "--",
+        "sh",
+        "-c",
+        script,
+        "kcadm",
+        realm,
+        timeout=60,
+    )
     if "LOGIN_FAILED" in (r.out or ""):
         raise CheckError("kcadm could not log in with the pod admin env")
     if not r.ok:
