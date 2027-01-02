@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -362,12 +362,58 @@ test('malformed override reload retains the previous good document; cold load re
     // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
     bad.policySets.default!.personaOverrides!.accounting!.tiers!.destructive!.servers = [];
     writeFileSync(file, JSON.stringify(bad));
-    utimesSync(file, new Date(), new Date(Date.now() + 2000));
     assert.equal(loader.get(), good);
     assert.equal(closed.get(), null, 'production failClosed mode refuses a malformed reload');
     // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
     assert.match(loader.error!, /invalid personaOverrides/);
     assert.equal(new ReloadableJson(file, validatePolicy).get(), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reload sees a rewrite that keeps the same mtime', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gateway-policy-mtime-'));
+  const file = join(dir, 'policy.json');
+  const stamp = new Date('2026-01-01T00:00:00.000Z');
+  const writeSameMtime = (body: string) => {
+    writeFileSync(file, body);
+    utimesSync(file, stamp, stamp);
+  };
+  try {
+    writeSameMtime(JSON.stringify(overridePolicy()));
+    const loader = new ReloadableJson(file, validatePolicy, 0);
+    const closed = new ReloadableJson(file, validatePolicy, 0, Date.now, true);
+    const first = loader.get();
+    assert.ok(first);
+    assert.ok(closed.get());
+    const firstMtime = statSync(file).mtimeMs;
+
+    const next = overridePolicy();
+    // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
+    next.policySets.default!.personaOverrides!.accounting!.tiers!.destructive!.decision = 'deny';
+    writeSameMtime(JSON.stringify(next));
+    assert.equal(statSync(file).mtimeMs, firstMtime);
+    const reloaded = loader.get();
+    assert.ok(reloaded);
+    assert.notEqual(reloaded, first);
+    assert.equal(
+      // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
+      reloaded.policySets.default!.personaOverrides!.accounting!.tiers!.destructive!.decision,
+      'deny',
+    );
+
+    writeSameMtime('{');
+    assert.equal(statSync(file).mtimeMs, firstMtime);
+    assert.equal(
+      closed.get(),
+      null,
+      'failClosed mode refuses invalid JSON that shares the previous mtime',
+    );
+
+    writeSameMtime(JSON.stringify(overridePolicy()));
+    assert.equal(statSync(file).mtimeMs, firstMtime);
+    assert.ok(closed.get(), 'failClosed mode recovers after a same-mtime repair');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
