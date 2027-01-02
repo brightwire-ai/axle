@@ -155,23 +155,23 @@ python3 tools/assistant/register-chat-pipe.py \
 
 ## Model subscriptions, primary models, and failover
 
-Hub Chat itself holds no direct model provider connections (`ENABLE_OPENAI_API=false`, `ENABLE_OLLAMA_API=false`, `ENABLE_DIRECT_CONNECTIONS=false`). Every Hub Chat turn is picked up by `axle-assistant` running as `axle-runtime` on the hub admin workstation ([hub-admin-kit-install.md](hub-admin-kit-install.md)) and executed using that runtime's connected AI model subscriptions.
+Hub Chat itself holds no direct model provider connections (`ENABLE_OPENAI_API=false`, `ENABLE_OLLAMA_API=false`, `ENABLE_DIRECT_CONNECTIONS=false`). Every Hub Chat turn is picked up by `axle-assistant` on the hub admin workstation ([hub-admin-kit-install.md](hub-admin-kit-install.md)) and executed using that workstation's connected AI model subscriptions.
 
 ### Primary workflow: Hub Pulse `/models#hub-assistant` (zero terminal)
 
 Use **Hub Pulse `/models#hub-assistant`** as the primary, zero-terminal surface to connect subscriptions, select primary models, and manage failover order for the Hub Admin Assistant (`hub-assistant`). Hub Pulse `/models` unifies **Hub Admin Assistant (`hub-assistant`)**, **Hub Agents (`hub`)**, and **Spokes** in one page, while Hub Pulse `/assistant` embeds Hub Chat alongside a compact live subscription summary bar (active primary subscription, model, failover order, and any active cooldown) linking directly to `/models#hub-assistant`.
 
 - **Access control:** Only signed-in hub-realm **`hub-admin`** users can start or cancel sign-in directives, submit a one-time confirmation code, save a primary model, save failover order, refresh, clear cooldowns, or sign out. Viewers see read-only status with no account emails and no action buttons.
-- **Prerequisites:** `axle-assistant.service` is running on the Hub Admin VM with its responder client-credentials secret loaded ([hub-admin-kit-install.md](hub-admin-kit-install.md)), so its `model-auth` pull worker polls Control API over outbound HTTPS via `mcp-axle`.
+- **Prerequisites:** the `axle-assistant` poller from [hub-admin-kit-install.md](hub-admin-kit-install.md) is running on the hub admin workstation, with its responder client-credentials secret loaded, so its `model-auth` pull worker polls Control API over outbound HTTPS via `mcp-axle`. A Hub Admin VM path is outside this repository.
 
 1. **Connect subscriptions:** Open `https://<pulse-origin>/models#hub-assistant` and click **Sign in** on each harness you want enabled:
    - **Cursor Agent** (`cursor/cursor-browser-link`, `browser-link` flow): Open the clickable `https://cursor.com/...` verification link shown in the dialog and complete sign-in in your browser; `axle-assistant` polls to completion and reports `ok`.
    - **Claude Code** (`claude/claude-code-oauth`, `code-paste` flow — only with an approved customer entitlement): Open the clickable `https://claude.ai/...` verification link, copy the one-time confirmation code displayed on the callback page, and paste it into the Hub Pulse dialog. Control API holds the code only in an ephemeral single-read slot (TTL <= 180 s, never logged or audited); `axle-assistant` consumes it once and completes login.
    - **OpenAI Codex** (`openai/openai-device-code`, `device-code` flow): Open the verification URL (`openai.com` / `chatgpt.com`), enter the displayed user code, and wait for state to transition to `ok`.
    - **Google Antigravity** (`antigravity/antigravity-oauth`, `code-paste` flow — single-admin hubs only): Open the clickable `https://accounts.google.com/...` verification link, copy the confirmation code, and paste it into the Hub Pulse dialog. Do not pool an individual Antigravity subscription across multiple hub admins (Google Antigravity Additional Terms §6(c)); multi-admin hubs must configure `agy` with `{"modelProvider": "gemini"}` + `GEMINI_API_KEY` or an approved Enterprise license.
-2. **Choose primary model per subscription:** Once a subscription reaches `ok`, `axle-assistant` reports available models for that CLI (with safe curated fallbacks when a CLI has no list subcommand). Pick the desired model in that row's **Primary model** dropdown and click **Save** (`POST /api/tenants/hub-assistant/model-auth/default-model/save`). `axle-assistant` applies `--model <id>` dynamically on the next turn without editing VM config or restarting the service.
+2. **Choose primary model per subscription:** Once a subscription reaches `ok`, `axle-assistant` reports available models for that CLI (with safe curated fallbacks when a CLI has no list subcommand). Pick the desired model in that row's **Primary model** dropdown and click **Save** (`POST /api/tenants/hub-assistant/model-auth/default-model/save`). `axle-assistant` applies `--model <id>` dynamically on the next turn without editing workstation config or restarting the poller.
 3. **Order and save failover priority:** Use **Up / Down** to order connected subscriptions (for example, `Claude Code` -> `Cursor Agent` -> `Codex` -> `Google Antigravity`) and click **Save failover order** (`PUT /api/tenants/hub-assistant/model-auth/failover`). When `#1` enters a quota/429 cooldown, `axle-assistant` fails over automatically to `#2` on the next turn while `/models#hub-assistant` and `/assistant` display the live cooldown countdown. Use **Refresh**, **Clear cooldown**, or **Sign out** on any row as needed.
-4. **Token safety:** OAuth access and refresh tokens remain strictly inside `/home/axle-runtime` on the Hub Admin VM and never enter Control API, PostgreSQL, or Pulse. Verification URLs are restricted to the Control API host allowlist (`cursor.com`, `claude.ai`, `anthropic.com`, `openai.com`, `chatgpt.com`, `accounts.google.com`).
+4. **Token safety:** OAuth access and refresh tokens remain on the hub admin workstation, in the deployment user's store described by the kit install, and never enter Control API, PostgreSQL, or Pulse. Verification URLs are restricted to the Control API host allowlist (`cursor.com`, `claude.ai`, `anthropic.com`, `openai.com`, `chatgpt.com`, `accounts.google.com`).
 
 ### Hub gateway and spoke gateways
 
@@ -181,7 +181,7 @@ If the chosen gateway has no working sign-in for that provider, Save is refused.
 
 ### CLI fallback and troubleshooting reference
 
-If Hub Pulse is unreachable, a subscription sign-in directive stalls, or you need to inspect the runtime directly on the Hub Admin VM (`tart exec -it <vm> bash -l`), check the poller service first and fall back to signing in strictly as `axle-runtime`:
+If Hub Pulse is unreachable or a subscription sign-in directive stalls, check the workstation poller first, using the enable and log commands in [hub-admin-kit-install.md](hub-admin-kit-install.md). The Hub Admin VM commands below are the external VM path; that VM tooling is not in this repository:
 
 ```bash
 # Check poller health and model-auth pull worker logs (never prints tokens or codes)
@@ -195,7 +195,7 @@ sudo -u axle-runtime -H claude auth login --claudeai   # approved customer entit
 sudo -u axle-runtime -H agy acp --login                # single-admin hub only
 ```
 
-For full VM commissioning, Axle MCP OAuth sign-in as the dedicated assistant account, and the opt-in Keycloak `deviceFlow: true` setting for future CLI MCP clients, see [hub-admin-kit-install.md](hub-admin-kit-install.md).
+For workstation commissioning, Axle MCP OAuth sign-in, and the opt-in Keycloak `deviceFlow: true` setting for future CLI MCP clients, see [hub-admin-kit-install.md](hub-admin-kit-install.md). VM commissioning tooling is not in this repository.
 
 ## Optional: chatting with in-cluster Hub Agents
 
@@ -275,13 +275,13 @@ Both flags default to `false`. Enable them in one fleet PR:
 
 ## Optional: opt-in resumable Codex sessions for saved chats
 
-By default, Hub Chat turns run through `axle-assistant` with `codex exec --ephemeral` and bounded history replay (up to 20 prior messages, 32,000 total characters, 8,000 characters per message). Operators who want long saved Open WebUI chats to preserve Codex context and scratch workspace state past the 20-message carryover window can opt into durable resumable Codex sessions on the Hub Admin VM (`tools/axle-assistant/guides/codex.md#opt-in-resumable-sessions-for-saved-hub-chat-turns`).
+By default, Hub Chat turns run through `axle-assistant` with `codex exec --ephemeral` and bounded history replay (up to 20 prior messages, 32,000 total characters, 8,000 characters per message). Operators who want long saved Open WebUI chats to preserve Codex context and scratch workspace state past the 20-message carryover window can opt into durable resumable Codex sessions on the hub admin workstation (`tools/axle-assistant/guides/codex.md#opt-in-resumable-sessions-for-saved-hub-chat-turns`).
 
 This mode is **disabled by default** (`codexResumableSessions.enabled: false`). Claude Code resumable session support is tracked separately after Codex validation.
 
 ### Enable on the responder (`axle-assistant`)
 
-In the responder's `config.json` on the Hub Admin VM, add:
+In the responder's `config.json` on the hub admin workstation, add:
 
 ```json
 "codexResumableSessions": {
@@ -292,7 +292,7 @@ In the responder's `config.json` on the Hub Admin VM, add:
 }
 ```
 
-Then restart `axle-assistant.service`. No Hub Chat chart or Control API database schema changes are required.
+Then restart the workstation poller with the command in [hub-admin-kit-install.md](hub-admin-kit-install.md). No Hub Chat chart or Control API database schema changes are required.
 
 ### Retention, isolation, and security invariants
 
@@ -313,7 +313,7 @@ Without changing Codex execution or approval policy and without turning the Open
 
 ## Rollback
 
-- **Disable opt-in resumable Codex sessions (keep Hub Chat running):** Set `"codexResumableSessions": false` (or remove the block) in `axle-assistant` `config.json` and restart `axle-assistant.service`. Turns immediately revert to `codex exec --ephemeral` with bounded replay; optionally delete `<storeDir>` on the Hub Admin VM to purge local thread caches without affecting Open WebUI saved chats.
+- **Disable opt-in resumable Codex sessions (keep Hub Chat running):** Set `"codexResumableSessions": false` (or remove the block) in `axle-assistant` `config.json` and restart the workstation poller. Turns immediately revert to `codex exec --ephemeral` with bounded replay; optionally delete `<storeDir>` on the workstation to purge local thread caches without affecting Open WebUI saved chats.
 
 - **Disable Hub Agents only (keep Hub Admin Assistant running):** Set `assistantQueue.doors.openwebui.hubAgents.enabled: false` in `hub/values.yaml`, `sidecar.hubChat.enabled: false` in `hub/agents-values.yaml`, and (when using `hub.pipes`) `hub.pipes.hubAgents.enabled: false` in `bootstrap/values/hub-chat.yaml`, then sync (`hub.pipes.hubAgents.prune` defaults to `true` so the PostSync Job automatically hides `hub_agents.*`). If managing Pipes manually, run `register-chat-pipe.py --kubeconfig <kubeconfig> --namespace hub --prune-hub-agents --apply`.
 - **Stop new turns immediately (keep Hub Chat running):** Set `assistantQueue.doors.openwebui.enabled: false` in the hub values and sync `hub`. Control API removes the ingress `NetworkPolicy` and answers `404` on turn creation.

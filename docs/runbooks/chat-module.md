@@ -31,7 +31,7 @@ picker offers two kinds of entries side by side:
    edge rule is untouched.
    The server lists `GET /v1/models` as `openclaw`, `openclaw/default` and one
    `openclaw/<agentId>` per roster agent (`agents.local.json5` entries; there is no
-   per-agent exposure switch in OpenClaw 2026.10.35) and runs `POST /v1/chat/completions`
+   per-agent exposure switch in OpenClaw 2026.10.35; `openclaw@2026.10.35` `loadAgentModelIds` lists every roster id) and runs `POST /v1/chat/completions`
    with the same bearer token as every other gateway client (`gateway.auth`, token
    mode). `tools/migrate/test-spoke.sh` uses this endpoint for the recall test.
 2. **module-open-webui** `agents.enabled: true` (the module entry's `values` in
@@ -55,7 +55,7 @@ picker offers two kinds of entries side by side:
    `client tool name conflict: ask_user` in the gateway log and `invalid tool
    configuration` in Chat (live finding 2026-09-21; direct `curl` without a
    `session_id` did not reproduce it because builtin tools are session-bound). OpenClaw
-   2026.10.35 has no option to ignore client tools and Open WebUI has no per-connection
+   2026.10.35 has no option to ignore client tools (`openclaw@2026.10.35` throws `client tool name conflict` with no config gate) and Open WebUI has no per-connection
    switch, so the module sets the global default model params
    (`openWebui.defaultModelParams` -> `DEFAULT_MODEL_PARAMS`, default
    `{function_calling: legacy}`): no `tools` array leaves Open WebUI for any model, raw

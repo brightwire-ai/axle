@@ -192,7 +192,7 @@ A customer fleet (generated from `fleet-template/`, plan unit A16) keeps one sou
 
 `versions.yaml` `packs.<name>` records the pack version the fleet has adopted. The digest each spoke runs stays on that spoke's `pack.image`. The Control API reads `roster.yaml` `canary` as the spoke where a pack pin lands first (`services/control-api/src/config.js`). The operations guide names Brightwire Cloud's canary `tenant-a` ([ADR-007](../adr/ADR-007-demo-spoke-is-the-canary.md), [glossary](../glossary.md)). This repo does not contain the fleet file, so the live name is whatever `roster.yaml` says.
 
-New gateway, sidecar, and pulse digests land on that canary first, soak, then move spoke by spoke. A pack follows the same shape from `packs/`: merge, signed image, then a fleet pull request on `pack.image`. The canary soaks the tenant pack composed for `tenant-a`, not a raw `spoke-base` pin.
+New gateway, sidecar, and pulse digests land on that canary first, soak, then move spoke by spoke. A pack follows the same shape from `packs/` once a signed image exists: merge, signed image, then a fleet pull request on `pack.image`. Signed generic pack OCI publication from this repository's release workflow is still pending. The canary soaks the tenant pack composed for `tenant-a`, not a raw `spoke-base` pin.
 
 `charts/axle-platform` rejects an image reference that is not `@sha256:` plus 64 hex characters (`templates/admission/vap-image-digest.yaml`). Spoke and module charts fail the render on the same pattern, so a bad pin is caught before Argo applies it. With `admission.imageDigest.allowedRegistries` set, the same policy also rejects an image whose reference does not start with one of those `host[/path]` prefixes; empty (the default) admits any host.
 
