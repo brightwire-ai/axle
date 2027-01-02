@@ -452,3 +452,34 @@ publishRunner:
       - 192.168.0.0/16
       - 169.254.0.0/16
       - 100.64.0.0/10
+
+# Opt-in default-deny NetworkPolicies for the external-secrets namespace
+# (the External Secrets operator). Off by default so existing renders stay
+# unchanged. Enable on a testbed first: confirm ExternalSecrets stay Ready
+# and refresh, and that webhook admission still works. apiServerCidrs is
+# required when enabled. secretStoreCidrs lists private endpoint CIDRs
+# (on Azure, Key Vault private endpoints) on TCP 443.
+externalSecretsNetwork:
+  enabled: false
+  namespace: external-secrets
+  apiServerCidrs: []
+  apiServerPorts:
+    - 443
+    - 6443
+  dnsResolverIps: []
+  secretStoreCidrs: []
+  webhookPort: 10250
+  healthPort: 8081
+  metricsPort: 8080
+  # GKE Workload Identity metadata server. Used when cloud.provider is not azure
+  # and metadataCidrs is empty.
+  metadataCidrs: []
+  metadataPorts:
+    - 80
+    - 988
+  internetExceptCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+    - 100.64.0.0/10

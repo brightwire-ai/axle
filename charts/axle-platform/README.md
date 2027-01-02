@@ -54,6 +54,28 @@ pod (`edge.healthCheckCidrs` in the spoke values, set from the fleet repo).
 A platform service exposed on the edge lists the same ranges under
 `from: [{cidrs: [...]}]`.
 
+### External Secrets namespace network (opt-in)
+
+`externalSecretsNetwork.enabled: true` (default `false`) renders default-deny
+ingress and egress in the `external-secrets` namespace, then explicit allows
+for DNS, the Kubernetes API server (`apiServerCidrs`, required when enabled),
+cloud secret-store HTTPS (public `:443` excluding private ranges, plus
+`secretStoreCidrs` for private endpoints such as Azure Key Vault), same-namespace
+traffic among the controller, webhook, and cert-controller, and webhook
+admission on `webhookPort` (default `10250`) from the API server CIDRs. On GCP
+the controller also reaches the Workload Identity metadata server. Existing
+renders stay unchanged while the flag is off.
+
+Enable on a testbed before any other fleet:
+
+1. Set `externalSecretsNetwork.enabled: true` and the cluster
+   `apiServerCidrs` (and `secretStoreCidrs` when the vault uses a private
+   endpoint).
+2. Confirm every ExternalSecret stays Ready and continues to refresh.
+3. Confirm webhook admission still accepts ExternalSecret and SecretStore
+   objects.
+4. Leave the flag off on fleets that have not completed that check.
+
 ### Shared edge (Gateway API)
 
 `edge.enabled: true` renders `Gateway/<edge.name>` in `edge.namespace`
@@ -101,7 +123,9 @@ OIDC clients keep their public issuer URL. Restart CoreDNS after a change
 `hub` also carry `axle.dev/edge=true` so their HTTPRoutes may attach to the
 shared Gateway. `argocd` is listed
 with `create: false` because Argo CD manages its own namespace; flip it in the
-fleet values if you want this chart to own it.
+fleet values if you want this chart to own it. The `external-secrets`
+namespace can take an opt-in default-deny NetworkPolicy baseline
+(`externalSecretsNetwork`, default off).
 
 ### Publish runner (opt-in, Azure VNet-attached content publishing)
 
