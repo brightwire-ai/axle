@@ -39,6 +39,9 @@ assert cfg['PULSE_ADMIN_GROUP']=='pulse-admins',cfg
 assert 'PULSE_SESSION_IDLE_SECONDS' not in cfg, cfg
 assert 'PULSE_SESSION_MAX_SECONDS' not in cfg, cfg
 PY
+if render --set tenant.slug=sample --set pulse.enabled=true --set pulse.config.sessionIdleSeconds=3600 > "$out" 2>&1; then
+  fail "spoke pulse.config.sessionIdleSeconds must fail render"
+fi
 
 # checksum/config hashes the rendered pulse-config data: a hostname change (or anything else envFrom reads) must
 # roll the pod, while a re-render with the same values keeps it.

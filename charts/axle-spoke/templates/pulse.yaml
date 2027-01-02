@@ -478,7 +478,10 @@ PULSE_ADMIN_GROUP: {{ $pu.config.adminGroup | quote }}
 PULSE_VIEWER_GROUP: {{ $pu.config.viewerGroup | quote }}
 {{- $idleSet := and (hasKey $pu.config "sessionIdleSeconds") (not (kindIs "invalid" $pu.config.sessionIdleSeconds)) }}
 {{- $maxSet := and (hasKey $pu.config "sessionMaxSeconds") (not (kindIs "invalid" $pu.config.sessionMaxSeconds)) }}
-{{- if or (eq $pu.profile "hub") $idleSet $maxSet }}
+{{- if and (ne $pu.profile "hub") (or $idleSet $maxSet) }}
+{{- fail "pulse.config.sessionIdleSeconds and sessionMaxSeconds apply only to the hub Pulse profile" }}
+{{- end }}
+{{- if eq $pu.profile "hub" }}
 {{- $sessionIdle := 43200 }}
 {{- if $idleSet }}
 {{- $sessionIdle = int $pu.config.sessionIdleSeconds }}

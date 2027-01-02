@@ -40,7 +40,23 @@ afterEach(() => {
   container = null;
 });
 
-describe('TodayLive refresh failures', () => {
+describe('TodayLive refresh', () => {
+  it('updates the rendered model after a successful refresh', async () => {
+    loadTodayFromApi.mockResolvedValue({ now: 2 });
+    await act(async () => {
+      root?.render(createElement(TodayLive, { model: initial }));
+    });
+    expect(container?.textContent).toContain('today-1');
+    const button = container?.querySelector('button');
+    expect(button).not.toBeNull();
+    await act(async () => {
+      button?.click();
+      await Promise.resolve();
+    });
+    expect(container?.textContent).toContain('today-2');
+    expect(container?.textContent).not.toContain('today-1');
+  });
+
   it('keeps the current model when a refresh rejects', async () => {
     const rejections: unknown[] = [];
     const onReject = (event: PromiseRejectionEvent) => {
@@ -54,6 +70,33 @@ describe('TodayLive refresh failures', () => {
         root?.render(createElement(TodayLive, { model: initial }));
       });
       expect(container?.textContent).toContain('today-1');
+      const button = container?.querySelector('button');
+      expect(button).not.toBeNull();
+      await act(async () => {
+        button?.click();
+        await Promise.resolve();
+      });
+      expect(container?.textContent).toContain('today-1');
+      expect(rejections).toEqual([]);
+    } finally {
+      window.removeEventListener('unhandledrejection', onReject);
+    }
+  });
+
+  it('keeps the current model when the refresh callback throws before returning a promise', async () => {
+    const rejections: unknown[] = [];
+    const onReject = (event: PromiseRejectionEvent) => {
+      rejections.push(event.reason);
+      event.preventDefault();
+    };
+    window.addEventListener('unhandledrejection', onReject);
+    loadTodayFromApi.mockImplementation(() => {
+      throw new Error('sync refresh failed');
+    });
+    try {
+      await act(async () => {
+        root?.render(createElement(TodayLive, { model: initial }));
+      });
       const button = container?.querySelector('button');
       expect(button).not.toBeNull();
       await act(async () => {
