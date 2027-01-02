@@ -552,7 +552,7 @@ test('same persona cannot reuse an artifact handle from another conversation', a
   }
 });
 
-test('legacy artifact without a conversation id falls back to persona match', async () => {
+test('artifact without a conversation id is refused', async () => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-legacy-'));
   const outDir = path.join(root, 'media', 'outbound', 'axle-artifacts');
   await fsp.mkdir(outDir, { recursive: true });
@@ -572,27 +572,30 @@ test('legacy artifact without a conversation id falls back to persona match', as
     deck,
   );
   try {
-    const staged = await plugin.stageSource(
-      { artifact: `axle-artifact:${id}` },
-      {
-        stateDir: root,
-        agentId: 'main',
-        conversationId: 'agent:main:mattermost:channel:town-square',
-      },
-    );
-    assert.equal(staged.kind, 'artifact');
     await assert.rejects(
       () =>
         plugin.stageSource(
           { artifact: `axle-artifact:${id}` },
           {
             stateDir: root,
-            agentId: 'reviewer',
+            agentId: 'main',
             conversationId: 'agent:main:mattermost:channel:town-square',
           },
         ),
-      /persona|conversation|belong/i,
+      /conversation|belong|available/i,
     );
+    const tool = plugin.createTool(
+      { agentId: 'main', sessionKey: 'agent:main:mattermost:channel:town-square' },
+      ['main'],
+      { stateDir: root },
+    );
+    const result = await tool.execute('call-legacy', {
+      artifact: `axle-artifact:${id}`,
+      slide: 2,
+    });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /conversation|available/i);
+    assert.equal(result.content[0].text.includes(root), false);
   } finally {
     await fsp.rm(root, { recursive: true, force: true });
   }
@@ -659,6 +662,84 @@ test('unknown filesystem errors return a generic message without a local path', 
     assert.equal(known.isError, true);
     assert.match(known.content[0].text, /artifact must be an axle-artifact handle/);
   } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('artifact-outbox handle is scoped to the publishing conversation', async () => {
+  const outbox = require('../../artifact-outbox/dist/index.js');
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-e2e-'));
+  const state = path.join(root, 'state');
+  const workspace = path.join(root, 'workspace', 'main');
+  await fsp.mkdir(path.join(state, 'media', 'outbound'), { recursive: true });
+  await fsp.mkdir(workspace, { recursive: true });
+  const deckPath = path.join(workspace, 'deck.pptx');
+  await fsp.writeFile(deckPath, syntheticDeck());
+  const overlay = path.join(root, 'agents.local.json5');
+  await fsp.writeFile(
+    overlay,
+    `{ entries: { main: { workspace: ${JSON.stringify(workspace)} } } }\n`,
+  );
+  outbox._setOverlayForTests(overlay);
+  const prev = process.env.OPENCLAW_STATE_DIR;
+  process.env.OPENCLAW_STATE_DIR = state;
+  const tools = {};
+  const hooks = [];
+  outbox.register({
+    pluginConfig: { enabled: true },
+    registerTool(tool) {
+      tools[tool.name] = tool;
+    },
+    on(event, fn) {
+      hooks.push({ event, fn });
+    },
+  });
+  const convA = 'agent:main:mattermost:channel:town-square';
+  const convB = 'agent:main:mattermost:channel:other-room';
+  try {
+    const hook = hooks.find((item) => item.event === 'before_tool_call');
+    await hook.fn(
+      { toolName: 'artifact_publish', toolCallId: 'pub-a', params: { path: deckPath } },
+      { agentId: 'main', workspaceDir: workspace, sessionKey: convA },
+    );
+    const published = JSON.parse(
+      (await tools.artifact_publish.execute('pub-a', { path: deckPath, name: 'deck.pptx' }))
+        .content[0].text,
+    );
+    const id = published.handle.slice('axle-artifact:'.length);
+    const record = JSON.parse(
+      await fsp.readFile(
+        path.join(state, 'media', 'outbound', 'axle-artifacts', `${id}.json`),
+        'utf8',
+      ),
+    );
+    assert.equal(record.conversationId, convA);
+
+    const same = plugin.createTool({ agentId: 'main', sessionKey: convA }, ['main'], {
+      stateDir: state,
+    });
+    const accepted = await same.execute('dup-a', {
+      artifact: published.handle,
+      slide: 2,
+      copies: 1,
+    });
+    assert.equal(accepted.isError, undefined);
+
+    const other = plugin.createTool({ agentId: 'main', sessionKey: convB }, ['main'], {
+      stateDir: state,
+    });
+    const refused = await other.execute('dup-b', {
+      artifact: published.handle,
+      slide: 2,
+      copies: 1,
+    });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /conversation|available/i);
+    assert.equal(refused.content[0].text.includes(state), false);
+  } finally {
+    outbox._setOverlayForTests(null);
+    if (prev === undefined) delete process.env.OPENCLAW_STATE_DIR;
+    else process.env.OPENCLAW_STATE_DIR = prev;
     await fsp.rm(root, { recursive: true, force: true });
   }
 });

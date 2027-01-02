@@ -153,14 +153,9 @@ async function readRegularFile(filePath, maxBytes) {
 }
 
 function artifactBelongsToCaller(record, opts = {}) {
-  const agentId = typeof opts.agentId === 'string' ? opts.agentId.trim() : '';
   const conversationId = typeof opts.conversationId === 'string' ? opts.conversationId.trim() : '';
-  const recordAgent = typeof record.agentId === 'string' ? record.agentId.trim() : '';
   const recordConv = typeof record.conversationId === 'string' ? record.conversationId.trim() : '';
-  if (recordConv) {
-    return Boolean(conversationId && conversationId === recordConv);
-  }
-  return Boolean(agentId && recordAgent && agentId === recordAgent);
+  return Boolean(recordConv && conversationId && conversationId === recordConv);
 }
 
 function publicErrorText(err) {
@@ -196,7 +191,7 @@ async function resolveArtifact(stateDir, handle, opts = {}) {
     fail('artifact handle is unknown or expired');
   }
   if (!artifactBelongsToCaller(record, opts)) {
-    fail('artifact handle does not belong to the calling persona or conversation');
+    fail('artifact handle is not available for this conversation');
   }
   const filePath = path.join(realDir, `${id}.pptx`);
   let realFile;
