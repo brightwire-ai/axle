@@ -1104,7 +1104,7 @@ files:
   - path: skills/gmail-drafting/SKILL.md
     sha256: 13434c762277efb10b3060a09ad2d1ba1834a77b018b6ab02e2280b926a09c20
   - path: skills/hub-ticket/SKILL.md
-    sha256: e0a72fbf722a6408dcc5b9bb62862adec00a0bc5274b50b200acafa3c394cc56
+    sha256: 2e662c089fc139e88a6a4e01239d59223a34aab38d5f6f625fb96c6aa68c69cb
   - path: skills/hub-web/SKILL.md
     sha256: 8b5368c10d9c0e82e1dea6d6fdf0bba8233119bd8b45cc9096200987bc248127
   - path: skills/human-gate/SKILL.md

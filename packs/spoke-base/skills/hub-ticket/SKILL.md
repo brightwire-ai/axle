@@ -13,7 +13,7 @@ metadata:
   owner: axle-platform
   version: 1.1.1
   verification: fixtures/hub-ticket.eval.yaml
-  origin: "Casey 2026-10-26: one escalation path. Sub agents tell the spoke main agent first; main files, after a dedupe; a red outage or an unavailable main is the only direct file, tagged to main. 1.0.1 a platform repository read or issue uses /hub-repo and /hub-issue; a /source 403 is not a ticket to widen that allowlist. 1.0.2 /hub-issue takes no issue number, and /hub-issue/<number> returns 404. 1.1.0 (hub ticket loop) the owning spoke comments on and follows its own ticket; hub-repo comment and label writes; re-verify a capability before saying it is missing. 1.1.1 control_api_request JSON is in the text content; details is metadata only."
+  origin: "the hub admin 2026-10-26: one escalation path. Sub agents tell the spoke main agent first; main files, after a dedupe; a red outage or an unavailable main is the only direct file, tagged to main. 1.0.1 a platform repository read or issue uses /hub-repo and /hub-issue; a /source 403 is not a ticket to widen that allowlist. 1.0.2 /hub-issue takes no issue number, and /hub-issue/<number> returns 404. 1.1.0 (hub ticket loop) the owning spoke comments on and follows its own ticket; hub-repo comment and label writes; re-verify a capability before saying it is missing. 1.1.1 control_api_request JSON is in the text content; details is metadata only."
 ---
 
 # Hub ticket

@@ -19,3 +19,9 @@ test('control-api docs say the JSON body is in the text content and details is m
   }
   assert.match(manifest.description, /Tokens never appear in tool output/);
 });
+
+test('hub-ticket origin line uses a role, not a personal name', () => {
+  const origin = hubTicket.split('\n').find((line) => line.trimStart().startsWith('origin:'));
+  assert.ok(origin, 'hub-ticket SKILL.md has an origin line');
+  assert.match(origin, /the hub admin 2026-10-26: one escalation path/);
+});
