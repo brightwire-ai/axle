@@ -190,6 +190,13 @@ describe('channel reply lookup with root_message_id', () => {
       }
       const root = /\/messages\/([^/]+)$/.exec(path);
       if (root) return root[1] === 'R' ? json(ROOT) : notFound();
+      if (url.includes('/filesFolder')) {
+        return json({
+          id: 'folder-channel',
+          webUrl: 'https://contoso.sharepoint.com/sites/Corp/Shared Documents/General',
+          parentReference: { driveId: 'drive-docx', id: 'root-docx' },
+        });
+      }
       if (/\/sites\/[^/]+:\//.test(url)) return json({ id: 'site-docx' });
       if (url.includes('/sites/') && url.includes('/drives')) {
         return json({
@@ -205,7 +212,19 @@ describe('channel reply lookup with root_message_id', () => {
       if (item) {
         const file = FILES[decodeURIComponent(item[1] ?? '')];
         if (!file) return notFound();
-        return json({ id: file.itemId, name: file.name, size: file.bytes.length, file: {} });
+        return json({
+          id: file.itemId,
+          name: file.name,
+          size: file.bytes.length,
+          file: {},
+          parentReference: { driveId: 'drive-docx', id: 'folder-channel' },
+        });
+      }
+      if (/\/items\/[^/]+$/.test(path) && !path.endsWith('/content')) {
+        return json({
+          id: path.split('/').pop(),
+          parentReference: { driveId: 'drive-docx', id: 'folder-channel' },
+        });
       }
       return json({});
     });

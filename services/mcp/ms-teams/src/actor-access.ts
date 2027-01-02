@@ -62,6 +62,16 @@ async function load(creds: TenantCreds, actor: string, acl: ActorAcl): Promise<C
   return entry;
 }
 
+/** True when actor ACL is on and this turn's user is an adminObjectId or a member of an adminTeamId. */
+export async function actorIsAdmin(creds: TenantCreds): Promise<boolean> {
+  const acl = creds.actorAcl;
+  if (!acl?.enabled || acl.error) return false;
+  const actor = (creds.actor ?? '').trim().toLowerCase();
+  if (!actor) return false;
+  const access = await load(creds, actor, acl);
+  return access.admin;
+}
+
 export async function listTeamsForActor(creds: TenantCreds): Promise<TeamRef[]> {
   const acl = creds.actorAcl;
   if (!acl?.enabled) {
