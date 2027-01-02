@@ -269,6 +269,7 @@ async function publishFile(opts) {
     name: displayName(opts.displayName, realFile),
     mime: MIME[ext],
     agentId: opts.agentId,
+    conversationId: typeof opts.conversationId === "string" ? opts.conversationId.trim() : "",
     width: dim ? dim.width : null,
     height: dim ? dim.height : null,
     createdAt: opts.now || Date.now(),
@@ -287,6 +288,7 @@ async function publishBytes(opts) {
     name: displayName(opts.displayName, `file${ext}`),
     mime: MIME[ext],
     agentId: opts.agentId,
+    conversationId: typeof opts.conversationId === "string" ? opts.conversationId.trim() : "",
     width: opts.width ?? null,
     height: opts.height ?? null,
     createdAt: opts.now || Date.now(),
@@ -460,6 +462,7 @@ async function officeFromHandle(opts) {
   return publishBytes({
     stateDir: opts.stateDir,
     agentId: opts.agentId,
+    conversationId: opts.conversationId,
     bytes: packed,
     ext: `.${format}`,
     displayName: opts.displayName || `image.${format}`,

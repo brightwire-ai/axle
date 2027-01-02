@@ -49,6 +49,14 @@ async function loadRoster() {
   }
 }
 
+function conversationFrom(ctx) {
+  const c = ctx && typeof ctx === "object" ? ctx : {};
+  // Pinned OpenClaw 2026.10.35 tool and before_tool_call contexts carry
+  // sessionKey and sessionId. The pptx tool compares the same order.
+  const raw = c.conversationId || c.sessionKey || c.sessionId || "";
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
 function callerFrom(event, ctx) {
   const ev = event && typeof event === "object" ? event : {};
   const c = ctx && typeof ctx === "object" ? ctx : {};
@@ -57,6 +65,7 @@ function callerFrom(event, ctx) {
   return {
     agentId: typeof agentId === "string" ? agentId : "",
     workspaceDir: typeof workspaceDir === "string" ? workspaceDir : "",
+    conversationId: conversationFrom(c),
   };
 }
 
@@ -128,6 +137,7 @@ function createBeforeToolCallHandler() {
         stateDir: stateDir(),
         now: Date.now(),
         agentId: who.agentId,
+        conversationId: who.conversationId,
         workspaceDir,
         workspaces: roster.workspaces,
         rosterIds: roster.rosterIds,
@@ -153,6 +163,7 @@ async function executePublish(toolCallId, params) {
       sourcePath: p.path,
       displayName: p.name,
       agentId: who.agentId,
+      conversationId: who.conversationId,
       workspaceDir: await resolveWorkspaceDir(who, roster.workspaces),
       workspaces: roster.workspaces,
       rosterIds: roster.rosterIds,
@@ -178,6 +189,7 @@ async function executeOffice(toolCallId, params) {
       handle: p.artifact,
       displayName: p.name,
       agentId: who.agentId,
+      conversationId: who.conversationId,
       stateDir: stateDir(),
     });
     console.log(JSON.stringify({ audit: "artifact-outbox", op: "office", ok: true, agentId: who.agentId, bytes: packed.size }));

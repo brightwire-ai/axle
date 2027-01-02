@@ -858,3 +858,73 @@ test('an MCP-prefixed SharePoint tool name still gets the handle resolved', asyn
     fs.rmSync(env.root, { recursive: true, force: true });
   }
 });
+
+test('publish records the caller session key as the handle conversation id', async () => {
+  const env = tree();
+  const overlay = path.join(env.root, 'agents.local.json5');
+  fs.writeFileSync(
+    overlay,
+    `{ entries: { marketing: { workspace: ${JSON.stringify(env.marketing)} } } }\n`,
+  );
+  plugin._setOverlayForTests(overlay);
+  const prev = process.env.OPENCLAW_STATE_DIR;
+  process.env.OPENCLAW_STATE_DIR = env.state;
+  const tools = {};
+  const hooks = [];
+  plugin.register({
+    pluginConfig: { enabled: true },
+    registerTool(tool) {
+      tools[tool.name] = tool;
+    },
+    on(event, fn) {
+      hooks.push({ event, fn });
+    },
+  });
+  const sessionKey = 'agent:marketing:mattermost:channel:town-square';
+  try {
+    const hook = hooks.find((item) => item.event === 'before_tool_call');
+    await hook.fn(
+      { toolName: 'artifact_publish', toolCallId: 'conv-1', params: { path: env.tile } },
+      { agentId: 'marketing', workspaceDir: env.marketing, sessionKey },
+    );
+    const result = await tools.artifact_publish.execute('conv-1', { path: env.tile });
+    assert.equal(result.isError, undefined);
+    const published = JSON.parse(result.content[0].text);
+    const id = published.handle.slice('axle-artifact:'.length);
+    const record = JSON.parse(
+      fs.readFileSync(
+        path.join(env.state, 'media', 'outbound', 'axle-artifacts', `${id}.json`),
+        'utf8',
+      ),
+    );
+    assert.equal(record.conversationId, sessionKey);
+    assert.equal(JSON.stringify(published).includes(sessionKey), false);
+
+    await hook.fn(
+      { toolName: 'artifact_office_package', toolCallId: 'conv-2', params: {} },
+      { agentId: 'marketing', workspaceDir: env.marketing, sessionKey },
+    );
+    const packed = JSON.parse(
+      (
+        await tools.artifact_office_package.execute('conv-2', {
+          format: 'pptx',
+          artifact: published.handle,
+          name: 'Tile.pptx',
+        })
+      ).content[0].text,
+    );
+    const packedId = packed.handle.slice('axle-artifact:'.length);
+    const packedRecord = JSON.parse(
+      fs.readFileSync(
+        path.join(env.state, 'media', 'outbound', 'axle-artifacts', `${packedId}.json`),
+        'utf8',
+      ),
+    );
+    assert.equal(packedRecord.conversationId, sessionKey);
+  } finally {
+    plugin._setOverlayForTests(null);
+    if (prev === undefined) delete process.env.OPENCLAW_STATE_DIR;
+    else process.env.OPENCLAW_STATE_DIR = prev;
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+});
