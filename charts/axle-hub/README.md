@@ -192,9 +192,9 @@ Brokered users and the modules:
   addresses) adds users, add-only. If the address has no realm user yet,
   `ensure_group_members` in `templates/keycloak/realm-bootstrap-configmap.yaml`
   creates an enabled account with that email and no password
-  (`tests/test_realm_groups.sh` covers that create). The bootstrap comment says
-  the first brokered sign-in can then link the account; this chart test does not
-  cover that link. Removing a member is manual (Keycloak admin console).
+  (`tests/test_realm_groups.sh` covers that create). Whether the first brokered
+  sign-in links that account is unverified here. Removing a member is manual
+  (Keycloak admin console).
 - `trustEmail` marks the provider's e-mail verified. For `microsoft` that
   is the UPN, which the tenant can set only within its verified domains
   (a guest's is its `#EXT#` UPN). Graph `mail` is not used as the e-mail: a
