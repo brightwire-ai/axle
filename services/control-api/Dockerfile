@@ -1,5 +1,5 @@
 # Axle Control API. Node 24 LTS, non-root, read-only root filesystem friendly,
-# production dependencies only (pg, yaml). No tenant material, no credentials.
+# production dependencies only (pg, yaml, @mdx-js/mdx). No tenant material, no credentials.
 # Build from repository root: docker build -f services/control-api/Dockerfile .
 ARG NODE_IMAGE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 FROM ${NODE_IMAGE} AS deps

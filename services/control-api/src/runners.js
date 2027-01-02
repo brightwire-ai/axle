@@ -135,7 +135,7 @@ import { parseCardNotificationOrigin } from './runner-notifications.js';
 import { runnerCeilingUsd } from './runnerllm.js';
 import { SF_COUNTER_EVENTS } from './sf-counters.js';
 import { postEvidenceStatus } from './sf-evidence-status.js';
-import { assertSitePushBuilds } from './site-push-check.js';
+import { assertSitePushBuilds, sitePushMdxReports } from './site-push-check.js';
 import { parseSourcePaths } from './source.js';
 import { extractSources } from './sources.js';
 import {
@@ -3327,6 +3327,9 @@ export class Runners {
     // The builder's copy rules, before a runner exists: an import of a file the builder skips fails the dev
     // build while the push looks accepted (site-push-check.js).
     assertSitePushBuilds(body.task.ops);
+    for (const report of await sitePushMdxReports(body.task.ops)) {
+      log.warn('site preview MDX content check', report);
+    }
     let input = validateTenantRunnerInput(body, {
       slug,
       tenantPolicies: this.cfg.tenantPolicies || null,

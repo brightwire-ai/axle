@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "module-docs values",
+  "description": "Validates the docs builder MDX content-safety policy. Other keys stay open: the fleet loads spokes/<slug>/values.yaml unchanged.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "builder": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "mdxPolicy": {
+          "type": "string",
+          "enum": ["off", "audit", "require"],
+          "description": "MDX content-safety check. audit logs findings and still builds; require fails the build; off skips the check. Default audit."
+        }
+      }
+    }
+  }
+}

@@ -12,7 +12,7 @@ FROM ${NODE_IMAGE} AS test
 WORKDIR /app
 COPY --from=deps /app/kit/node_modules /app/kit/node_modules
 COPY kit ./kit
-COPY build.js ./
+COPY build.js mdx-check.js ./
 COPY test ./test
 # The runtime image ships /app read-only and runs as uid 1000: reproduce that here (root ignores mode bits) so the
 # unit tests and the sample prod + dev builds through build.js (local mode) exercise the real permission model.
@@ -38,7 +38,7 @@ COPY --from=deps /app/kit/node_modules /app/kit/node_modules
 # Make the runtime image depend on the test stage; BuildKit otherwise skips that unused stage.
 COPY --from=test /tmp/site-builder-tests-passed /app/.tests-passed
 COPY kit ./kit
-COPY build.js ./
+COPY build.js mdx-check.js ./
 # The sample overlay ships so the Cloud Build smoke step can run a real read-only prod build (SITE_LOCAL_SOURCE).
 COPY test/sample ./sample
 RUN rm -rf /app/kit/dist /app/kit/.astro && mkdir -p /work \

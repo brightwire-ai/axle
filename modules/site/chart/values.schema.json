@@ -47,6 +47,17 @@
         }
       }
     },
+    "builder": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "mdxPolicy": {
+          "type": "string",
+          "enum": ["off", "audit", "require"],
+          "description": "MDX content-safety check. audit logs findings and still builds; require fails the build; off skips the check. Default audit."
+        }
+      }
+    },
     "cloud": {
       "type": "object",
       "description": "Cloud provider (plan unit A2): empty follows secrets.provider, else gcp.",

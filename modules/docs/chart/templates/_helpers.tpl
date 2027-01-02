@@ -214,6 +214,8 @@ tolerations:
   value: {{ $r.Values.docs.forceBuild | quote }}
 - name: BUILDER_IMAGE
   value: {{ $r.Values.builder.image | quote }}
+- name: DOCS_MDX_POLICY
+  value: {{ $r.Values.builder.mdxPolicy | default "audit" | quote }}
 - name: NODE_OPTIONS
   value: {{ $r.Values.builder.nodeOptions | quote }}
 {{- end -}}
