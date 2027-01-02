@@ -798,6 +798,14 @@
           "type": "boolean",
           "description": "False until services/sidecar ships an image; the pod then runs as ServiceAccount/gateway with no API token."
         },
+        "processIsolation": {
+          "type": "string",
+          "enum": [
+            "legacy",
+            "enforce"
+          ],
+          "description": "legacy keeps today's shared process namespace. enforce turns it off when the active profile enables command execution, and requires restart.mode=pod-delete in that case."
+        },
         "backupBucket": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$"

@@ -2267,6 +2267,14 @@
         "shareProcessNamespace": {
           "type": "boolean"
         },
+        "processIsolation": {
+          "type": "string",
+          "enum": [
+            "legacy",
+            "enforce"
+          ],
+          "description": "legacy keeps today's shared process namespace. enforce turns it off when the active profile enables command execution, and requires restart.mode=pod-delete in that case."
+        },
         "mcpJwt": {
           "type": "object",
           "additionalProperties": false,

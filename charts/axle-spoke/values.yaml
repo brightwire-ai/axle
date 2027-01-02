@@ -1057,6 +1057,11 @@ sidecar:
   # containers run as uid 1000; the gateway has no exec tool, so it gains
   # nothing from seeing the sidecar. Required for restart.mode=signal.
   shareProcessNamespace: true
+  # Opt-in pod process isolation. legacy (default) keeps today's render,
+  # including the shared process namespace. enforce turns that namespace off
+  # when the active profile sets exec.enabled, and refuses signal restarts in
+  # that combination so the operator switches to restart.mode=pod-delete.
+  processIsolation: legacy
   # Tenant JWT for the governed MCP gateway (PRD 10.4): the sidecar mints one
   # from the Control API every refreshSeconds, writes it to the state PVC's
   # `tokens` tree (mounted read-only into the gateway at ~/.openclaw/tokens) and

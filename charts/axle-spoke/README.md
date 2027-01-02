@@ -101,6 +101,21 @@ in which case an allowlist exec block is rendered and the deny list keeps
 `openclaw` and `gateway` (gateway restart and system control belong to the
 sidecar's directives, never to a persona). Unsandboxed exec fails the render.
 
+## Process isolation (`sidecar.processIsolation`)
+
+`sidecar.processIsolation` defaults to `legacy`, which keeps today's render:
+the gateway pod still sets `shareProcessNamespace` when the sidecar is enabled,
+and `sidecar.restart.mode=signal` stays available. `enforce` is opt-in pod
+hardening. When the active profile sets `exec.enabled: true`, `enforce` omits
+the shared process namespace. Signal restarts need that namespace, so
+`enforce` with command execution on and `restart.mode=signal` fails the render
+and asks the operator to set `sidecar.restart.mode: pod-delete` (which adds
+the existing `pods` delete verb) or to turn command execution off. With
+command execution off, `enforce` still renders the shared namespace. Under
+`legacy`, a spoke with command execution on and a shared namespace gets a
+`NOTES.txt` warning that process isolation is not enforced. Unused profiles
+do not affect the render.
+
 The built-in `cron` tool is not in that deny list. Hub seats that already allow it keep using it for pack-style jobs. A spoke whose people share one fronted seat does not get that tool: `gateway.userCron` (default off) loads `plugins/user-cron` instead. While it is on, the plugin blocks raw `cron` and registers `user_cron`, which creates one-shot (`at`) and recurring (5-field cron, IANA timezone) jobs through `openclaw cron` and limits list, pause, resume, and delete to the signed-in person. Pack-declared jobs stay on the `pack.crons` applier. The pack still has to allow `user_cron` on that seat.
 
 ## Agent-DB migration at boot (`gateway.agentDbMigrate`)
