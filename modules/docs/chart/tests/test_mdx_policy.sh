@@ -24,10 +24,12 @@ assert found, "no docs-builder container env found"
 print("default audit ok")
 PY
 render --set builder.mdxPolicy=off > "$out"
-grep -q 'name: DOCS_MDX_POLICY' "$out" && grep -A1 'name: DOCS_MDX_POLICY' "$out" | grep -q 'value: "off"' \
-  || fail "builder.mdxPolicy=off must render DOCS_MDX_POLICY=off"
+if ! grep -q 'name: DOCS_MDX_POLICY' "$out" || ! grep -A1 'name: DOCS_MDX_POLICY' "$out" | grep -q 'value: "off"'; then
+  fail "builder.mdxPolicy=off must render DOCS_MDX_POLICY=off"
+fi
 render --set builder.mdxPolicy=require > "$out"
-grep -q 'name: DOCS_MDX_POLICY' "$out" && grep -A1 'name: DOCS_MDX_POLICY' "$out" | grep -q 'value: "require"' \
-  || fail "builder.mdxPolicy=require must render DOCS_MDX_POLICY=require"
+if ! grep -q 'name: DOCS_MDX_POLICY' "$out" || ! grep -A1 'name: DOCS_MDX_POLICY' "$out" | grep -q 'value: "require"'; then
+  fail "builder.mdxPolicy=require must render DOCS_MDX_POLICY=require"
+fi
 ! render --set builder.mdxPolicy=block >/dev/null 2>&1 || fail "unknown builder.mdxPolicy must fail rendering"
 pass

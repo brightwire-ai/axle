@@ -24,10 +24,12 @@ assert found, "no site-builder container env found"
 print("default audit ok")
 PY
 render --set builder.mdxPolicy=off > "$out"
-grep -q 'name: SITE_MDX_POLICY' "$out" && grep -A1 'name: SITE_MDX_POLICY' "$out" | grep -q 'value: "off"' \
-  || fail "builder.mdxPolicy=off must render SITE_MDX_POLICY=off"
+if ! grep -q 'name: SITE_MDX_POLICY' "$out" || ! grep -A1 'name: SITE_MDX_POLICY' "$out" | grep -q 'value: "off"'; then
+  fail "builder.mdxPolicy=off must render SITE_MDX_POLICY=off"
+fi
 render --set builder.mdxPolicy=require > "$out"
-grep -q 'name: SITE_MDX_POLICY' "$out" && grep -A1 'name: SITE_MDX_POLICY' "$out" | grep -q 'value: "require"' \
-  || fail "builder.mdxPolicy=require must render SITE_MDX_POLICY=require"
+if ! grep -q 'name: SITE_MDX_POLICY' "$out" || ! grep -A1 'name: SITE_MDX_POLICY' "$out" | grep -q 'value: "require"'; then
+  fail "builder.mdxPolicy=require must render SITE_MDX_POLICY=require"
+fi
 ! render --set builder.mdxPolicy=block >/dev/null 2>&1 || fail "schema must reject builder.mdxPolicy=block"
 pass
