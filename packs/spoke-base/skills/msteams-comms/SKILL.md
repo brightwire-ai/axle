@@ -23,7 +23,7 @@ description: >-
   already available. If the tool is missing, say so plainly.
 metadata:
   owner: axle-platform
-  version: 1.7.0
+  version: 1.7.1
   verification: fixtures/msteams-comms.eval.yaml
   origin: "seed shared tier; triage KEEP (shipped in spoke-base 0.0.0-dev); 1.1.0 newRoot=true for a new channel topic and empty root_id receipt; 1.2.0 Casey 2026-10-05 readability pass (blank-line paragraphs, flat bullets, bold labels, short-answer status shape; pipe tables and fenced code stay banned on the bot text path); 1.3.0 references/format.md, the short layout card personas read before every Teams reply (Casey 2026-10-08); 1.4.0 Microsoft-identity actions stay on this turn (a child turn has no Microsoft user); 1.5.0 hub note (one hub bot, relay prefix, ops/alerts channels; axle plan unit A11); 1.6.0 Casey 2026-11-02 text receipts replace emoji reactions (a bot reaction is invisible to the requester; one-line in-thread receipt before a slow answer, answer formatted per references/format.md); 1.7.0 read Office attachments with teams_read_attachment (never ask for a PDF re-send; sharepoint_get_doc when the tool returns drive ids; axle card 9000000000000001118)"
 ---

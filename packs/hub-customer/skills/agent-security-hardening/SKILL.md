@@ -3,7 +3,7 @@ name: agent-security-hardening
 description: "Prompt injection defense, multi-tenant boundaries, audit checklist, and owned static checks catalog (CGW/CSK/CMCP)."
 metadata:
   owner: hub-admin
-  version: 1.0.1
+  version: 1.0.2
   verification: fixtures/agent-security-hardening.eval.yaml
   origin: "seed hub tier; triage KEEP; hub-customer 0.1.0: three role seats (main, engineering, reviewer), no persona names"
 ---

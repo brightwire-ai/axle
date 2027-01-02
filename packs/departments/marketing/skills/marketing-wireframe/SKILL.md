@@ -3,7 +3,7 @@ name: marketing-wireframe
 description: Iris wire lock + G2 LINE_INVENTORY; no invented center spines; gold-over-wire amend.
 metadata:
   owner: sophia-marketing
-  version: 1.0.0
+  version: 1.0.1
   verification: fixtures/marketing-wireframe.eval.yaml
   origin: "seed shared tier; triage KEEP"
 ---

@@ -3,7 +3,7 @@ name: "marketing-design-qa"
 description: "Cold design QA core: dual verdict craft vs customer-ready; gold binary gate."
 metadata:
   owner: sophia-marketing
-  version: 1.0.0
+  version: 1.0.1
   verification: fixtures/marketing-design-qa.eval.yaml
   origin: "seed shared tier; triage KEEP"
 ---

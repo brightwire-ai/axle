@@ -14,7 +14,7 @@ description: >-
   channels.
 metadata:
   owner: hub-admin
-  version: 1.0.0
+  version: 1.0.1
   verification: skills/specialist-verification/check.sh
   origin: "hub-agent runbook for runtime specialist verification (companion to spoke-acceptance-test)"
 ---

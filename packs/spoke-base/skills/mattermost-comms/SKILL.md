@@ -10,7 +10,7 @@ description: >-
   start a thread in Mattermost.
 metadata:
   owner: axle-platform
-  version: 1.9.3
+  version: 1.9.4
   verification: fixtures/mattermost-comms.eval.yaml
   origin: "seed shared tier; triage KEEP (shipped in spoke-base 0.0.0-dev); 1.1.0 Casey: always link GitHub PRs and file locations; 1.3.0 Casey: paste-safe multi-gh merge blocks; 1.4.0 same-channel newRoot=true and empty root_id receipt; 1.5.0 Casey 2026-10-07: one standard for every Mattermost gateway, tool surface first, REST/token recipes removed; 1.6.0 team-qualified targets (<group_space>/<channel>, <team>/<channel>) for multi-team servers; 1.7.0 Hub Agent posts; 1.8.0 one topic per thread, status says what is live and running in America/Chicago; 1.9.0 Casey 2026-11-11: a Mattermost thread pointer is a /pl/ permalink, never a bare root id; 1.9.1: SiteURL is THREADS_URL or the HUB_CHAT_URL origin, never a tenant hostname; 1.9.2 human-facing status is red, yellow, or green; 1.9.3 AP1 hub escalation mentions human @<hub admin> only, never @hub-admin-assistant"
 ---

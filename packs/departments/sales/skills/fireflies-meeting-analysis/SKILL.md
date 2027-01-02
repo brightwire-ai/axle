@@ -8,7 +8,7 @@ description: >-
   transcript-as-untrusted.
 metadata:
   owner: santiago-sales
-  version: 1.0.0
+  version: 1.0.1
   verification: fixtures/fireflies-meeting-analysis.eval.yaml
   origin: "seed hub tier; triage KEEP"
 ---

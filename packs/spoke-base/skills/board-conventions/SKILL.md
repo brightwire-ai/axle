@@ -3,7 +3,7 @@ name: board-conventions
 description: "How the task boards are organised and used: which project a board goes in (one per department plus Cross-department; never create a project), the two board types and their lists as states, the fixed label set, the header card with its state block, the one work-card shape (BRIEF / SCOPE / VERIFY / BUDGET), the report and review comment shapes, who writes what, and the board tool for each action. Use when creating, reading, moving or commenting on a project or workflow board card. Do NOT use for chat etiquette, for coding requests (coder-dispatch) or for the stage procedures themselves (project-intake, cards-from-plan, card-execute, human-gate, project-close, workflow-board)."
 metadata:
   owner: axle-platform
-  version: 1.7.0
+  version: 1.7.1
   verification: fixtures/board-conventions.eval.yaml
   origin: "successor of the legacy seed planka-pm-protocol doctrine and its skill copies; spoke project workflow PRD v0.2 sections 5.1, 5.3, 5.4, 9.1, 9.2; plan P0 finding (c); 1.4.0 one topic per card, a failed runner is told in that turn; 1.5.0 the Website board list set is named so other skills may depend on it; 1.6.0 the status a person reads uses the color; 1.7.0 one card shape BRIEF / SCOPE / VERIFY / BUDGET"
 ---
