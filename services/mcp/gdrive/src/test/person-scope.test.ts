@@ -125,24 +125,24 @@ describe('meet personScope (fake Google)', () => {
       {
         name: 'conferenceRecords/rec1/participants/p1',
         signedinUser: {
-          user: 'users/alex',
-          displayName: 'Alex Rivera',
-          email: 'alex@example.test',
+          user: 'users/alice',
+          displayName: 'Alice Example',
+          email: 'alice@example.com',
         },
       },
       {
         name: 'conferenceRecords/rec1/participants/p2',
         signedinUser: {
-          user: 'users/blair',
-          displayName: 'Blair Chen',
-          email: 'blair@example.test',
+          user: 'users/user-b',
+          displayName: 'User B',
+          email: 'user-b@example.com',
         },
       },
     ]);
     fake.meetEntries.set('conferenceRecords/rec1/transcripts/tr1', [
       {
         participant: 'conferenceRecords/rec1/participants/p1',
-        text: 'Hello from Alex',
+        text: 'Hello from Alice',
         startTime: '2026-09-01T15:01:00Z',
       },
     ]);
@@ -173,15 +173,15 @@ describe('meet personScope (fake Google)', () => {
     fake.seen.length = 0;
   });
 
-  const alex = {
+  const alice = {
     'x-axle-actor-kind': 'human',
-    'x-axle-human-subject': 'alex',
-    'x-axle-human-email': 'alex@example.test',
+    'x-axle-human-subject': 'alice',
+    'x-axle-human-email': 'alice@example.com',
   };
-  const casey = {
+  const userA = {
     'x-axle-actor-kind': 'human',
-    'x-axle-human-subject': 'casey',
-    'x-axle-human-email': 'casey@example.test',
+    'x-axle-human-subject': 'user-a',
+    'x-axle-human-email': 'user-a@example.com',
   };
 
   it('off is unchanged with or without a verified human actor', async () => {
@@ -194,17 +194,17 @@ describe('meet personScope (fake Google)', () => {
     const withHuman = await call(
       'meet_get_transcript',
       { organizer: ORGANIZER, name: 'conferenceRecords/rec1/transcripts/tr1' },
-      casey,
+      userA,
     );
     assert.equal(withHuman.text, without.text);
     assert.equal(without.isError, false, without.text);
-    assert.match(without.text, /Hello from Alex/);
+    assert.match(without.text, /Hello from Alice/);
     policy = { internalDomains: ['example.test'], personScope: 'off' };
     await restart();
     const explicitOff = await call(
       'meet_get_transcript',
       { organizer: ORGANIZER, name: 'conferenceRecords/rec1/transcripts/tr1' },
-      casey,
+      userA,
     );
     assert.equal(explicitOff.text, without.text);
   });
@@ -215,19 +215,19 @@ describe('meet personScope (fake Google)', () => {
     const allowed = await call(
       'meet_get_transcript',
       { organizer: ORGANIZER, name: 'conferenceRecords/rec1/transcripts/tr1' },
-      alex,
+      alice,
     );
     assert.equal(allowed.isError, false, allowed.text);
-    assert.match(allowed.text, /Hello from Alex/);
+    assert.match(allowed.text, /Hello from Alice/);
     fake.seen.length = 0;
     const denied = await call(
       'meet_get_transcript',
       { organizer: ORGANIZER, name: 'conferenceRecords/rec1/transcripts/tr1' },
-      casey,
+      userA,
     );
     assert.equal(denied.isError, true);
     assert.match(denied.text, /outside this person's meeting scope/);
-    assert.doesNotMatch(denied.text, /Hello from Alex|Secret standup text/);
+    assert.doesNotMatch(denied.text, /Hello from Alice|Secret standup text/);
     assert.equal(
       fake.seen.some(
         (s) => String(s.path).includes('/entries') || String(s.path).includes('/export'),
@@ -250,7 +250,7 @@ describe('meet personScope (fake Google)', () => {
       { 'x-axle-persona': 'ingest' },
     );
     assert.equal(out.isError, false, out.text);
-    assert.match(out.text, /Hello from Alex/);
+    assert.match(out.text, /Hello from Alice/);
   });
 
   it('enforce refuses a persona turn with no verified human actor', async () => {
@@ -264,7 +264,7 @@ describe('meet personScope (fake Google)', () => {
     );
     assert.equal(out.isError, true);
     assert.match(out.text, /no verified human actor/);
-    assert.doesNotMatch(out.text, /Hello from Alex|Secret standup text/);
+    assert.doesNotMatch(out.text, /Hello from Alice|Secret standup text/);
     assert.equal(fake.seen.length, 0, 'missing actor makes no Google call');
   });
 });

@@ -12,30 +12,30 @@ import { parseTenantPolicy } from '../tenant-policy.js';
 
 const OWN = {
   id: 'tr-own',
-  title: 'Alex standup',
+  title: 'Alice standup',
   date: Date.parse('2026-09-01T15:00:00Z'),
   duration: 30,
-  host_email: 'alex@example.test',
-  organizer_email: 'alex@example.test',
-  participants: ['alex@example.test', 'blair@example.test'],
-  meeting_attendees: [{ email: 'alex@example.test' }, { email: 'blair@example.test' }],
+  host_email: 'alice@example.com',
+  organizer_email: 'alice@example.com',
+  participants: ['alice@example.com', 'user-b@example.com'],
+  meeting_attendees: [{ email: 'alice@example.com' }, { email: 'user-b@example.com' }],
   summary: {
     overview: 'Own meeting overview',
     action_items: [],
     keywords: [],
     topics_discussed: [],
   },
-  sentences: [{ speaker_name: 'Alex', text: 'Own meeting sentence', start_time: 1, end_time: 2 }],
+  sentences: [{ speaker_name: 'Alice', text: 'Own meeting sentence', start_time: 1, end_time: 2 }],
 };
 const OTHER = {
   id: 'tr-other',
-  title: 'Blair only',
+  title: 'User B only',
   date: Date.parse('2026-09-02T15:00:00Z'),
   duration: 20,
-  host_email: 'blair@example.test',
-  organizer_email: 'blair@example.test',
-  participants: ['blair@example.test'],
-  meeting_attendees: [{ email: 'blair@example.test' }],
+  host_email: 'user-b@example.com',
+  organizer_email: 'user-b@example.com',
+  participants: ['user-b@example.com'],
+  meeting_attendees: [{ email: 'user-b@example.com' }],
   summary: {
     overview: 'Other meeting secret overview',
     action_items: [],
@@ -43,7 +43,7 @@ const OTHER = {
     topics_discussed: [],
   },
   sentences: [
-    { speaker_name: 'Blair', text: 'Other meeting secret sentence', start_time: 1, end_time: 2 },
+    { speaker_name: 'User B', text: 'Other meeting secret sentence', start_time: 1, end_time: 2 },
   ],
 };
 
@@ -122,8 +122,8 @@ describe('fireflies personScope', () => {
 
   const human = {
     'x-axle-actor-kind': 'human',
-    'x-axle-human-subject': 'sub-alex',
-    'x-axle-human-email': 'alex@example.test',
+    'x-axle-human-subject': 'sub-alice',
+    'x-axle-human-email': 'alice@example.com',
   };
 
   it('parses personScope and rejects unknown keys', () => {
@@ -149,8 +149,8 @@ describe('fireflies personScope', () => {
       withHuman = await call('fireflies_list_transcripts', {});
     });
     assert.equal(withHuman, without);
-    assert.match(without, /Alex standup/);
-    assert.match(without, /Blair only/);
+    assert.match(without, /Alice standup/);
+    assert.match(without, /User B only/);
     writeFileSync(join(policyDir, 'alpha.json'), JSON.stringify({ personScope: 'off' }));
     let explicitOff = '';
     await withApp(
@@ -169,8 +169,8 @@ describe('fireflies personScope', () => {
       human,
       async (call) => {
         const listed = await call('fireflies_list_transcripts', {});
-        assert.match(listed, /Alex standup/);
-        assert.doesNotMatch(listed, /Blair only/);
+        assert.match(listed, /Alice standup/);
+        assert.doesNotMatch(listed, /User B only/);
         const own = await call('fireflies_get_transcript', { id: OWN.id });
         assert.match(own, /Own meeting/);
         fetchCalls = [];
@@ -196,8 +196,8 @@ describe('fireflies personScope', () => {
       { 'x-axle-persona': 'ingest' },
       async (call) => {
         const listed = await call('fireflies_list_transcripts', {});
-        assert.match(listed, /Alex standup/);
-        assert.match(listed, /Blair only/);
+        assert.match(listed, /Alice standup/);
+        assert.match(listed, /User B only/);
       },
       { MCP_TENANT_POLICY_DIR: policyDir },
     );

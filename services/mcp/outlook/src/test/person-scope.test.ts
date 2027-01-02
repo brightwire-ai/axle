@@ -12,8 +12,8 @@ import { clearTokenCache, setGraphFetchImpl } from '../graph.js';
 import { createApp } from '../server.js';
 import { parseTenantPolicy } from '../tenant-policy.js';
 
-const USER = 'alex@example.test';
-const OTHER = 'blair@example.test';
+const USER = 'alice@example.com';
+const OTHER = 'user-b@example.com';
 const INTAKE = 'intake@example.test';
 const MSG = 'AAMkAGMessage001';
 const SECRET = 'sec-person-scope-should-never-appear';
@@ -45,7 +45,7 @@ function installStub(): void {
         value: [
           {
             id: 'u1',
-            displayName: 'Alex',
+            displayName: 'Alice',
             mail: USER,
             userPrincipalName: USER,
             accountEnabled: true,
@@ -54,7 +54,7 @@ function installStub(): void {
           },
           {
             id: 'u2',
-            displayName: 'Blair',
+            displayName: 'User B',
             mail: OTHER,
             userPrincipalName: OTHER,
             accountEnabled: true,
@@ -165,7 +165,7 @@ describe('outlook personScope', () => {
 
   const human = {
     'x-axle-actor-kind': 'human',
-    'x-axle-human-subject': 'sub-alex',
+    'x-axle-human-subject': 'sub-alice',
     'x-axle-human-email': USER,
   };
 
@@ -176,13 +176,13 @@ describe('outlook personScope', () => {
         mailRead: true,
         personScope: 'enforce',
         personScopeServiceIdentities: ['Ingest'],
-        personMailboxes: { 'Alex@Example.Test': ['Intake@Example.Test'] },
+        personMailboxes: { 'Alice@Example.Com': ['Intake@Example.Test'] },
       }),
       {
         mailRead: true,
         personScope: 'enforce',
         personScopeServiceIdentities: ['ingest'],
-        personMailboxes: { 'alex@example.test': ['intake@example.test'] },
+        personMailboxes: { 'alice@example.com': ['intake@example.test'] },
       },
     );
     assert.throws(
@@ -240,9 +240,9 @@ describe('outlook personScope', () => {
       assert.doesNotMatch(denied, /Hello from the mailbox/);
       assert.equal(calls.length, 0, 'denied mailbox never reaches Graph');
       const listed = await call('outlook_list_mailboxes', {});
-      assert.match(listed, /alex@example\.test/);
+      assert.match(listed, /alice@example\.com/);
       assert.match(listed, /intake@example\.test/);
-      assert.doesNotMatch(listed, /blair@example\.test/);
+      assert.doesNotMatch(listed, /user-b@example\.com/);
     });
   });
 

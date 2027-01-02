@@ -314,13 +314,13 @@ print("outlook calendarMailboxes tenant policy renders")
 PY
 # personScope defaults off; enforce and the service/mailbox maps render.
 render --set mcp.servers.outlook.enabled=true --set mcp.servers.outlook.image=$IMG --set 'mcp.servers.outlook.tenants[0]=example' \
-  --set-json 'mcp.servers.outlook.tenantPolicy={"example":{"mailRead":true,"personScope":"enforce","personScopeServiceIdentities":["ingest"],"personMailboxes":{"alex@example.test":["intake@example.test"]}}}' \
+  --set-json 'mcp.servers.outlook.tenantPolicy={"example":{"mailRead":true,"personScope":"enforce","personScopeServiceIdentities":["ingest"],"personMailboxes":{"alice@example.com":["intake@example.test"]}}}' \
   > "$out" || fail "schema refused outlook personScope"
 python3 - "$out" <<'PY'
 import json, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 cm = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ConfigMap"}["mcp-outlook-tenant-policy"]
-assert json.loads(cm["data"]["example.json"]) == {"mailRead": True, "personScope": "enforce", "personScopeServiceIdentities": ["ingest"], "personMailboxes": {"alex@example.test": ["intake@example.test"]}}, cm["data"]
+assert json.loads(cm["data"]["example.json"]) == {"mailRead": True, "personScope": "enforce", "personScopeServiceIdentities": ["ingest"], "personMailboxes": {"alice@example.com": ["intake@example.test"]}}, cm["data"]
 print("outlook personScope tenant policy renders")
 PY
 render --set mcp.servers.fireflies.enabled=true --set mcp.servers.fireflies.image=$IMG --set 'mcp.servers.fireflies.tenants[0]=example' \

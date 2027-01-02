@@ -2976,7 +2976,7 @@ mcp:
   #        mailReadMailboxes: [agent@example.com, intake@example.com]  # optional: the only mailboxes mail read may touch
   #        # personScope: off                 # default off; enforce limits a verified human to their mailbox
   #        # personScopeServiceIdentities: [ingest]
-  #        # personMailboxes: { alex@example.com: [intake@example.com] }
+  #        # personMailboxes: { alice@example.com: [intake@example.com] }
   #  gmail:   # Gmail read + drafts + opt-in persona/allowlist-scoped send via keyless DWD (services/mcp/gmail/README.md)
   #    enabled: true
   #    image: registry.example.com/axle/mcp-gmail@sha256:...
