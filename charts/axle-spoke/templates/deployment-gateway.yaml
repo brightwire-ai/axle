@@ -33,6 +33,7 @@
 {{- $admEnabled := true }}{{- if hasKey $adm "enabled" }}{{ $admEnabled = $adm.enabled }}{{ end }}
 {{- $admMaxMinutes := int ($adm.maxMinutes | default 45) }}
 {{- $admHeadroomMiB := 1024 }}{{- if hasKey $adm "minFreeHeadroomMiB" }}{{ $admHeadroomMiB = int $adm.minFreeHeadroomMiB }}{{ end }}
+{{- include "axle-spoke.sessionIsolationValidate" . -}}
 {{- $gwKeys := list $tokens.gatewayAuthToken $tokens.litellmKey $tokens.mcpToken }}
 {{- if .Values.gateway.memory.rag.enabled }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.rag.tokenKey }}{{ end }}
 {{- if and .Values.gateway.memory.mempalace.enabled (eq (.Values.gateway.memory.mempalace.transport | default "stdio") "http") }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.mempalace.tokenKey }}{{ end }}
@@ -1324,6 +1325,10 @@ spec:
                   name: {{ $tokens.secretName }}
                   key: {{ $key }}
             {{- end }}
+            {{- $iso := .Values.gateway.sessionIsolation | default dict }}
+            {{- if or (dig "sessionTools" false $iso) (dig "memorySessions" false $iso) }}
+            {{- include "axle-spoke.sessionIsolationEnv" . | nindent 12 }}
+            {{- end }}
             {{- with .Values.gateway.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -1813,6 +1818,10 @@ spec:
                 secretKeyRef:
                   name: {{ $tokens.secretName }}
                   key: {{ $key }}
+            {{- end }}
+            {{- $iso := .Values.gateway.sessionIsolation | default dict }}
+            {{- if or (dig "sessionTools" false $iso) (dig "memorySessions" false $iso) }}
+            {{- include "axle-spoke.sessionIsolationEnv" . | nindent 12 }}
             {{- end }}
             {{- with .Values.gateway.extraEnv }}
             {{- toYaml . | nindent 12 }}

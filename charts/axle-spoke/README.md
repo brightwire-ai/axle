@@ -247,6 +247,30 @@ tokens and Mattermost bot tokens reach the gateway as `secrets.extra` keys plus
 `gateway.extraEnv` `secretKeyRef`s. `tests/test_hub_mode.sh` asserts the table above and that
 the spoke defaults do not move.
 
+## Session isolation (`gateway.sessionIsolation`)
+
+The gateway image already contains session-tool and memory-session isolation
+patches. They stay inactive unless `AXLE_SESSION_TOOL_ISOLATION=1` or
+`AXLE_MEMORY_SESSION_ISOLATION=1`. Both chart flags default to `false`, and the
+default render omits those variables.
+
+```yaml
+gateway:
+  sessionIsolation:
+    sessionTools: true     # AXLE_SESSION_TOOL_ISOLATION=1
+    memorySessions: true   # AXLE_MEMORY_SESSION_ISOLATION=1
+```
+
+Each flag is independent. When a flag is true, the chart sets the matching
+variable on every container that already receives `gateway.extraEnv`. Setting
+the same names in `gateway.extraEnv` fails the render; use this setting
+instead.
+
+Enable the flags on a testbed first. Turning them on changes agent behaviour
+for peer and specialist handoffs and for persona routing, so those paths need
+a check before any spoke uses them. Non-session memory files have no person
+identity, so that boundary stays unproven. See `tools/isolation/README.md`.
+
 ## Mail -> CRM ingest (`mailCrmIngest`)
 
 One nightly job for every spoke, switched on per spoke in the fleet (agent-packs spoke-base skill
