@@ -442,6 +442,14 @@ grant that role. The CronJob ServiceAccount may `get` and `list` pods and
 `chat.podLabels`. `channelAutoJoin.network.apiServerCidrs` is required when
 the flag is on, because the namespace is default-deny.
 
+The feature stays opt-in and off by default. When it is enabled, that Role
+can run commands in pods across `chat.namespace`. The same namespace also
+runs other hub services. The preferred long-term path is a scoped Mattermost
+bot account that manages membership through the API, without `pods/exec`.
+Existing mitigations stay in place: a dedicated ServiceAccount with token
+automount off on the account, a restricted security context, a digest-pinned
+image, and egress only to the Kubernetes API server.
+
 ## Network
 
 The platform namespace is default-deny (`axle-platform`). Keycloak needs:
