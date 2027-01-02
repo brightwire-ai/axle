@@ -11,12 +11,16 @@ export type TodayRefreshResult = TodayModel | 'expired' | null;
  */
 export async function loadTodayFromApi(background: boolean): Promise<TodayRefreshResult> {
   const init: RequestInit = { cache: 'no-store', credentials: 'same-origin' };
-  const res = background
-    ? await fetchBackground(TODAY_REFRESH_PATH, init)
-    : await fetch(TODAY_REFRESH_PATH, init);
-  if (res.status === 401) return 'expired';
-  if (!res.ok) return null;
-  return (await res.json()) as TodayModel;
+  try {
+    const res = background
+      ? await fetchBackground(TODAY_REFRESH_PATH, init)
+      : await fetch(TODAY_REFRESH_PATH, init);
+    if (res.status === 401) return 'expired';
+    if (!res.ok) return null;
+    return (await res.json()) as TodayModel;
+  } catch {
+    return null;
+  }
 }
 
 export function todaySessionExpiredPath(): string {

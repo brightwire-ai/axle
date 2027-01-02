@@ -18,12 +18,16 @@ export function TodayLive({
   const [model, setModel] = useState(initial);
 
   const refresh = useCallback(async (background: boolean) => {
-    const next = await loadTodayFromApi(background);
-    if (next === 'expired') {
-      window.location.assign(todaySessionExpiredPath());
-      return;
+    try {
+      const next = await loadTodayFromApi(background);
+      if (next === 'expired') {
+        window.location.assign(todaySessionExpiredPath());
+        return;
+      }
+      if (next) setModel(next);
+    } catch {
+      // Keep the current model when a reload fails.
     }
-    if (next) setModel(next);
   }, []);
 
   return (

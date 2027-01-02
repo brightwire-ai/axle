@@ -60,13 +60,18 @@ export function AutoRefresh({
   onRefresh: (background: boolean) => void | Promise<void>;
 }) {
   useEffect(
-    () => startAutoRefresh(document, () => void onRefresh(true), intervalMs),
+    () =>
+      startAutoRefresh(
+        document,
+        () => void Promise.resolve(onRefresh(true)).catch(() => undefined),
+        intervalMs,
+      ),
     [onRefresh, intervalMs],
   );
   return (
     <button
       type="button"
-      onClick={() => void onRefresh(false)}
+      onClick={() => void Promise.resolve(onRefresh(false)).catch(() => undefined)}
       className="touch-target inline-flex items-center gap-1 rounded-full border border-brand-border px-3 py-1 text-sm font-semibold text-brand-purple hover:bg-brand-surface-soft"
     >
       <span className="material-symbol text-base" aria-hidden>

@@ -44,4 +44,20 @@ describe('loadTodayFromApi', () => {
     );
     expect(await loadTodayFromApi(true)).toBe('expired');
   });
+
+  it('returns null when the reload fails or the body is not JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('network down');
+      }),
+    );
+    await expect(loadTodayFromApi(true)).resolves.toBeNull();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('not-json', { status: 200 })),
+    );
+    await expect(loadTodayFromApi(false)).resolves.toBeNull();
+  });
 });

@@ -34,10 +34,12 @@ export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0, onRefresh }: A
     if (interval <= 0) return;
     const id = setInterval(() => {
       setRefreshing(true);
-      void Promise.resolve(onRefresh(true)).finally(() => {
-        setLastTick(new Date());
-        setTimeout(() => setRefreshing(false), 600);
-      });
+      void Promise.resolve(onRefresh(true))
+        .catch(() => undefined)
+        .finally(() => {
+          setLastTick(new Date());
+          setTimeout(() => setRefreshing(false), 600);
+        });
     }, interval * 1000);
     return () => clearInterval(id);
   }, [interval, onRefresh]);
@@ -91,10 +93,12 @@ export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0, onRefresh }: A
           size="sm"
           onClick={() => {
             setRefreshing(true);
-            void Promise.resolve(onRefresh(false)).finally(() => {
-              setLastTick(new Date());
-              setTimeout(() => setRefreshing(false), 600);
-            });
+            void Promise.resolve(onRefresh(false))
+              .catch(() => undefined)
+              .finally(() => {
+                setLastTick(new Date());
+                setTimeout(() => setRefreshing(false), 600);
+              });
           }}
         >
           <span className={cn('material-symbol text-base', refreshing && 'animate-spin')}>

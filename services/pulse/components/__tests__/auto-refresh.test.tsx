@@ -21,6 +21,21 @@ function Caller() {
   );
 }
 
+function FailingCaller() {
+  const [label] = useState('stale-model');
+  return createElement(
+    'div',
+    null,
+    createElement('p', { 'data-model': true }, label),
+    createElement(AutoRefresh, {
+      defaultIntervalSecs: 30,
+      onRefresh: async () => {
+        throw new Error('refresh failed');
+      },
+    }),
+  );
+}
+
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
@@ -52,5 +67,30 @@ describe('AutoRefresh caller refresh', () => {
     });
     expect(container?.textContent).toContain('fresh-model');
     expect(container?.textContent).not.toContain('stale-model');
+  });
+
+  it('keeps the current model and clears refreshing when the callback rejects', async () => {
+    const rejections: unknown[] = [];
+    const onReject = (event: PromiseRejectionEvent) => {
+      rejections.push(event.reason);
+      event.preventDefault();
+    };
+    window.addEventListener('unhandledrejection', onReject);
+    try {
+      await act(async () => {
+        root?.render(createElement(FailingCaller));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(container?.textContent).toContain('stale-model');
+      expect(container?.querySelector('.animate-spin')).toBeNull();
+      expect(rejections).toEqual([]);
+    } finally {
+      window.removeEventListener('unhandledrejection', onReject);
+    }
   });
 });
