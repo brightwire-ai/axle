@@ -12,8 +12,8 @@ Fixture format (JSON, redacted): {"id": ..., "request": {<chat completion body w
 seat that holds it (docs/status/2026-09-21-agent-memory.md).
 
 Usage (from tools/modeleval):
-  python -m modeleval.toolsafe --fixtures captures/ --alias gemini-3-flash --alias grok-4.5 \
-      --proxy http://127.0.0.1:4010 --key "$KEY" --repeats 3 --out packets/
+  MODELEVAL_KEY=... python -m modeleval.toolsafe --fixtures captures/ --alias gemini-3-flash --alias grok-4.5 \
+      --proxy http://127.0.0.1:4010 --repeats 3 --out packets/
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .keys import KEY_ENV, resolve_api_key
 from .packet import new_packet, now_iso, write_packet
 from .tasks import task_set_id
 
@@ -131,7 +132,11 @@ def main(argv: list[str] | None = None) -> int:
         help="proxy alias to replay (repeatable)",
     )
     ap.add_argument("--proxy", required=True)
-    ap.add_argument("--key", required=True)
+    ap.add_argument(
+        "--key",
+        default=None,
+        help=f"virtual key for remote mode; prefer the {KEY_ENV} environment variable",
+    )
     ap.add_argument(
         "--eval-key-alias",
         default=None,
@@ -145,7 +150,10 @@ def main(argv: list[str] | None = None) -> int:
     if not fixtures:
         print("no fixtures", file=sys.stderr)
         return 2
-    call = remote_call(a.proxy, a.key)
+    key = resolve_api_key(a.key)
+    if not key:
+        ap.error(f"--proxy requires {KEY_ENV} or --key")
+    call = remote_call(a.proxy, key)
     results = [replay(alias, fixtures, call, a.repeats) for alias in a.alias]
     ids = [{"id": f.get("id", str(i))} for i, f in enumerate(fixtures)]
     pk = new_packet(

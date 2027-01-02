@@ -12,7 +12,7 @@ The contamination rule is code: `--split decide` refuses tune, smoke, gate and l
 
 Usage (from tools/modeleval):
   python -m modeleval.router_fixtures --fixtures fixtures/router/legacy-smoke.jsonl \
-      --config spike/config.spike.yaml --split smoke --proxy http://127.0.0.1:4010 --key sk-... --out packets/
+      --config spike/config.spike.yaml --split smoke --proxy http://127.0.0.1:4010 --out packets/
   python -m modeleval.router_fixtures --fixtures FILE.jsonl --config CONFIG.yaml --split smoke --local --out packets/
 """
 
@@ -29,6 +29,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .keys import KEY_ENV, resolve_api_key
 from .packet import new_packet, now_iso, write_packet
 from .schemas import SchemaError, iter_jsonl, schema_problems
 from .tasks import select_split, task_set_id
@@ -347,7 +348,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--split", required=True, choices=["tune", "decide", "smoke"])
     ap.add_argument("--proxy", default=None, help="proxy base URL for remote mode")
-    ap.add_argument("--key", default=None, help="virtual key for remote mode")
+    ap.add_argument(
+        "--key",
+        default=None,
+        help="virtual key for remote mode; prefer the MODELEVAL_KEY environment variable",
+    )
     ap.add_argument(
         "--local",
         action="store_true",
@@ -371,10 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     if a.local:
         classify, mode = local_classifier(config), "local"
     else:
-        if not (a.proxy and a.key):
-            ap.error("--proxy and --key are required unless --local")
+        key = resolve_api_key(a.key)
+        if not (a.proxy and key):
+            ap.error(f"--proxy and {KEY_ENV} (or --key) are required unless --local")
         classify, mode = (
-            remote_classifier(a.proxy, a.key, config, a.default_model),
+            remote_classifier(a.proxy, key, config, a.default_model),
             "remote",
         )
     pk = run(

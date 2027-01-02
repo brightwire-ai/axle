@@ -67,6 +67,7 @@ def create_sealed_worktree(
     dest_dir: str | Path,
     *,
     solution_ref: str | None = None,
+    overwrite: bool = False,
 ) -> SealedWorkspace:
     src = Path(src_repo).resolve()
     dest = Path(dest_dir).resolve()
@@ -78,7 +79,14 @@ def create_sealed_worktree(
         raise SealError("solution_ref resolves to the same commit as base_ref")
 
     if dest.exists():
-        shutil.rmtree(dest)
+        if not overwrite:
+            raise SealError(
+                f"destination exists: {dest} (pass overwrite=True to replace it)"
+            )
+        if dest.is_dir():
+            shutil.rmtree(dest)
+        else:
+            dest.unlink()
     dest.mkdir(parents=True)
 
     arch = _run(

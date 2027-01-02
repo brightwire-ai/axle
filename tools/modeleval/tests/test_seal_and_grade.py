@@ -79,6 +79,26 @@ def test_seal_rejects_same_commit(donor, tmp_path):
         )
 
 
+def test_seal_refuses_existing_destination(donor, tmp_path):
+    dest = tmp_path / "existing"
+    dest.mkdir()
+    marker = dest / "keep.txt"
+    marker.write_text("do-not-delete")
+    with pytest.raises(SealError, match="overwrite"):
+        create_sealed_worktree(donor["repo"], donor["base"], dest)
+    assert marker.read_text() == "do-not-delete"
+
+
+def test_seal_overwrite_replaces_existing_destination(donor, tmp_path):
+    dest = tmp_path / "existing-ok"
+    dest.mkdir()
+    (dest / "keep.txt").write_text("old")
+    ws = create_sealed_worktree(donor["repo"], donor["base"], dest, overwrite=True)
+    assert Path(ws.path) == dest.resolve()
+    assert not (dest / "keep.txt").exists()
+    assert (dest / "pkg" / "calc.py").exists()
+
+
 def test_verify_seal_detects_leak(donor, tmp_path):
     ws = create_sealed_worktree(donor["repo"], donor["base"], tmp_path / "s3")
     # Leak: fetch the donor's objects into the sealed repo.
