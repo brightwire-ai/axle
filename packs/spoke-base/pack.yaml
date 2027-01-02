@@ -1145,7 +1145,7 @@ files:
   - path: skills/report-skill-bug/SKILL.md
     sha256: ac3bd4584d20a09c6b202c72d736d076b9275f6a20bbf67fa35ed2471a8b8e44
   - path: skills/runtime-specialists/SKILL.md
-    sha256: f82c106c4b73b747c64d9600c3b14becffa1916ab14191682915f8adbdc28d34
+    sha256: 7777af9a71ee908e80ec955c31240868542d9544d67f4727f3fb8b113868684f
   - path: skills/runtime-specialists/templates/README.md
     sha256: b112d0d5d7981d0afd2b6e417604e32f62be0675ba4fcf9d4036ec8dbb0b55a1
   - path: skills/runtime-specialists/templates/accounting/AGENTS.md
