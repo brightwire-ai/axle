@@ -62,6 +62,17 @@ null: cloud.provider azure.
 {{- end }}
 
 {{/*
+Hub Chat Service port for Keycloak back-channel logout. Defaults to 8080, the
+modules/open-webui openWebui.port default. When the chat Service uses another
+port, set both openWebui.port and assistantQueue.doors.openwebui.port to that
+same value.
+*/}}
+{{- define "axle-hub.hubChatPort" -}}
+{{- $owDoor := (((.Values.assistantQueue).doors) | default dict).openwebui | default dict -}}
+{{- $owDoor.port | default 8080 -}}
+{{- end }}
+
+{{/*
 "true" when a hub-realm broker needs the realm-bootstrap pieces added in plan unit A9 (Entra hub realm):
 firstBrokerLogin auto-create or a groupClaim (OpenID Connect broker, group mapper). bootstrap.sh carries those
 functions only then, so a hub without them renders the script unchanged.

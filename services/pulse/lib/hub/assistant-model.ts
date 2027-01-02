@@ -186,6 +186,21 @@ export function resolveAssistantChatUrl(
   return safeChatUrl(serviceUrls.chat);
 }
 
+/**
+ * Build the direct Open WebUI OIDC login URL so an authenticated hub admin lands
+ * straight in the shared Keycloak SSO flow instead of Open WebUI's sign-in button page (#96).
+ */
+export function assistantChatSsoUrl(chatUrl: string | null | undefined): string | null {
+  const valid = safeChatUrl(chatUrl);
+  if (!valid) return null;
+  if (valid.startsWith('/')) {
+    return `${valid.replace(/\/+$/, '')}/oauth/oidc/login`;
+  }
+  const url = new URL(valid);
+  const basePath = url.pathname.replace(/\/+$/, '');
+  return `${url.origin}${basePath}/oauth/oidc/login`;
+}
+
 /** True when `chatUrl` is relative or shares the same origin as `pulsePublicUrl`. */
 export function isSameOriginChat(
   chatUrl: string | null,

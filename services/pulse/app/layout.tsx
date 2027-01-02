@@ -81,6 +81,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   let viewerOnly = false;
   let identityAdminAccess = false;
   let admin = false;
+  let hubAdminAccess = false;
   if (!isPublic) {
     try {
       const session = await auth();
@@ -89,6 +90,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       viewerOnly = (user as { viewerOnly?: unknown } | undefined)?.viewerOnly === true;
       admin = mode === 'hub' && isAdmin(user);
       if (mode === 'hub' && user && !operator && !viewerOnly) {
+        hubAdminAccess = isAdmin(user);
         identityAdminAccess = (await hubIdentityAdminAccess(user)).allowed;
       }
     } catch {
@@ -96,6 +98,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       viewerOnly = false;
       identityAdminAccess = false;
       admin = false;
+      hubAdminAccess = false;
     }
   }
 
@@ -124,7 +127,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     },
     modules: getEnabledModules(),
     serviceUrls,
-    ...(mode === 'hub' ? { identityAdminAccess, admin } : {}),
+    ...(mode === 'hub' ? { identityAdminAccess, admin, hubAdminAccess } : {}),
   };
   const featureScript = `window.__PULSE = ${JSON.stringify(clientState).replace(/</g, '\\u003c')};`;
 

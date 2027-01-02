@@ -1,7 +1,15 @@
 import { type NextRequest, NextResponse } from 'next/server';
-import { getToken } from 'next-auth/jwt';
-import { isGatedPath } from '@/lib/modules';
+import { encode, getToken } from 'next-auth/jwt';
+import { isBackgroundRefresh } from '@/lib/background-refresh';
+import { isGatedPath, pulseMode } from '@/lib/modules';
 import { operatorMayRequest } from '@/lib/operator';
+import {
+  clearPulseSessionCookies,
+  evaluateSession,
+  hasSessionCookieHeader,
+  sessionTimeoutsFromEnv,
+  writePulseSessionCookie,
+} from '@/lib/session-policy';
 
 /**
  * Route gate + session check for the Pulse framework image.
@@ -90,31 +98,53 @@ export async function middleware(req: NextRequest) {
   // Behind the edge the pod sees plain HTTP; Auth.js names its cookie by the
   // https public URL. Try the secure name first, then the plain one.
   const secret = process.env.PULSE_AUTH_SECRET || process.env.AUTH_SECRET;
+  const cookieHeader = req.headers.get('cookie');
+  let matchedCookieName: string | null = null;
+  let matchedSecure = true;
   let token = await getToken({
     req,
     secret,
     secureCookie: true,
     cookieName: '__Secure-authjs.session-token',
   });
-  if (!token) {
+  if (token) {
+    matchedCookieName = '__Secure-authjs.session-token';
+    matchedSecure = true;
+  } else {
     token = await getToken({
       req,
       secret,
       secureCookie: false,
       cookieName: 'authjs.session-token',
     });
+    if (token) {
+      matchedCookieName = 'authjs.session-token';
+      matchedSecure = false;
+    }
   }
 
-  const operator = token?.operator === true;
-  if (
-    operator &&
-    (typeof token?.operatorExpiresAt !== 'number' || Date.now() >= token.operatorExpiresAt)
-  )
-    token = null;
+  const now = Date.now();
+  let timeouts: { idleSeconds: number; maxSeconds: number } | null = null;
+  try {
+    timeouts = sessionTimeoutsFromEnv();
+  } catch {
+    timeouts = null;
+  }
+  const check =
+    token && timeouts
+      ? evaluateSession(token as Record<string, unknown>, {
+          mode: pulseMode(),
+          idleSeconds: timeouts.idleSeconds,
+          maxSeconds: timeouts.maxSeconds,
+          now,
+          requireTimestamps: pulseMode() === 'hub',
+        })
+      : null;
 
-  if (!token) {
+  if (!token || !check?.valid) {
+    const shouldClear = Boolean(token) || hasSessionCookieHeader(cookieHeader);
     if (isApiPath(pathname)) {
-      return NextResponse.json(
+      const res = NextResponse.json(
         {
           error: 'Unauthorized: sign in required',
           code: 'SESSION_EXPIRED',
@@ -122,14 +152,22 @@ export async function middleware(req: NextRequest) {
         },
         { status: 401 },
       );
+      if (shouldClear) clearPulseSessionCookies(res, { cookieHeader });
+      return res;
     }
     const signInUrl = req.nextUrl.clone();
     signInUrl.pathname = '/auth/signin';
     signInUrl.search = '';
     signInUrl.searchParams.set('callbackUrl', req.nextUrl.pathname + req.nextUrl.search);
-    return NextResponse.redirect(signInUrl);
+    const res = NextResponse.redirect(signInUrl);
+    if (shouldClear) clearPulseSessionCookies(res, { cookieHeader });
+    return res;
+  }
+  if (!timeouts) {
+    return NextResponse.json({ error: 'Unauthorized: sign in required' }, { status: 401 });
   }
 
+  const operator = check.operator;
   if (operator) {
     const viewerOnly = token.viewerOnly === true;
     const allowedPath = typeof token.allowedPath === 'string' ? token.allowedPath : undefined;
@@ -146,7 +184,37 @@ export async function middleware(req: NextRequest) {
     }
   }
 
-  return NextResponse.next();
+  const res = NextResponse.next();
+  if (
+    !operator &&
+    check.needsActivityTouch &&
+    secret &&
+    matchedCookieName &&
+    !isBackgroundRefresh(req.headers)
+  ) {
+    const remainingSeconds = Math.max(
+      1,
+      Math.min(timeouts.idleSeconds, Math.ceil((check.maxExpiresAt - now) / 1000)),
+    );
+    try {
+      const encoded = await encode({
+        token: { ...token, lastActivityAt: now },
+        secret,
+        salt: matchedCookieName,
+        maxAge: remainingSeconds,
+      });
+      writePulseSessionCookie(res, {
+        cookieName: matchedCookieName,
+        value: encoded,
+        secure: matchedSecure,
+        maxAge: remainingSeconds,
+        cookieHeader,
+      });
+    } catch {
+      // Never fail a valid request if sliding the activity timestamp fails.
+    }
+  }
+  return res;
 }
 
 export const config = {

@@ -121,16 +121,15 @@ describe('/admin/secrets', () => {
     expect(html).not.toContain('axh_pulse_service');
     expect(html).not.toContain('eyJh.human.sig');
   });
-  it("reads nothing when the admin's sign-in lapsed, and says so in plain words", async () => {
+  it("reads nothing and redirects to sign-in when the admin's sign-in lapsed", async () => {
     process.env.PULSE_MODE = 'hub';
     stubFetch();
     state.user = { id: 'c', roles: ['pulse-admin'] };
     state.humanState = 'reauth';
-    const html = await render({ tenant: '../etc' });
+    await expect(render({ tenant: '../etc' })).rejects.toThrow(
+      'REDIRECT /auth/signin?callbackUrl=%2Fadmin%2Fsecrets',
+    );
     expect(state.calls).toEqual([]);
-    expect(html).toContain('Your hub sign-in has expired');
-    expect(html).toContain('The tenant was ignored');
-    expect(html).toContain('Sign in again: this runs as you');
   });
   it('shows a refused read as a plain notice, technical text only in the details', async () => {
     process.env.PULSE_MODE = 'hub';

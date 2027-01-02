@@ -18,6 +18,7 @@ import {
   OPERATOR_SESSION_SECONDS,
   operatorProviderEnabled,
 } from '@/lib/operator';
+import { evaluateSession } from '@/lib/session-policy';
 import {
   claimGroupNames,
   decodeTokenClaims,
@@ -164,6 +165,7 @@ export function buildAuthConfig(): NextAuthConfig {
           return token;
         }
         if (account && profile) {
+          const now = Date.now();
           if (account.id_token) token.idToken = account.id_token;
           const claims = [
             profile as RoleClaims,
@@ -173,37 +175,54 @@ export function buildAuthConfig(): NextAuthConfig {
           token.roles = [...new Set(claims.flatMap((c) => rolesFromClaims(c, groups)))];
           token.groups = [...new Set(claims.flatMap((c) => claimGroupNames(c?.groups)))];
           token.keycloakSub = profile.sub;
+          token.sessionStartedAt = now;
+          token.sessionMaxExpiresAt = now + cfg.auth.sessionMaxSeconds * 1000;
+          token.lastActivityAt = now;
           // Hub: every sign-in (HP02). Spoke: Pulse admins and spoke admins only (secret entry, 2026-10-09).
           const hub = capturesHumanToken(pulseMode(), token.roles as string[])
             ? captureHumanToken(account)
             : null;
           if (hub) token.hub = hub;
           else delete token.hub;
-        } else if (token.hub) {
-          // Persists either a fresh token set, the unchanged one (transient failure: retried next request), or the
-          // permanent `{ error: "refresh-failed" }`; never a failure for a Keycloak blip.
-          const prev = token.hub as HubHumanToken;
-          const hub = await ensureFreshHumanToken(prev, refreshDeps(cfg));
-          if (hub) {
-            if (hub !== prev) {
-              // A refreshed access token re-carries the realm's current claims: recompute the roles the
-              // sign-in snapshotted, so a session that predates a group grant picks it up (2026-11-01).
-              const freshAccessClaims = decodeTokenClaims(hub.accessToken);
-              const readd = [token.idToken, hub.accessToken].flatMap((j) =>
-                typeof j === 'string' && j ? rolesFromClaims(decodeTokenClaims(j), groups) : [],
-              );
-              if (readd.length)
-                token.roles = [
-                  ...new Set([...((token.roles as string[] | undefined) ?? []), ...readd]),
-                ];
-              // Refresh groups from the fresh access token when it carries a `groups` claim so both
-              // newly granted and revoked group memberships take effect on refresh (PL Q8).
-              if (freshAccessClaims && 'groups' in freshAccessClaims) {
-                token.groups = claimGroupNames(freshAccessClaims.groups);
+        } else {
+          const mode = pulseMode();
+          const check = evaluateSession(token as Record<string, unknown>, {
+            mode,
+            idleSeconds: cfg.auth.sessionIdleSeconds,
+            maxSeconds: cfg.auth.sessionMaxSeconds,
+            now: Date.now(),
+            requireTimestamps: mode === 'hub',
+          });
+          if (!check.valid) return null;
+          if (token.hub) {
+            // Persists either a fresh token set, the unchanged one (transient failure: retried next request), or
+            // ends the Pulse session in hub mode when Keycloak refuses the refresh token (axle #98).
+            const prev = token.hub as HubHumanToken;
+            const hub = await ensureFreshHumanToken(prev, refreshDeps(cfg));
+            if (hub) {
+              if (mode === 'hub' && hub.error === 'refresh-failed') {
+                return null;
               }
-            }
-            token.hub = hub;
-          } else delete token.hub;
+              if (hub !== prev) {
+                // A refreshed access token re-carries the realm's current claims: recompute the roles the
+                // sign-in snapshotted, so a session that predates a group grant picks it up (2026-11-01).
+                const freshAccessClaims = decodeTokenClaims(hub.accessToken);
+                const readd = [token.idToken, hub.accessToken].flatMap((j) =>
+                  typeof j === 'string' && j ? rolesFromClaims(decodeTokenClaims(j), groups) : [],
+                );
+                if (readd.length)
+                  token.roles = [
+                    ...new Set([...((token.roles as string[] | undefined) ?? []), ...readd]),
+                  ];
+                // Refresh groups from the fresh access token when it carries a `groups` claim so both
+                // newly granted and revoked group memberships take effect on refresh (PL Q8).
+                if (freshAccessClaims && 'groups' in freshAccessClaims) {
+                  token.groups = claimGroupNames(freshAccessClaims.groups);
+                }
+              }
+              token.hub = hub;
+            } else delete token.hub;
+          }
         }
         return token;
       },
@@ -231,6 +250,22 @@ export function buildAuthConfig(): NextAuthConfig {
             (session as unknown as Record<string, unknown>).expires = new Date(
               token.operatorExpiresAt,
             ).toISOString();
+        } else if (
+          typeof token.sessionMaxExpiresAt === 'number' ||
+          typeof token.lastActivityAt === 'number'
+        ) {
+          const check = evaluateSession(token as Record<string, unknown>, {
+            mode: pulseMode(),
+            idleSeconds: cfg.auth.sessionIdleSeconds,
+            maxSeconds: cfg.auth.sessionMaxSeconds,
+            now: Date.now(),
+            requireTimestamps: false,
+          });
+          if (check.valid) {
+            (session as unknown as Record<string, unknown>).expires = new Date(
+              check.effectiveExpiresAt,
+            ).toISOString();
+          }
         }
         // State only. Never copy token.hub (or token.idToken) into the session: it is sent to the browser.
         (session as unknown as Record<string, unknown>).humanPrincipal = humanState(
@@ -242,8 +277,12 @@ export function buildAuthConfig(): NextAuthConfig {
     pages: { signIn: '/auth/signin' },
     session: {
       strategy: 'jwt',
-      maxAge: 14 * 24 * 60 * 60,
-      updateAge: 24 * 60 * 60,
+      // Spoke Pulse keeps the previous Auth.js lifetime (14-day maxAge, 24-hour updateAge).
+      maxAge: pulseMode() === 'hub' ? cfg.auth.sessionIdleSeconds : 14 * 24 * 60 * 60,
+      updateAge:
+        pulseMode() === 'hub'
+          ? Math.min(300, Math.floor(cfg.auth.sessionIdleSeconds / 2))
+          : 24 * 60 * 60,
     },
   };
 }

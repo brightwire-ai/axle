@@ -7,6 +7,7 @@ import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { getConfig } from '@/lib/config';
 import { loadHubAssistant } from '@/lib/hub/assistant';
 import { resolveAssistantChatUrl } from '@/lib/hub/assistant-model';
+import { redirectExpiredHubSession } from '@/lib/hub/gate';
 import { hubCaller } from '@/lib/hub/human-token';
 import { modelAuthGate } from '@/lib/hub/model-auth-gate';
 import { getServiceUrls, pulseMode } from '@/lib/modules';
@@ -39,6 +40,9 @@ export default async function HubAssistantPage() {
 
   // The admin's hub-realm token stays strictly on the server; only sanitized view models reach the client.
   const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession('/assistant');
+  }
   const model = await loadHubAssistant({
     ...(caller.humanToken ? { humanToken: caller.humanToken } : {}),
     includeEmail: true,

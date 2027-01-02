@@ -42,6 +42,10 @@ const ID = 'eyJhbGciOiJSUzI1NiJ9.id.SIGNATURE-ID';
 
 type Cb = Required<ReturnType<typeof buildAuthConfig>>['callbacks'];
 const callbacks = () => buildAuthConfig().callbacks as Cb;
+const activeTimestamps = () => ({
+  lastActivityAt: Date.now(),
+  sessionMaxExpiresAt: Date.now() + 86_400_000,
+});
 const signIn = (expiresAtSec: number) => ({
   token: {} as Record<string, unknown>,
   account: {
@@ -118,6 +122,7 @@ describe('hub session tokens', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 30_000, refreshToken: REFRESH },
       },
     });
@@ -134,12 +139,50 @@ describe('hub session tokens', () => {
       vi.fn(async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })),
     );
     const token = await jwt({
-      token: { hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH } },
+      token: {
+        ...activeTimestamps(),
+        hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
+      },
     });
-    expect(token.hub).toEqual({ error: 'refresh-failed' });
-    const out = await session(token);
-    expect(out.humanPrincipal).toBe('reauth');
-    expect(JSON.stringify(out)).not.toContain('SIGNATURE');
+    // In hub mode, a permanent refresh failure ends the Pulse session immediately (axle #98).
+    expect(token).toBeNull();
+  });
+
+  it('uses PULSE_SESSION_IDLE_SECONDS (default 12h) for session maxAge and ends expired sessions', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.parse('2026-12-31T12:00:00Z');
+    vi.setSystemTime(start);
+    const authCfg = buildAuthConfig();
+    expect(authCfg.session?.maxAge).toBe(43_200);
+    expect(authCfg.session?.updateAge).toBe(300);
+
+    const signed = await jwt(signIn(Math.floor(start / 1000) + 300));
+    expect(signed.sessionStartedAt).toBe(start);
+    expect(signed.lastActivityAt).toBe(start);
+    expect(signed.sessionMaxExpiresAt).toBe(start + 86_400_000);
+
+    // Past 12h idle -> session ends (returns null).
+    vi.setSystemTime(start + 43_200_000);
+    expect(await jwt({ token: signed })).toBeNull();
+
+    // Recently active, but past 24h max lifespan -> session ends (returns null).
+    vi.setSystemTime(start + 86_400_000);
+    expect(await jwt({ token: { ...signed, lastActivityAt: start + 86_000_000 } })).toBeNull();
+  });
+
+  it('fails closed on legacy tokens missing session timestamps instead of stamping a fresh window', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.parse('2026-12-31T12:00:00Z');
+    vi.setSystemTime(start);
+    expect(
+      await jwt({
+        token: {
+          sub: 'u1',
+          iat: Math.floor(start / 1000) - 60,
+          roles: ['pulse-admin'],
+        },
+      }),
+    ).toBeNull();
   });
 
   it('recovers from a transient Keycloak failure: keeps the refresh token, says retry, then refreshes', async () => {
@@ -156,7 +199,7 @@ describe('hub session tokens', () => {
     });
     vi.stubGlobal('fetch', fetchImpl);
     const expired = { accessToken: ACCESS, expiresAt: Date.now() - 1_000, refreshToken: REFRESH };
-    let token = await jwt({ token: { hub: expired } });
+    let token = await jwt({ token: { ...activeTimestamps(), hub: expired } });
     expect(token.hub).toEqual(expired);
     expect((await session(token)).humanPrincipal).toBe('retry');
     vi.setSystemTime(new Date(Date.now() + 10_000));
@@ -223,6 +266,7 @@ describe('publish roles recomputed on token refresh', () => {
     );
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin', 'pulse-viewer'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
       },
@@ -242,6 +286,7 @@ describe('publish roles recomputed on token refresh', () => {
     );
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin', 'pulse-viewer'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
       },
@@ -268,6 +313,7 @@ describe('publish roles recomputed on token refresh', () => {
     );
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin', 'pulse-viewer'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
       },
@@ -359,6 +405,7 @@ describe('spoke session tokens', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
       },
@@ -434,6 +481,7 @@ describe('session groups claim propagation (PL Q8)', () => {
     );
     const token = await jwt({
       token: {
+        ...activeTimestamps(),
         roles: ['pulse-admin', 'pulse-viewer'],
         groups: ['pulse-admins', 'managers'],
         hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH },
@@ -456,5 +504,62 @@ describe('session groups claim propagation (PL Q8)', () => {
     expect(token.groups).toEqual([]);
     const out = await session(token);
     expect((out.user as Record<string, unknown>).groups).toEqual([]);
+  });
+});
+
+describe('spoke session defaults', () => {
+  const SPOKE_ENV = {
+    PULSE_TENANT_SLUG: 'sample',
+    PULSE_MODE: 'spoke',
+    KEYCLOAK_URL: 'https://auth.example.test',
+    KEYCLOAK_REALM: 'client-sample',
+    CONTROL_API_URL: 'http://control-api:8080',
+    PULSE_DASHBOARDS_BUCKET: 'sample-dashboards',
+    PULSE_DATASETS_BUCKET: 'sample-datasets',
+    PULSE_PUBLIC_URL: 'https://sample-pulse.example.test',
+    PULSE_AUTH_SECRET: 'x'.repeat(32),
+  };
+
+  beforeEach(() => {
+    for (const [k, v] of Object.entries(SPOKE_ENV)) process.env[k] = v;
+    resetConfigForTests();
+  });
+  afterEach(() => {
+    for (const k of Object.keys(SPOKE_ENV)) delete process.env[k];
+    resetConfigForTests();
+  });
+
+  it('keeps the previous Auth.js 14-day maxAge and 24-hour updateAge', () => {
+    const authCfg = buildAuthConfig();
+    expect(authCfg.session?.maxAge).toBe(14 * 24 * 60 * 60);
+    expect(authCfg.session?.updateAge).toBe(24 * 60 * 60);
+  });
+
+  it('accepts a legacy spoke token that lacks idle/max timestamps', async () => {
+    const token = await jwt({
+      token: {
+        sub: 'u1',
+        iat: Math.floor(Date.now() / 1000) - 60,
+        roles: ['pulse-viewer'],
+      },
+    });
+    expect(token).not.toBeNull();
+    expect(token?.sub).toBe('u1');
+  });
+
+  it('does not expire a spoke session that has been idle for 12 hours', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.parse('2026-12-31T12:00:00Z');
+    vi.setSystemTime(start);
+    const signed = await jwt({
+      token: {
+        sub: 'u1',
+        roles: ['pulse-viewer'],
+        lastActivityAt: start,
+        sessionMaxExpiresAt: start + 86_400_000,
+      },
+    });
+    vi.setSystemTime(start + 43_200_000);
+    expect(await jwt({ token: signed ?? {} })).not.toBeNull();
   });
 });

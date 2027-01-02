@@ -7,6 +7,7 @@ import { auth } from '@/lib/auth';
 import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { getConfig } from '@/lib/config';
 import { hubSlug, loadHubAdmin, parseAuditFilters } from '@/lib/hub/admin';
+import { redirectExpiredHubSession } from '@/lib/hub/gate';
 import { hubCaller, hubIdentityAdminAccess } from '@/lib/hub/human-token';
 import { buildHubTeamsTargets, HUB_TEAMS_PACKAGE_URL } from '@/lib/integrations/teams-targets';
 import { getServiceUrls } from '@/lib/modules';
@@ -42,6 +43,9 @@ export async function HubAdminPage({
   const showAll = (Array.isArray(params.all) ? params.all[0] : params.all) === '1';
   // The admin's token stays on the server: the view gets the read model and console access summary only.
   const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession('/admin');
+  }
   const identityAdmin = await hubIdentityAdminAccess(user, caller.humanToken);
   const cfg = getConfig();
   const serviceUrls = getServiceUrls();

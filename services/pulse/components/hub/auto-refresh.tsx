@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 
 /** Today refreshes every two minutes while the tab is visible. */
@@ -49,17 +48,37 @@ export function startAutoRefresh(
   };
 }
 
-/** Re-renders the server page on a timer (router.refresh keeps client state) and offers a manual refresh. */
-export function AutoRefresh({ intervalMs = REFRESH_MS }: { intervalMs?: number }) {
-  const router = useRouter();
+/**
+ * Timer refresh loads fresh Today data with a request-scoped background header.
+ * The manual button is user activity and reloads without that header.
+ */
+export function AutoRefresh({
+  intervalMs = REFRESH_MS,
+  onRefresh,
+}: {
+  intervalMs?: number;
+  onRefresh: (background: boolean) => void | Promise<void>;
+}) {
   useEffect(
-    () => startAutoRefresh(document, () => router.refresh(), intervalMs),
-    [router, intervalMs],
+    () =>
+      startAutoRefresh(
+        document,
+        () =>
+          void Promise.resolve()
+            .then(() => onRefresh(true))
+            .catch(() => undefined),
+        intervalMs,
+      ),
+    [onRefresh, intervalMs],
   );
   return (
     <button
       type="button"
-      onClick={() => router.refresh()}
+      onClick={() =>
+        void Promise.resolve()
+          .then(() => onRefresh(false))
+          .catch(() => undefined)
+      }
       className="touch-target inline-flex items-center gap-1 rounded-full border border-brand-border px-3 py-1 text-sm font-semibold text-brand-purple hover:bg-brand-surface-soft"
     >
       <span className="material-symbol text-base" aria-hidden>

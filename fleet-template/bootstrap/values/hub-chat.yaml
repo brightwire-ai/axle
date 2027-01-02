@@ -21,6 +21,10 @@ hub:
   # Must be <= hubRealm.ssoSessionIdleTimeout (43200 s = 12 h by default).
   sessionExpiresIn: 12h
   maxSessionSeconds: 43200
+  # Hub Pulse public origin. Required: Chat sign-out defaults to
+  # <pulsePublicUrl>/api/auth/federated-logout, which clears the Pulse session
+  # and then ends Keycloak SSO. Fill in https://<pulse-host> before enabling.
+  # pulsePublicUrl: "https://<pulse-host>"
   # Add the hub Pulse origin (https://<pulse-host>) to allow framing hub Chat from hub Pulse.
   frameAncestors: []
   controlApi:
@@ -52,6 +56,8 @@ openWebui:
   name: Hub Chat
   persistentConfig: false
   offline: true
+  # Must match charts/axle-hub assistantQueue.doors.openwebui.port (default 8080).
+  # port: 8080
 
 # Secrets platform--hub-chat--OPENWEBUI_{DB_PASSWORD,SECRET_KEY} through the platform ClusterSecretStore.
 # No OPENWEBUI_LLM_KEY is needed in the hub profile (LiteLLM and spoke gateway connections are off).
@@ -69,6 +75,7 @@ sso:
   realm: hub
   clientId: hub-chat
   handoffSecretName: keycloak-client-hub-chat
+  autoRedirect: true
 
 # Hub Chat has no spoke gateway or spoke RAG connections and does not check a LiteLLM model list.
 agents:

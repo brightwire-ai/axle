@@ -8,6 +8,7 @@
 {{- if and (.Values.assistantQueue).enabled $owDoor.enabled }}
 {{- $cid := $owDoor.clientId | default "hub-chat" }}
 {{- $aud := $owDoor.audience | default "hub-chat-door" }}
+{{- $defaultBackchannelUrl := printf "http://open-webui.%s.svc.cluster.local:%v/oauth/backchannel-logout" .Values.chat.namespace (include "axle-hub.hubChatPort" .) }}
 {{- if eq $aud "control-api" }}
 {{- fail "assistantQueue.doors.openwebui.audience must be its own audience, not control-api (PRD N13)" }}
 {{- end }}
@@ -34,6 +35,13 @@
 {{- $customAuds = append $customAuds $aud }}
 {{- $_ := set $c "customAudiences" $customAuds }}
 {{- end }}
+{{- if $c.backchannelLogoutUrl }}
+{{- if ne $c.backchannelLogoutUrl $defaultBackchannelUrl }}
+{{- fail (printf "hubRealm.clients[%s].backchannelLogoutUrl must be %s so Keycloak posts to the Hub Chat Service the egress NetworkPolicy allows" $cid $defaultBackchannelUrl) }}
+{{- end }}
+{{- else }}
+{{- $_ := set $c "backchannelLogoutUrl" $defaultBackchannelUrl }}
+{{- end }}
 {{- $_ := set $c "includeAmr" true }}
 {{- $outClients = append $outClients $c }}
 {{- else }}
@@ -41,7 +49,7 @@
 {{- end }}
 {{- end }}
 {{- if not $found }}
-{{- $outClients = append $outClients (dict "clientId" $cid "secretName" (printf "keycloak-client-%s" $cid) "namespace" .Values.chat.namespace "customAudiences" (list $aud) "includeAmr" true "redirectUris" (list) "webOrigins" (list)) }}
+{{- $outClients = append $outClients (dict "clientId" $cid "secretName" (printf "keycloak-client-%s" $cid) "namespace" .Values.chat.namespace "customAudiences" (list $aud) "includeAmr" true "backchannelLogoutUrl" $defaultBackchannelUrl "redirectUris" (list) "webOrigins" (list)) }}
 {{- end }}
 {{- $_ := set $hubRealm "clients" $outClients }}
 {{- $_ := set $realms "hubRealm" $hubRealm }}
@@ -695,7 +703,7 @@ data:
       clientId=$(jq -r .clientId <<<"$spec"); secretName=$(jq -r '.secretName // empty' <<<"$spec")
       public=$(jq -r '.publicClient // false' <<<"$spec")
       ns=$(jq -r '.namespace // empty' <<<"$spec"); ns=${ns:-$TARGET_NAMESPACE}
-      rep=$(jq '{clientId, name: .clientId, protocol:"openid-connect", publicClient:(.publicClient // false), standardFlowEnabled:(if .standardFlow == false then false else true end), implicitFlowEnabled:false, directAccessGrantsEnabled:false, serviceAccountsEnabled:(.serviceAccount // false), redirectUris:(.redirectUris // []), webOrigins:(.webOrigins // []), attributes:({"post.logout.redirect.uris":"+"} + (if .pkceMethod then {"pkce.code.challenge.method":.pkceMethod} else {} end) + (if .tokenExchange == true then {"standard.token.exchange.enabled":"true"} else {} end) + (if .deviceFlow == true then {"oauth2.device.authorization.grant.enabled":"true"} else {} end)), protocolMappers:([(.audiences // [])[] | {name:("audience-" + .), protocol:"openid-connect", protocolMapper:"oidc-audience-mapper", consentRequired:false, config:{"included.client.audience":., "access.token.claim":"true", "id.token.claim":"false"}}] + [(.customAudiences // [])[] | {name:("custom-audience-" + .), protocol:"openid-connect", protocolMapper:"oidc-audience-mapper", consentRequired:false, config:{"included.custom.audience":., "access.token.claim":"true", "id.token.claim":"false"}}])}' <<<"$spec")
+      rep=$(jq '{clientId, name: .clientId, protocol:"openid-connect", publicClient:(.publicClient // false), standardFlowEnabled:(if .standardFlow == false then false else true end), implicitFlowEnabled:false, directAccessGrantsEnabled:false, serviceAccountsEnabled:(.serviceAccount // false), redirectUris:(.redirectUris // []), webOrigins:(.webOrigins // []), attributes:({"post.logout.redirect.uris":"+"} + (if .pkceMethod then {"pkce.code.challenge.method":.pkceMethod} else {} end) + (if .tokenExchange == true then {"standard.token.exchange.enabled":"true"} else {} end) + (if .deviceFlow == true then {"oauth2.device.authorization.grant.enabled":"true"} else {} end) + (if .backchannelLogoutUrl then {"backchannel.logout.url":.backchannelLogoutUrl,"backchannel.logout.session.required":((if .backchannelLogoutSessionRequired == false then false else true end) | tostring),"backchannel.logout.revoke.offline.tokens":"true"} else {} end) + (if .clientId == "pulse" then {"backchannel.logout.revoke.offline.tokens":"true"} else {} end)), protocolMappers:([(.audiences // [])[] | {name:("audience-" + .), protocol:"openid-connect", protocolMapper:"oidc-audience-mapper", consentRequired:false, config:{"included.client.audience":., "access.token.claim":"true", "id.token.claim":"false"}}] + [(.customAudiences // [])[] | {name:("custom-audience-" + .), protocol:"openid-connect", protocolMapper:"oidc-audience-mapper", consentRequired:false, config:{"included.custom.audience":., "access.token.claim":"true", "id.token.claim":"false"}}])}' <<<"$spec")
       if [ "$(jq -r '.requireOtp // false' <<<"$spec")" = true ]; then
         flow=$(ensure_otp_flow "$realm")
         rep=$(jq -c --arg flow "$flow" '.authenticationFlowBindingOverrides={browser:$flow}' <<<"$rep")

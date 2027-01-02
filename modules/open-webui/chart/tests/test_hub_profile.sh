@@ -7,6 +7,18 @@ source "$(dirname "$0")/lib.sh"
 skip_without_helm
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
+# Chart values have no JSON Schema; Helm must accept the nullable autoRedirect
+# default and the hub.pulsePublicUrl / hub.signOutRedirectUrl keys.
+[ ! -f "${CHART_DIR}/values.schema.json" ] || fail "module-open-webui unexpectedly gained values.schema.json"
+python3 - "${CHART_DIR}/values.yaml" <<'PY' || fail "nullable SSO defaults missing from values.yaml"
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+assert values["sso"]["autoRedirect"] is None, values["sso"]
+assert values["hub"]["pulsePublicUrl"] == "", values["hub"]
+assert values["hub"]["signOutRedirectUrl"] == "", values["hub"]
+print("nullable sso.autoRedirect and hub sign-out keys present")
+PY
+
 # 1. Spoke default: tenant realm, LiteLLM on, no control-api egress, no hub OAuth role management.
 # shellcheck disable=SC2119
 render > "$tmp/spoke.yaml"
@@ -18,9 +30,16 @@ env = {e["name"]: e for e in dep["spec"]["template"]["spec"]["containers"][0]["e
 assert env["OPENID_PROVIDER_URL"]["value"] == "https://auth.example.com/realms/client-alpha/.well-known/openid-configuration"
 assert env["ENABLE_OPENAI_API"]["value"] == "true"
 assert "ENABLE_OAUTH_ROLE_MANAGEMENT" not in env
+assert env["OAUTH_AUTO_REDIRECT"]["value"] == "false"
+assert "ENABLE_OAUTH_BACKCHANNEL_LOGOUT" not in env
+assert "WEBUI_AUTH_SIGNOUT_REDIRECT_URL" not in env
 assert "CONTENT_SECURITY_POLICY" not in env
 assert "JWT_EXPIRES_IN" not in env
 nps = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "NetworkPolicy"}
+assert not any(
+    any(p.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "keycloak" for p in r.get("from", []))
+    for r in nps["module-open-webui-ingress"]["ingress"]
+), "spoke must not allow keycloak ingress"
 eg = nps["module-open-webui-egress"]["egress"]
 assert not any(
     any(p.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "control-api" for p in r.get("to", []))
@@ -33,6 +52,7 @@ PY
 HUB_VALUES="$REPO_DIR/fleet-template/bootstrap/values/hub-chat.yaml"
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set 'hub.frameAncestors[0]=https://pulse.hub.example.test' \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
@@ -86,6 +106,9 @@ want = {
     "JWT_EXPIRES_IN": "12h",
     "OPENID_PROVIDER_URL": "https://auth.example.test/realms/hub/.well-known/openid-configuration",
     "OAUTH_CLIENT_ID": "hub-chat",
+    "OAUTH_AUTO_REDIRECT": "true",
+    "ENABLE_OAUTH_BACKCHANNEL_LOGOUT": "true",
+    "WEBUI_AUTH_SIGNOUT_REDIRECT_URL": "https://pulse.hub.example.test/api/auth/federated-logout",
     "ENABLE_OAUTH_ROLE_MANAGEMENT": "true",
     "OAUTH_ROLES_CLAIM": "groups",
     "OAUTH_ALLOWED_ROLES": "hub-admins",
@@ -142,6 +165,12 @@ for k, v in want.items():
 
 # NetworkPolicies: egress admits control-api:8080 and keycloak, NOT llm-proxy:4000; hooks skip llm-proxy; DB egress present.
 nps = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "NetworkPolicy"}
+assert any(
+    r["ports"] == [{"port": 8080, "protocol": "TCP"}]
+    and r["from"] == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform"}},
+                       "podSelector": {"matchLabels": {"app.kubernetes.io/name": "keycloak"}}}]
+    for r in nps["module-open-webui-ingress"]["ingress"]
+), f"missing keycloak back-channel logout ingress: {nps['module-open-webui-ingress']['ingress']}"
 assert "module-open-webui-cloudsql-egress" in nps
 eg = nps["module-open-webui-egress"]["egress"]
 assert any(
@@ -169,6 +198,7 @@ PY
 # 3. Default frameAncestors (empty) emits frame-ancestors 'self' only.
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
   --set sidecar.backupBucket=example-hub-backups \
@@ -180,6 +210,7 @@ assert_grep "value: \"frame-ancestors 'self'\"" "$tmp/hub-default-csp.yaml" "def
 hub_render() {
   "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
     --set module.hostname=chat.hub.example.test \
+    --set hub.pulsePublicUrl=https://pulse.hub.example.test \
     --set platform.keycloak.url=https://auth.example.test \
     --set database.host=10.0.0.5 \
     --set sidecar.backupBucket=example-hub-backups \
@@ -198,6 +229,42 @@ grep -q 'persistentConfig' "$tmp/err" || fail "expected persistentConfig error: 
 grep -q 'offline' "$tmp/err" || fail "expected offline error: $(cat "$tmp/err")"
 ! hub_render --set hub.sessionExpiresIn=24h || fail "hub session > maxSessionSeconds must fail"
 grep -q 'maxSessionSeconds' "$tmp/err" || fail "expected maxSessionSeconds error: $(cat "$tmp/err")"
+! hub_render --set 'hub.signOutRedirectUrl=http://insecure.example.test/logout' || fail "insecure signOutRedirectUrl must fail"
+grep -q 'hub.signOutRedirectUrl' "$tmp/err" || fail "expected hub.signOutRedirectUrl error: $(cat "$tmp/err")"
+! hub_render --set hub.pulsePublicUrl= || fail "empty hub.pulsePublicUrl must fail"
+grep -q 'hub.pulsePublicUrl' "$tmp/err" || fail "expected hub.pulsePublicUrl error: $(cat "$tmp/err")"
+! hub_render --set 'hub.pulsePublicUrl=http://pulse.hub.example.test' || fail "insecure hub.pulsePublicUrl must fail"
+grep -q 'hub.pulsePublicUrl' "$tmp/err" || fail "expected hub.pulsePublicUrl error: $(cat "$tmp/err")"
+# Valid explicit hub.signOutRedirectUrl override renders WEBUI_AUTH_SIGNOUT_REDIRECT_URL.
+"${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
+  --set hub.signOutRedirectUrl=https://pulse.example.test/api/auth/federated-logout \
+  --set hub.pulsePublicUrl= \
+  --set module.hostname=chat.hub.example.test \
+  --set platform.keycloak.url=https://auth.example.test \
+  --set database.host=10.0.0.5 \
+  --set sidecar.backupBucket=example-hub-backups \
+  --set tools.image=registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  > "$tmp/hub-signout-override.yaml" || fail "valid hub.signOutRedirectUrl override must render"
+python3 - "$tmp/hub-signout-override.yaml" <<'PY' || fail "explicit hub.signOutRedirectUrl env mismatch"
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = next(d for d in docs if d["kind"] == "Deployment")
+env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+assert env["WEBUI_AUTH_SIGNOUT_REDIRECT_URL"] == "https://pulse.example.test/api/auth/federated-logout", env.get("WEBUI_AUTH_SIGNOUT_REDIRECT_URL")
+print("explicit hub.signOutRedirectUrl render ok")
+PY
+# Explicit sso.autoRedirect=false overrides hub default.
+"${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
+  --set sso.autoRedirect=false \
+  --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
+  --set platform.keycloak.url=https://auth.example.test \
+  --set database.host=10.0.0.5 \
+  --set sidecar.backupBucket=example-hub-backups \
+  --set tools.image=registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  > "$tmp/hub-no-autoredirect.yaml"
+assert_grep 'name: OAUTH_AUTO_REDIRECT' "$tmp/hub-no-autoredirect.yaml" "OAUTH_AUTO_REDIRECT present"
+grep -A1 'name: OAUTH_AUTO_REDIRECT' "$tmp/hub-no-autoredirect.yaml" | grep -q 'value: "false"' || fail "explicit sso.autoRedirect=false must override hub default"
 ! hub_render --set hub.sessionExpiresIn=-1 || fail "hub session -1 must fail"
 grep -q 'sessionExpiresIn' "$tmp/err" || fail "expected sessionExpiresIn error: $(cat "$tmp/err")"
 ! hub_render --set 'hub.frameAncestors[0]=http://pulse.hub.example.test' || fail "non-https frameAncestors must fail"
@@ -252,6 +319,7 @@ PY
 hub_report_render() {
   "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
     --set module.hostname=chat.hub.example.test \
+    --set hub.pulsePublicUrl=https://pulse.hub.example.test \
     --set platform.keycloak.url=https://auth.example.test \
     --set database.host=10.0.0.5 \
     --set 'network.database.cidrs[0]=10.0.0.5/32' \
@@ -314,6 +382,7 @@ grep -q 'pollIntervalSeconds' "$tmp/err" || fail "expected pollIntervalSeconds e
 
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
   --set sidecar.backupBucket=example-hub-backups \
@@ -339,6 +408,7 @@ PY
 
 "${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=10.0.0.5 \
   --set 'network.database.cidrs[0]=10.0.0.5/32' \
@@ -401,6 +471,7 @@ printf -- '-----BEGIN CERTIFICATE-----\nMIIBsampleNotARealCertificate\n-----END 
   --set tenant.azure.clientId=11111111-1111-1111-1111-111111111111 \
   --set secrets.azure.tenantId=00000000-0000-0000-0000-000000000000 \
   --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
   --set platform.keycloak.url=https://auth.example.test \
   --set database.host=psql-ax1-hub.postgres.database.azure.com \
   --set-file database.sslCa="$tmp/ca.pem" \

@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,10 +21,11 @@ const OPTIONS: Array<{ label: string; value: number }> = [
 interface AutoRefreshProps {
   updatedAt?: string;
   defaultIntervalSecs?: number;
+  /** Timer passes true; the manual button passes false. The caller updates rendered data. */
+  onRefresh: (background: boolean) => void | Promise<void>;
 }
 
-export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0 }: AutoRefreshProps) {
-  const router = useRouter();
+export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0, onRefresh }: AutoRefreshProps) {
   const [interval, setIntervalSecs] = useState(defaultIntervalSecs);
   const [refreshing, setRefreshing] = useState(false);
   const [lastTick, setLastTick] = useState<Date | null>(null);
@@ -34,12 +34,16 @@ export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0 }: AutoRefreshP
     if (interval <= 0) return;
     const id = setInterval(() => {
       setRefreshing(true);
-      router.refresh();
-      setLastTick(new Date());
-      setTimeout(() => setRefreshing(false), 600);
+      void Promise.resolve()
+        .then(() => onRefresh(true))
+        .catch(() => undefined)
+        .finally(() => {
+          setLastTick(new Date());
+          setTimeout(() => setRefreshing(false), 600);
+        });
     }, interval * 1000);
     return () => clearInterval(id);
-  }, [interval, router]);
+  }, [interval, onRefresh]);
 
   const fetchedTime = updatedAt ? new Date(updatedAt) : lastTick;
 
@@ -90,9 +94,13 @@ export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0 }: AutoRefreshP
           size="sm"
           onClick={() => {
             setRefreshing(true);
-            router.refresh();
-            setLastTick(new Date());
-            setTimeout(() => setRefreshing(false), 600);
+            void Promise.resolve()
+              .then(() => onRefresh(false))
+              .catch(() => undefined)
+              .finally(() => {
+                setLastTick(new Date());
+                setTimeout(() => setRefreshing(false), 600);
+              });
           }}
         >
           <span className={cn('material-symbol text-base', refreshing && 'animate-spin')}>

@@ -8,7 +8,7 @@ import { getTenantLinks } from '@/lib/config';
 import { resolveHubSlug } from '@/lib/hub/assistant';
 import { SLUG_RE } from '@/lib/hub/control-api';
 import { diagnosticGate } from '@/lib/hub/diagnostic-gate';
-import { hubViewer, VIEWER_REQUIRED } from '@/lib/hub/gate';
+import { hubViewer, redirectExpiredHubSession, VIEWER_REQUIRED } from '@/lib/hub/gate';
 import { hubCaller } from '@/lib/hub/human-token';
 import { loadTenantModelAuth } from '@/lib/hub/model-auth';
 import { modelAuthGate } from '@/lib/hub/model-auth-gate';
@@ -29,6 +29,9 @@ export default async function TenantDetailPage({ params }: { params: Promise<{ s
   if (!(await hubViewer(`/fleet/${slug}`))) return <p role="alert">{VIEWER_REQUIRED}</p>;
   const hubSlug = resolveHubSlug();
   const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession(`/fleet/${slug}`);
+  }
   const readOpts = caller.humanToken ? { humanToken: caller.humanToken } : {};
   const [result, modelAuth] = await Promise.all([
     loadTenantDetail(slug, readOpts),

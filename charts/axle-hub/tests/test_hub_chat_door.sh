@@ -29,6 +29,7 @@ render "${BASE[@]}" --set assistantQueue.enabled=false \
 
 for f in "$tmp/off.yaml" "$tmp/door-off.yaml" "$tmp/queue-off.yaml"; do
   assert_not_grep 'axle-ingress-control-api-hub-chat' "$f" "hub-chat NetworkPolicy must stay absent when off ($f)"
+  assert_not_grep 'axle-egress-keycloak-hub-chat' "$f" "keycloak hub-chat egress NetworkPolicy must stay absent when off ($f)"
 done
 
 python3 - "$tmp/off.yaml" "$tmp/door-off.yaml" <<'PY' || fail "off-flag NetworkPolicies and realms.json must match"
@@ -101,6 +102,19 @@ assert np["spec"]["ingress"] == [{
 roles = [d for d in docs if d["kind"] == "Role" and d["metadata"]["namespace"] == "hub"]
 assert roles, "expected realm bootstrap Role in namespace hub"
 
+# NetworkPolicy allowing Keycloak pods to reach Hub Chat back-channel logout endpoint
+kc_eg = next((d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat"), None)
+assert kc_eg is not None, "missing axle-egress-keycloak-hub-chat NetworkPolicy"
+assert kc_eg["spec"]["egress"] == [{
+    "to": [{
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hub"}},
+        "podSelector": {"matchLabels": {"axle.dev/module": "open-webui", "axle.dev/component": "open-webui"}},
+    }],
+    "ports": [{"port": 8080, "protocol": "TCP"}],
+}], kc_eg["spec"]["egress"]
+ing = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-ingress-keycloak")
+assert ing["spec"]["policyTypes"] == ["Ingress"], ing["spec"]["policyTypes"]
+
 # Realm bootstrap ConfigMap: realms.json has hub-chat-admins + hub-chat with door audience & includeAmr
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
 open(f"{sys.argv[2]}/bootstrap.sh", "w").write(cm["data"]["bootstrap.sh"])
@@ -112,6 +126,7 @@ assert "control-api" not in (hc.get("audiences") or []) and "control-api" not in
 assert hc["includeAmr"] is True, hc
 assert hc["redirectUris"] == ["https://chat.example.test/oauth/oidc/callback"], hc
 assert hc["namespace"] == "hub", hc
+assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", hc
 print("hub-chat NetworkPolicy and realms.json ok")
 PY
 
@@ -128,7 +143,138 @@ hc = next(c for c in realms["hubRealm"]["clients"] if c["clientId"] == "hub-chat
 assert hc["customAudiences"] == ["assistant-openwebui"]
 assert hc["includeAmr"] is True
 assert hc["namespace"] == "hub"
+assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", hc
 print("implicit hub-chat realm injection ok")
+PY
+
+# 3a. A non-default Hub Chat port reaches both the Keycloak egress policy and the default back-channel URL.
+render "${BASE[@]}" --set assistantQueue.enabled=true \
+  --set-json 'assistantQueue.doors={"openwebui":{"enabled":true,"clientId":"hub-chat","audience":"assistant-openwebui","port":18080,"responders":[{"name":"poller","priority":1,"route":"queue","kinds":["turn"]}]}}' \
+  > "$tmp/on-port.yaml" || fail "non-default hub chat port must pass schema"
+python3 - "$tmp/on-port.yaml" <<'PY' || fail "non-default hub chat port render"
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+kc_eg = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat")
+assert kc_eg["spec"]["egress"][0]["ports"] == [{"port": 18080, "protocol": "TCP"}], kc_eg["spec"]["egress"]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+hc = next(c for c in json.loads(cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:18080/oauth/backchannel-logout", hc
+print("non-default hub chat port ok")
+PY
+
+# 3b. Explicit backchannelLogoutUrl passes JSON Schema validation, is preserved, and rejects whitespace.
+cat > "$tmp/explicit-backchannel.yaml" <<'YAML'
+assistantQueue:
+  enabled: true
+  doors:
+    openwebui:
+      enabled: true
+      clientId: hub-chat
+      audience: assistant-openwebui
+      responders:
+        - name: poller
+          priority: 1
+          route: queue
+          kinds: [turn]
+keycloak:
+  realmBootstrap:
+    hubRealm:
+      clients:
+        - clientId: hub-chat
+          secretName: keycloak-client-hub-chat
+          namespace: hub
+          redirectUris: [https://chat.example.test/oauth/oidc/callback]
+          backchannelLogoutUrl: http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout
+YAML
+render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" > "$tmp/explicit-bc.yaml" || fail "valid backchannelLogoutUrl must pass schema"
+python3 - "$tmp/explicit-bc.yaml" <<'PY' || fail "explicit backchannelLogoutUrl mismatch"
+import json, sys, yaml
+cm = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+hc = next(c for c in json.loads(cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", hc
+print("explicit backchannelLogoutUrl schema + render ok")
+PY
+if render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" \
+  --set 'keycloak.realmBootstrap.hubRealm.clients[0].backchannelLogoutUrl=http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel logout' \
+  >/dev/null 2>"$tmp/bad-bc.err"; then
+  fail "backchannelLogoutUrl with whitespace must fail schema"
+fi
+if render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" \
+  --set 'keycloak.realmBootstrap.hubRealm.clients[0].backchannelLogoutUrl=http://user:pass@open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout' \
+  >/dev/null 2>"$tmp/userinfo-bc.err"; then
+  fail "backchannelLogoutUrl with userinfo must fail schema"
+fi
+if render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" \
+  --set 'keycloak.realmBootstrap.hubRealm.clients[0].backchannelLogoutUrl=http://open-webui.hub.svc.cluster.local:18080/oauth/backchannel-logout' \
+  >/dev/null 2>"$tmp/mismatch-bc.err"; then
+  fail "backchannelLogoutUrl on a port the Keycloak egress policy does not allow must fail render"
+fi
+
+# 3c. Default back-channel URL matches the Hub Chat Service the open-webui chart renders.
+OW_CHART="$CHART_DIR/../../modules/open-webui/chart"
+OW_VALUES="$CHART_DIR/../../fleet-template/bootstrap/values/hub-chat.yaml"
+"${HELM}" template hub-chat "$OW_CHART" -f "$OW_VALUES" \
+  --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
+  --set 'hub.frameAncestors[0]=https://pulse.hub.example.test' \
+  --set platform.keycloak.url=https://auth.example.test \
+  --set database.host=10.0.0.5 \
+  --set 'network.database.cidrs[0]=10.0.0.5/32' \
+  --set network.database.egress=true \
+  --set 'network.keycloak.cidrs[0]=198.51.100.7/32' \
+  --set sidecar.backupBucket=example-hub-backups \
+  --set tools.image=registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  > "$tmp/ow-hub.yaml" || fail "hub Chat chart must render for the Service contract"
+python3 - "$tmp/ow-hub.yaml" "$tmp/on.yaml" <<'PY' || fail "back-channel URL must match the rendered Hub Chat Service"
+import json, sys, yaml
+ow = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+svc = next(d for d in ow if d["kind"] == "Service" and d["metadata"]["name"] == "open-webui")
+port = next(p["port"] for p in svc["spec"]["ports"] if p["name"] == "http")
+want = f"http://{svc['metadata']['name']}.{svc['metadata']['namespace']}.svc.cluster.local:{port}/oauth/backchannel-logout"
+hub = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+cm = next(d for d in hub if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+hc = next(c for c in json.loads(cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert hc["backchannelLogoutUrl"] == want, (hc["backchannelLogoutUrl"], want)
+eg = next(d for d in hub if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat")
+assert eg["spec"]["egress"][0]["ports"] == [{"port": port, "protocol": "TCP"}], eg["spec"]["egress"]
+print("back-channel URL matches rendered Hub Chat Service ok")
+PY
+
+# 3d. A non-default Open WebUI Service port must be paired with the same Hub door port.
+"${HELM}" template hub-chat "$OW_CHART" -f "$OW_VALUES" \
+  --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
+  --set 'hub.frameAncestors[0]=https://pulse.hub.example.test' \
+  --set platform.keycloak.url=https://auth.example.test \
+  --set database.host=10.0.0.5 \
+  --set 'network.database.cidrs[0]=10.0.0.5/32' \
+  --set network.database.egress=true \
+  --set 'network.keycloak.cidrs[0]=198.51.100.7/32' \
+  --set sidecar.backupBucket=example-hub-backups \
+  --set tools.image=registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  --set openWebui.port=18080 \
+  > "$tmp/ow-hub-port.yaml" || fail "hub Chat chart must render a non-default Service port"
+render "${BASE[@]}" --set assistantQueue.enabled=true \
+  --set-json 'assistantQueue.doors={"openwebui":{"enabled":true,"clientId":"hub-chat","audience":"assistant-openwebui","port":18080,"responders":[{"name":"poller","priority":1,"route":"queue","kinds":["turn"]}]}}' \
+  > "$tmp/on-port-pair.yaml" || fail "paired hub chat port must render"
+python3 - "$tmp/ow-hub-port.yaml" "$tmp/on-port-pair.yaml" "$tmp/on.yaml" <<'PY' || fail "non-default Hub Chat port pairing"
+import json, sys, yaml
+ow = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+svc = next(d for d in ow if d["kind"] == "Service" and d["metadata"]["name"] == "open-webui")
+port = next(p["port"] for p in svc["spec"]["ports"] if p["name"] == "http")
+assert port == 18080, port
+want = f"http://{svc['metadata']['name']}.{svc['metadata']['namespace']}.svc.cluster.local:{port}/oauth/backchannel-logout"
+paired = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+cm = next(d for d in paired if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+hc = next(c for c in json.loads(cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert hc["backchannelLogoutUrl"] == want, (hc["backchannelLogoutUrl"], want)
+eg = next(d for d in paired if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat")
+assert eg["spec"]["egress"][0]["ports"] == [{"port": port, "protocol": "TCP"}], eg["spec"]["egress"]
+default_hub = [d for d in yaml.safe_load_all(open(sys.argv[3])) if d]
+default_cm = next(d for d in default_hub if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+default_hc = next(c for c in json.loads(default_cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert default_hc["backchannelLogoutUrl"] != want, default_hc["backchannelLogoutUrl"]
+print("non-default Hub Chat port pairing ok")
 PY
 
 # 4. PRD N13 fail-closed guards: control-api as door audience or client audience must fail render.
@@ -224,9 +370,14 @@ done
   # shellcheck disable=SC1091
   source "$tmp/fns.sh"
 
-  # Case A: hub-chat with customAudiences + includeAmr (no requireOtp)
-  ensure_client hub '{"clientId":"hub-chat","secretName":"keycloak-client-hub-chat","namespace":"hub","customAudiences":["assistant-openwebui"],"includeAmr":true,"redirectUris":["https://chat.example.test/oauth/oidc/callback"]}' scope-groups
+  # Case A: hub-chat with customAudiences + includeAmr (no requireOtp) + backchannelLogoutUrl
+  ensure_client hub '{"clientId":"hub-chat","secretName":"keycloak-client-hub-chat","namespace":"hub","customAudiences":["assistant-openwebui"],"includeAmr":true,"backchannelLogoutUrl":"http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout","redirectUris":["https://chat.example.test/oauth/oidc/callback"]}' scope-groups
   cp "$tmp/last-client.json" "$tmp/client-a.json"
+
+  # Pulse client: revoke offline tokens on logout even without a back-channel URL.
+  rm -f "$tmp/state/client"
+  ensure_client hub '{"clientId":"pulse","secretName":"keycloak-client-pulse","redirectUris":[]}' scope-groups
+  cp "$tmp/last-client.json" "$tmp/client-pulse.json"
 
   # Case B: both requireOtp and includeAmr -> exactly one oidc-amr-mapper, and OTP executions get AMR refs
   rm -f "$tmp/state/client"
@@ -234,7 +385,7 @@ done
   cp "$tmp/last-client.json" "$tmp/client-b.json"
 ) || fail "ensure_client / ensure_otp_flow stub run failed"
 
-python3 - "$tmp/client-a.json" "$tmp/client-b.json" "$tmp/otp-configs.jsonl" <<'PY' || fail "client mapper or OTP AMR assertions failed"
+python3 - "$tmp/client-a.json" "$tmp/client-b.json" "$tmp/otp-configs.jsonl" "$tmp/client-pulse.json" <<'PY' || fail "client mapper or OTP AMR assertions failed"
 import json, sys
 
 ca = json.load(open(sys.argv[1]))
@@ -245,6 +396,9 @@ assert len(aud_m) == 1 and aud_m[0]["config"]["included.custom.audience"] == "as
 assert aud_m[0]["config"]["access.token.claim"] == "true" and aud_m[0]["config"]["id.token.claim"] == "false"
 assert "included.client.audience" not in aud_m[0]["config"]
 assert len(amr_m) == 1 and amr_m[0]["config"] == {"id.token.claim": "true", "access.token.claim": "true", "claim.name": "amr"}, amr_m
+assert ca["attributes"]["backchannel.logout.url"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", ca["attributes"]
+assert ca["attributes"]["backchannel.logout.session.required"] == "true", ca["attributes"]
+assert ca["attributes"]["backchannel.logout.revoke.offline.tokens"] == "true", ca["attributes"]
 assert "authenticationFlowBindingOverrides" not in ca
 
 cb = json.load(open(sys.argv[2]))
@@ -256,6 +410,8 @@ cfgs = [json.loads(line) for line in open(sys.argv[3]) if line.strip()]
 by_alias = {c["alias"]: c["config"] for c in cfgs}
 assert by_alias["operator-otp-auth-username-password-form"] == {"default.reference.value": "pwd", "default.reference.maxAge": "86400"}, by_alias
 assert by_alias["operator-otp-auth-otp-form"] == {"default.reference.value": "otp", "default.reference.maxAge": "86400"}, by_alias
+pulse = json.load(open(sys.argv[4]))
+assert pulse["attributes"]["backchannel.logout.revoke.offline.tokens"] == "true", pulse["attributes"]
 print("ensure_client customAudiences + oidc-amr-mapper + operator-otp AMR config ok")
 PY
 
@@ -321,5 +477,34 @@ if render "${BASE[@]}" -f "$tmp/dup-personas.yaml" >/dev/null 2>"$tmp/dup.err"; 
   fail "duplicate hubAgents persona ids must fail render"
 fi
 grep -q 'duplicates persona main' "$tmp/dup.err" || fail "expected duplicate persona error, got: $(cat "$tmp/dup.err")"
+
+# Keycloak hub-chat egress is additive: platform default-deny still selects every
+# platform pod for DNS and extraCidrs, so enabling the door does not isolate Keycloak.
+PLATFORM_CHART="$(cd "$(dirname "$0")/../../axle-platform" && pwd)"
+"${HELM}" template platform "${PLATFORM_CHART}" \
+  --set 'platformNetwork.egress.extraCidrs[0].cidr=10.9.8.7/32' \
+  --set 'platformNetwork.egress.extraCidrs[0].ports={5432}' \
+  > "$tmp/platform.yaml"
+python3 - "$tmp/on.yaml" "$tmp/platform.yaml" <<'PY' || fail "Keycloak must keep platform DNS and database egress when the hub-chat door is on"
+import sys, yaml
+
+def docs(path):
+    return [d for d in yaml.safe_load_all(open(path)) if d]
+
+hub = docs(sys.argv[1])
+platform = docs(sys.argv[2])
+kc = next(d for d in hub if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat")
+assert kc["spec"]["podSelector"]["matchLabels"], kc["spec"]["podSelector"]
+deny = next(d for d in platform if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-default-deny"))
+assert deny["spec"]["podSelector"] == {}, deny["spec"]["podSelector"]
+assert "Egress" in deny["spec"]["policyTypes"], deny["spec"]["policyTypes"]
+dns = next(d for d in platform if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-egress-dns"))
+assert dns["spec"]["podSelector"] == {}, dns["spec"]["podSelector"]
+assert any(p.get("port") == 53 for rule in dns["spec"]["egress"] for p in rule.get("ports", [])), dns
+db = next(d for d in platform if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-egress-cidr-0"))
+assert db["spec"]["podSelector"] == {}, db["spec"]["podSelector"]
+assert db["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] == "10.9.8.7/32", db
+print("keycloak hub-chat egress stays additive with platform DNS and extraCidrs")
+PY
 
 pass

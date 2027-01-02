@@ -148,16 +148,14 @@ describe('/admin on the hub', () => {
     process.env.PULSE_MODE = 'hub';
     await expect(render()).rejects.toThrow('REDIRECT /auth/signin?callbackUrl=%2Fadmin');
   });
-  it("warns when the admin's sign-in lapsed and reads fell back to the service token", async () => {
+  it("redirects when the admin's sign-in lapsed without falling back to the service token", async () => {
     process.env.PULSE_MODE = 'hub';
     state.user = { id: 'c', roles: ['pulse-admin'] };
     state.humanState = 'reauth';
-    const html = await render({ event: '%bad' });
-    expect(html).toContain('Your hub sign-in has expired');
-    expect(html).toContain('The event prefix was ignored');
-    expect(state.loads).toEqual([
-      { filters: { prefix: '', actor: '', q: '', from: '', to: '', tenant: '' } },
-    ]);
+    await expect(render({ event: '%bad' })).rejects.toThrow(
+      'REDIRECT /auth/signin?callbackUrl=%2Fadmin',
+    );
+    expect(state.loads).toEqual([]);
   });
   it('passes the HP18 audit search params, validated, to the read model', async () => {
     process.env.PULSE_MODE = 'hub';

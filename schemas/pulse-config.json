@@ -82,6 +82,20 @@
         "viewerGroup": {
           "type": "string",
           "default": "pulse-viewers"
+        },
+        "sessionIdleSeconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 86400,
+          "default": 43200,
+          "description": "Pulse session idle timeout in seconds (aligned with Keycloak ssoSessionIdleTimeout). JSON Schema checks the range only; Pulse startup rejects sessionMaxSeconds < sessionIdleSeconds."
+        },
+        "sessionMaxSeconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 86400,
+          "default": 86400,
+          "description": "Pulse absolute session max lifespan in seconds (aligned with Keycloak ssoSessionMaxLifespan). JSON Schema checks the range only; Pulse startup rejects sessionMaxSeconds < sessionIdleSeconds."
         }
       }
     },

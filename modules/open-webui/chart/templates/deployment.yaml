@@ -162,7 +162,11 @@ spec:
             - name: OPENID_REDIRECT_URI
               value: {{ printf "%s%s" $baseUrl .Values.sso.redirectPath | quote }}
             - name: OAUTH_AUTO_REDIRECT
-              value: {{ .Values.sso.autoRedirect | quote }}
+              value: {{ include "module.ssoAutoRedirect" . | quote }}
+            - name: ENABLE_OAUTH_BACKCHANNEL_LOGOUT
+              value: "true"
+            - name: WEBUI_AUTH_SIGNOUT_REDIRECT_URL
+              value: {{ include "module.hubSignOutRedirectUrl" . | quote }}
             - name: ENABLE_OAUTH_ROLE_MANAGEMENT
               value: "true"
             - name: OAUTH_ROLES_CLAIM
@@ -361,7 +365,7 @@ spec:
             - name: OPENID_REDIRECT_URI
               value: {{ printf "%s%s" $baseUrl .Values.sso.redirectPath | quote }}
             - name: OAUTH_AUTO_REDIRECT
-              value: {{ .Values.sso.autoRedirect | quote }}
+              value: {{ include "module.ssoAutoRedirect" . | quote }}
             {{- end }}
             # --- no internet from a tenant namespace
             - name: OFFLINE_MODE

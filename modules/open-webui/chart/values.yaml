@@ -217,7 +217,9 @@ sso:
   providerName: Sign in with SSO
   scopes: openid email profile
   # Send the browser straight to Keycloak instead of showing the provider button.
-  autoRedirect: false
+  # null defaults to true when hub.enabled=true (avoids a second sign-in prompt
+  # when launching Hub Chat from Hub Pulse, axle #96) and false on spokes.
+  autoRedirect: null
   # OIDC callback path (module.yaml sso.redirectPath).
   redirectPath: /oauth/oidc/callback
 
@@ -351,6 +353,14 @@ hub:
   maxSessionSeconds: 43200
   # Optional https:// origins allowed to frame hub Chat (e.g. hub Pulse origin).
   frameAncestors: []
+  # Hub Pulse public origin (https://<pulse-host>). Required in hub mode unless
+  # signOutRedirectUrl is set. Chat sign-out defaults to
+  # <pulsePublicUrl>/api/auth/federated-logout so Pulse cookies are cleared and
+  # Keycloak SSO ends with the Pulse id_token_hint.
+  pulsePublicUrl: ""
+  # Optional post-signout redirect URL (WEBUI_AUTH_SIGNOUT_REDIRECT_URL).
+  # Empty defaults to hub.pulsePublicUrl + /api/auth/federated-logout.
+  signOutRedirectUrl: ""
   controlApi:
     # Namespace of control-api; empty = platform.namespace.
     namespace: ""

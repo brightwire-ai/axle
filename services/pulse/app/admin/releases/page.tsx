@@ -4,6 +4,7 @@ import { HubHeader } from '@/components/hub/hub-ui';
 import { ReleasesView } from '@/components/hub/releases-view';
 import { auth } from '@/lib/auth';
 import { isAdmin, type PulseUser } from '@/lib/auth-types';
+import { redirectExpiredHubSession } from '@/lib/hub/gate';
 import { hubCaller } from '@/lib/hub/human-token';
 import { loadHubReleases } from '@/lib/hub/releases';
 import { pulseMode } from '@/lib/modules';
@@ -33,6 +34,9 @@ export default async function HubReleasesPage() {
     );
   }
   const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession('/admin/releases');
+  }
   const model = await loadHubReleases(caller.humanToken ? { humanToken: caller.humanToken } : {});
   return (
     <div className="space-y-6 py-6">

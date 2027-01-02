@@ -310,6 +310,15 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9._:-]{1,64}$"
           }
+        },
+        "backchannelLogoutUrl": {
+          "type": "string",
+          "pattern": "^https?://[^/\\s@?#]+(?::[0-9]{1,5})?(?:/[^\\s]*)?$",
+          "description": "Optional OIDC back-channel logout URL (sets Keycloak client attribute backchannel.logout.url). Must be an http(s) URL without userinfo. When the Hub Chat door is enabled, the hub-chat client URL must match the default open-webui Service URL the Keycloak egress NetworkPolicy allows."
+        },
+        "backchannelLogoutSessionRequired": {
+          "type": "boolean",
+          "description": "Whether Keycloak includes sid in back-channel logout tokens (sets backchannel.logout.session.required; defaults to true when backchannelLogoutUrl is set)."
         }
       }
     },
@@ -5561,6 +5570,12 @@
               "audience": {
                 "type": "string",
                 "pattern": "^$|^[A-Za-z0-9._:-]{1,64}$"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": "Hub Chat Service port for Keycloak back-channel logout. Defaults to 8080, matching modules/open-webui openWebui.port."
               },
               "hubAgents": {
                 "type": "object",

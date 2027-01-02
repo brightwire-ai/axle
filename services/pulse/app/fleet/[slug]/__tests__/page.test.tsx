@@ -240,19 +240,23 @@ describe('/fleet/<slug> gate', () => {
     expect(html).toContain('>Refresh</button>');
   });
 
-  it('shows a top reauth banner and disables actions when an admin session needs re-auth', async () => {
+  it('redirects on reauth without loading tenant state, and shows banner for none', async () => {
     process.env.PULSE_MODE = 'hub';
-    for (const humanState of ['reauth', 'none'] as const) {
-      state.user = { id: 'c', roles: ['pulse-admin'] };
-      state.humanState = humanState;
-      state.humanToken = null;
-      const html = await render('sample-spoke');
-      const noticeMatch = html.match(/<div[^>]*role="status"[^>]*>[\s\S]*?<\/div>/);
-      expect(noticeMatch?.[0]).toContain(
-        'Your hub sign-in has expired: sign in again to connect or change subscriptions.',
-      );
-      expect(noticeMatch?.[0]).toContain('href="/auth/signin?callbackUrl=%2Ffleet%2Fsample-spoke"');
-      expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Sign in<\/button>/);
-    }
+    state.user = { id: 'c', roles: ['pulse-admin'] };
+    state.humanState = 'reauth';
+    state.humanToken = null;
+    await expect(render('sample-spoke')).rejects.toThrow(
+      'REDIRECT /auth/signin?callbackUrl=%2Ffleet%2Fsample-spoke',
+    );
+    expect(state.loads).toEqual([]);
+
+    state.humanState = 'none';
+    const html = await render('sample-spoke');
+    const noticeMatch = html.match(/<div[^>]*role="status"[^>]*>[\s\S]*?<\/div>/);
+    expect(noticeMatch?.[0]).toContain(
+      'Your hub sign-in has expired: sign in again to connect or change subscriptions.',
+    );
+    expect(noticeMatch?.[0]).toContain('href="/auth/signin?callbackUrl=%2Ffleet%2Fsample-spoke"');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Sign in<\/button>/);
   });
 });

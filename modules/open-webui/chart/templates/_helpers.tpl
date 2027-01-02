@@ -214,6 +214,48 @@ Never anything but empty outside hub mode.
 {{- end -}}
 
 {{/*
+OAUTH_AUTO_REDIRECT value: explicit boolean when set; otherwise true in hub
+profile (avoids a second sign-in prompt when opening Hub Chat from Hub Pulse,
+axle #96) and false on spokes.
+*/}}
+{{- define "module.ssoAutoRedirect" -}}
+{{- if kindIs "invalid" .Values.sso.autoRedirect -}}
+{{- ternary "true" "false" .Values.hub.enabled -}}
+{{- else -}}
+{{- ternary "true" "false" .Values.sso.autoRedirect -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+hub.pulsePublicUrl: https:// origin of Hub Pulse, no path, credentials, or
+whitespace. Required in hub mode unless hub.signOutRedirectUrl is set.
+*/}}
+{{- define "module.hubPulsePublicUrl" -}}
+{{- $url := trimSuffix "/" (toString (.Values.hub.pulsePublicUrl | default "")) -}}
+{{- if not (regexMatch "^https://[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?$" $url) -}}
+{{- fail (printf "hub.pulsePublicUrl must be an https:// origin without path (got %q)" $url) -}}
+{{- end -}}
+{{- $url -}}
+{{- end -}}
+
+{{/*
+WEBUI_AUTH_SIGNOUT_REDIRECT_URL for hub Chat: validates explicit https:// URL
+without embedded credentials or whitespace/quotes; defaults to Hub Pulse
+/api/auth/federated-logout so Chat sign-out also ends the Pulse session.
+*/}}
+{{- define "module.hubSignOutRedirectUrl" -}}
+{{- $override := toString (.Values.hub.signOutRedirectUrl | default "") -}}
+{{- if $override -}}
+{{- if not (regexMatch "^https://[^/@[:space:]\"']+(/[^[:space:]\"']*)?$" $override) -}}
+{{- fail (printf "hub.signOutRedirectUrl must be an https:// URL without credentials or whitespace (got %q)" $override) -}}
+{{- end -}}
+{{- $override -}}
+{{- else -}}
+{{- printf "%s/api/auth/federated-logout" (include "module.hubPulsePublicUrl" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Fail-closed validation for hub.pipes (in-cluster PostSync Pipe reconciler).
 Always called so enabling hub.pipes on a spoke install fails render immediately.
 */}}

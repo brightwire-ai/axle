@@ -4,6 +4,7 @@ import { HubHeader } from '@/components/hub/hub-ui';
 import { HubSecretsView } from '@/components/hub/secrets-view';
 import { auth } from '@/lib/auth';
 import { isAdmin, type PulseUser } from '@/lib/auth-types';
+import { redirectExpiredHubSession } from '@/lib/hub/gate';
 import { hubCaller } from '@/lib/hub/human-token';
 import { ENTRY_REAUTH } from '@/lib/hub/secret-entry-copy';
 import { loadHubSecrets, parseSecretFilters } from '@/lib/hub/secrets';
@@ -61,6 +62,9 @@ export default async function HubSecretsPage({
   }
   const { filters, errors, request } = parseSecretFilters((await searchParams) ?? {});
   const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession('/admin/secrets');
+  }
   // The admin's token stays on the server; the view gets the allowlisted rows only.
   const model = await loadHubSecrets(
     filters,
