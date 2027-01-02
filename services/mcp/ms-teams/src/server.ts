@@ -643,7 +643,7 @@ export function buildMcpServer(
     'teams_read_attachment',
     {
       description:
-        'WHAT: Read one file attached to a channel message as text — Word (.docx), PowerPoint (.pptx), Excel (.xlsx), text-layer PDF and plain-text files — from the SharePoint copy behind the attachment. Nothing is uploaded or copied: the file is read where the team put it. ' +
+        "WHAT: Read one file attached to a channel message as text — Word (.docx), PowerPoint (.pptx), Excel (.xlsx), text-layer PDF and plain-text files — from the SharePoint copy behind the attachment. Only files stored in that channel's files folder are read. Nothing is uploaded or copied: the file is read where the team put it. " +
         `The file must fit TEAMS_MAX_ATTACHMENT_BYTES and the text is capped at ${policy.maxAttachmentChars} characters (truncated=true when cut). ` +
         "WHEN to use: A message shows an attachment (name, type, url) and someone asks what the document says, or wants it summarised or answered questions about. Give the attachment's name, or its 1-based index. message_id may be a root message or a reply; for a reply also pass root_message_id (the root id used with teams_list_replies). A reply that does not belong to that root is refused and nothing is read. " +
         'WHEN NOT: Not for images, audio, video or archives; a scanned PDF with no text layer is refused as unreadable. Channel messages only; no chats.' +

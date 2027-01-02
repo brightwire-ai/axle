@@ -14,13 +14,17 @@
  * Safety: the contentUrl only ever builds Graph paths on graph.microsoft.com — it
  * is never fetched directly, and the Graph token is never sent to the SharePoint
  * host the download redirect lands on (fetch strips Authorization across origins).
- * Sharing links (":u:"-style paths) are refused. Attachment names are untrusted
- * data: collapsed to one line, never logged. No file bytes or extracted text are
- * logged. Size and character caps match sharepoint_get_doc
+ * Sharing links (":u:"-style paths) are refused. The URL host must match the team
+ * site, and the resolved file must sit in that channel's files folder (same drive,
+ * under the folder), unless actor ACL is on and the actor is an ACL admin. With
+ * actor ACL off the binding still applies. Attachment names
+ * are untrusted data: collapsed to one line, never logged. No file bytes or
+ * extracted text are logged. Size and character caps match sharepoint_get_doc
  * (TEAMS_MAX_ATTACHMENT_BYTES / TEAMS_MAX_ATTACHMENT_CHARS).
  */
 
 import { capText, type DocText, extractDocumentText } from '../../sharepoint/src/document.js';
+import { actorIsAdmin } from './actor-access.js';
 import {
   type GraphChatMessage,
   getChannelMessage,
@@ -95,8 +99,26 @@ export function pickAttachment(
 const SHAREPOINT_HOST_RE =
   /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.(sharepoint\.com|sharepoint\.us)$/i;
 
+const OUTSIDE_CHANNEL_FILES =
+  "the attachment is stored outside this channel's files, so it can't be read for you";
+
+/** Deepest parent walk from a drive item up to the channel files folder. */
+const MAX_PARENT_WALK = 16;
+
+function hostOfWebUrl(webUrl: string | null | undefined): string | null {
+  try {
+    const host = new URL((webUrl ?? '').trim()).hostname.toLowerCase();
+    return host || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Host and decoded path segments of an attachment's SharePoint file URL, or a refusal. */
-export function sharePointUrlParts(contentUrl: string | null | undefined): {
+export function sharePointUrlParts(
+  contentUrl: string | null | undefined,
+  expectedHost?: string,
+): {
   host: string;
   segments: string[];
 } {
@@ -113,6 +135,9 @@ export function sharePointUrlParts(contentUrl: string | null | undefined): {
     throw new SafetyError(
       "the attachment is not a file stored in this tenant's SharePoint, so it cannot be read",
     );
+  }
+  if (expectedHost && url.hostname.toLowerCase() !== expectedHost.trim().toLowerCase()) {
+    throw new SafetyError(OUTSIDE_CHANNEL_FILES);
   }
   let segments: string[];
   try {
@@ -148,6 +173,82 @@ function drivePath(webUrl: string): string | null {
 }
 
 type DriveItemRef = { id?: string; name?: string; size?: number; folder?: unknown };
+
+type ParentReference = { driveId?: string; id?: string; path?: string };
+
+type ChannelFilesFolder = {
+  id?: string;
+  webUrl?: string;
+  parentReference?: ParentReference;
+};
+
+type DriveItemParent = { id?: string; parentReference?: ParentReference };
+
+async function channelFilesFolder(
+  creds: TenantCreds,
+  teamId: string,
+  channelId: string,
+): Promise<ChannelFilesFolder> {
+  try {
+    return await graphJson<ChannelFilesFolder>(
+      creds,
+      `/teams/${encodeURIComponent(teamId)}/channels/${encodeURIComponent(channelId)}/filesFolder` +
+        `?$select=id,parentReference,webUrl`,
+    );
+  } catch {
+    throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+  }
+}
+
+/**
+ * Require the resolved item to live on the channel files folder's drive and
+ * under that folder. Walks parentReference ids with a bounded depth. No
+ * download happens here.
+ */
+async function assertItemInChannelFiles(
+  creds: TenantCreds,
+  opts: { driveId: string; itemId: string; folder: ChannelFilesFolder },
+): Promise<void> {
+  const folderId = (opts.folder.id ?? '').trim();
+  const folderDriveId = (opts.folder.parentReference?.driveId ?? '').trim();
+  if (!folderId || !folderDriveId || opts.driveId !== folderDriveId) {
+    throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+  }
+  let item: DriveItemParent;
+  try {
+    item = await graphJson<DriveItemParent>(
+      creds,
+      `/drives/${encodeURIComponent(opts.driveId)}/items/${encodeURIComponent(opts.itemId)}` +
+        `?$select=id,parentReference`,
+    );
+  } catch {
+    throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+  }
+  const itemDriveId = (item.parentReference?.driveId ?? opts.driveId).trim();
+  if (itemDriveId !== folderDriveId) {
+    throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+  }
+  let parentId = (item.parentReference?.id ?? '').trim();
+  const seen = new Set<string>();
+  for (let depth = 0; depth < MAX_PARENT_WALK; depth += 1) {
+    if (!parentId) throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+    if (parentId === folderId) return;
+    if (seen.has(parentId)) throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+    seen.add(parentId);
+    let parent: DriveItemParent;
+    try {
+      parent = await graphJson<DriveItemParent>(
+        creds,
+        `/drives/${encodeURIComponent(folderDriveId)}/items/${encodeURIComponent(parentId)}` +
+          `?$select=id,parentReference`,
+      );
+    } catch {
+      throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+    }
+    parentId = (parent.parentReference?.id ?? '').trim();
+  }
+  throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+}
 
 /**
  * Resolve a SharePoint file URL to its drive item: try the site path shortest
@@ -260,8 +361,28 @@ export async function readAttachmentDocument(
     rootMessageId: opts.rootMessageId,
   });
   const { attachment, index } = pickAttachment(message.attachments, opts);
-  const parts = sharePointUrlParts(attachment.contentUrl);
+  const adminException = await actorIsAdmin(creds);
+  let parts: { host: string; segments: string[] };
+  let folder: ChannelFilesFolder | undefined;
+  if (adminException) {
+    parts = sharePointUrlParts(attachment.contentUrl);
+  } else {
+    // Host regex first so a foreign host is refused before any further Graph call.
+    sharePointUrlParts(attachment.contentUrl);
+    folder = await channelFilesFolder(creds, teamId, channelId);
+    const siteHost = hostOfWebUrl(folder.webUrl);
+    if (!siteHost) throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+    parts = sharePointUrlParts(attachment.contentUrl, siteHost);
+  }
   const { siteId, driveId, item } = await resolveDriveItem(creds, parts);
+  if (!adminException) {
+    if (!item.id) throw new SafetyError(OUTSIDE_CHANNEL_FILES);
+    await assertItemInChannelFiles(creds, {
+      driveId,
+      itemId: item.id,
+      folder: folder ?? {},
+    });
+  }
   if (typeof item.size === 'number' && item.size > opts.maxBytes) {
     throw new SafetyError(
       `Attachment size ${item.size} exceeds TEAMS_MAX_ATTACHMENT_BYTES (${opts.maxBytes})`,

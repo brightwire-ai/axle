@@ -221,6 +221,16 @@ describe('no chat tools — every tool against a recording Graph stub', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
+      if (url.includes('/filesFolder')) {
+        return new Response(
+          JSON.stringify({
+            id: 'folder-channel',
+            webUrl: 'https://contoso.sharepoint.com/sites/Corp/Shared Documents/General',
+            parentReference: { driveId: 'drive-sweep', id: 'root-sweep' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
       if (/\/sites\/[^/]+:\//.test(url)) {
         return new Response(JSON.stringify({ id: 'site-sweep' }), {
           status: 200,
@@ -242,7 +252,22 @@ describe('no chat tools — every tool against a recording Graph stub', () => {
       }
       if (url.includes('/drives/') && url.includes('/root:/')) {
         return new Response(
-          JSON.stringify({ id: 'item-sweep', name: 'notes.txt', size: 20, file: {} }),
+          JSON.stringify({
+            id: 'item-sweep',
+            name: 'notes.txt',
+            size: 20,
+            file: {},
+            parentReference: { driveId: 'drive-sweep', id: 'folder-channel' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('/items/item-sweep') && !url.includes('/content')) {
+        return new Response(
+          JSON.stringify({
+            id: 'item-sweep',
+            parentReference: { driveId: 'drive-sweep', id: 'folder-channel' },
+          }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
