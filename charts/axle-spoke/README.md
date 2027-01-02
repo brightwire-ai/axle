@@ -193,7 +193,10 @@ Service) instead of its default `GET /` (`docs/runbooks/channels.md` 5b).
 The pack image is a separate, signed OCI image. `unpack-pack` runs it and
 copies `/pack` into an `emptyDir`; `verify-pack` checks the manifest signature
 (`pack.sig`, a cosign `sign-blob` over `pack.yaml` made with the KMS signing
-key) and then every file's sha256 against `pack.yaml`; the gateway mounts
+key) and then every file's sha256 against `pack.yaml`. The hash check also
+refuses any symlink under the pack and any listed path that resolves outside
+the pack root. `compose-config` does not follow a pack symlink when it seeds
+overlay or persona files. The gateway mounts
 `skills/`, `plugins/` and
 `pack.yaml` from that `emptyDir` read-only. An `image:` volume would avoid the
 copy but is beta in Kubernetes 1.31 and not available on Autopilot.
