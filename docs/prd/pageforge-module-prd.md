@@ -3,14 +3,16 @@
 | Field | Value |
 |---|---|
 | Product | `modules/pageforge`: an opt-in Axle module (PRD 14.2 M1-M12) that renders customer-ready collateral (PDF reports and one-pagers, decks, diagrams, social images) from a content spec and a per-spoke brand kit, stores versioned assets with machine check reports in a tenant assets bucket, and exposes a governed tool surface (`mcp-pageforge`). Replaces the PageForge feature built into the Pulse image |
-| Status | DRAFT v0.1 for Gabriela review, Casey decisions on the EPIC card |
+| Status | DRAFT v0.1 for reviewer seat review, owner decisions on the EPIC card |
 | Date | 2026-09-23 |
-| Author | Claude (Fable 5.1) with Casey |
-| Parent | `docs/prd/pageforge-collateral-prd.md` (v0.1): the candid assessment of the legacy PageForge and the Brightwire marketing loop. This PRD carries its technical half (sections 2.1, 2.3 causes 1-6 and 10, 3, appendix A) forward and supersedes them. The team, skills, harness and board half moves to a separate PRD (`docs/prd/collateral-team-prd.md`, to be written) |
+| Author | Claude (Fable 5.1) with the owner |
+| Parent | `docs/prd/pageforge-collateral-prd.md` (v0.1): the candid assessment of the legacy PageForge and the exemplar marketing loop. This PRD carries its technical half (sections 2.1, 2.3 causes 1-6 and 10, 3, appendix A) forward and supersedes them. The team, skills, harness and board half moves to a separate PRD (`docs/prd/collateral-team-prd.md`, to be written) |
 | Amends | Axle Platform PRD 14.2 data-class table (PageForge row: "tenant docs bucket" becomes a tenant assets bucket) and 22.1 ("PageForge documents and decks" row); `docs/plan/platform-improvement-backlog.md` idea M1 (decision: module) |
 | Companion | `docs/runbooks/module-authoring.md`, `docs/runbooks/mcp-server-porting.md`, `docs/plan/site-module-plan.md` (media lane and `brand.json` tokens), `docs/plan/skill-triage-2026-09-20.md` (`client-pageforge` REWRITE, `spoke-pageforge` DROP) |
 | Plan | `docs/plan/pageforge-module-plan.md`, written after the P0 spike (section 7) |
 | Cost estimate | dev: 25-30 runner cards at the measured USD 5-25 per card, so about USD 300-500 in LLM and runner spend, plus 6-8 human hours (Terraform apply, fleet PRs, font licence check, gate reviews); run: USD 10-15 per opted-in spoke per month (section 7.3) |
+
+Historical decision records are marked; current canary decision: ADR-017.
 
 ---
 
@@ -62,7 +64,7 @@ Three consequences drive the design: the renderer cannot do print, every asset i
 | D6 | **Previews return to agents as image content, to humans through Pulse SSO routes.** No signed URLs, so no signing key in the spoke | Signed GCS URLs (parent PRD): needs `iam.serviceAccounts.signBlob` on the tenant GSA or a private key, and links leak |
 | D7 | **Publish is a human act in P1** (Pulse admin, `pulse-admins` group) and a gated destructive tool in P3 once the Control API approval store exists | Agent publish from day one: the gateway answers 403 `approval_required` for destructive tools and approvals are a Control API follow-up (porting runbook section 1) |
 
-Open questions for Casey are in section 8.
+Open questions for the owner are in section 8.
 
 ---
 
@@ -183,7 +185,7 @@ Two further kinds exist for runners only, denied to personas by tool policy: `ty
 | `social` | default background per template, watermark placement, safe-area insets |
 | `rules` | machine rules: `forbiddenPairs` (text on background), `minContrast` (4.5 body, 3.0 large), `minSizes` |
 
-The renderer generates every derived artefact from this file: the Typst `brand` dictionary, the Vega-Lite theme, the D2 theme, and, for the site module, a CSS custom-properties file if it wants one. `brand-kits/<slug>.css` in the docs bucket is deleted. Brightwire's `BRAND.md` 2.1-2.6 maps onto v2 one-to-one (parent PRD 3.4); the `brand-extraction` skill (team PRD) drafts v2 for a new spoke and runs the validator.
+The renderer generates every derived artefact from this file: the Typst `brand` dictionary, the Vega-Lite theme, the D2 theme, and, for the site module, a CSS custom-properties file if it wants one. `brand-kits/<slug>.css` in the docs bucket is deleted. The exemplar spoke's `BRAND.md` 2.1-2.6 maps onto v2 one-to-one (parent PRD 3.4); the `brand-extraction` skill (team PRD) drafts v2 for a new spoke and runs the validator.
 
 ### 3.5 Templates and golden renders
 
@@ -267,7 +269,7 @@ Module verify suite (`verify/verify.sh`, PostSync Job, and M10): renderer `/read
 
 ## 5. Migration and retirement
 
-1. **Legacy documents**: a one-time `module-tools` Job per opted-in spoke copies `documents/**.html`, their `assets/`, and `pdf-cache/*.pdf` from the docs bucket to `legacy/<original path>` in the assets bucket, writes an index, and leaves the docs bucket untouched until the fleet PR that removes the `documents/` HTML (Casey-approved per spoke, since the docs builder currently copies everything under that prefix into the site build). Brightwire's brochure trail and Diana's canon packs are archived the same way from the migration export, as reference material for the golden set.
+1. **Legacy documents**: a one-time `module-tools` Job per opted-in spoke copies `documents/**.html`, their `assets/`, and `pdf-cache/*.pdf` from the docs bucket to `legacy/<original path>` in the assets bucket, writes an index, and leaves the docs bucket untouched until the fleet PR that removes the `documents/` HTML (hub-admin-approved per spoke, since the docs builder currently copies everything under that prefix into the site build). The exemplar spoke's brochure trail and the designer seat's canon packs are archived the same way from the migration export, as reference material for the golden set.
 2. **Pulse**: delete `app/api/pageforge/{upload,rename,move,folders,documents,brand-kits,pdf,png}`, `lib/pageforge/{inline,pdf-cache,raster-pdf,storage}.ts` and their tests, the `mupdf` dependency, `featureFlags.pageforge`, `PAGEFORGE_PDF_URL`; add the asset browser. The `cloudbuild.yaml` layering step gains `app/api/pageforge/upload` to the forbidden-paths list so the write routes cannot return.
 3. **Legacy services**: the Cloud Run `pageforge-pdf` Gotenberg service and its OIDC audience are retired with the legacy project.
 4. **Skills and packs** (team PRD): `client-pageforge`, `spoke-pageforge`, `report-builder` deleted from the packs; the five lifecycle skills replace them.
@@ -287,11 +289,11 @@ A WYSIWYG editor; motion decks, video export and the continuous-scene player (th
 
 | Phase | Scope | Exit |
 |---|---|---|
-| **P0 spike** (one week, bounded per workflow PRD D5) | Brightwire `brand.json` v2 with Manrope files; one `report/brief` template in Typst; the AI Control Plane brochure v3 content as a spec; render screen and print variants; `pdffonts`, page count, bleed and empty-bottom checks; side-by-side with the legacy `brochure-v6.pdf` | Casey compares the two PDFs on the EPIC card; D2 confirmed or reversed; this PRD revised; plan written |
-| **P1 module** | `modules/pageforge` package (manifest, contract, chart, image, verify), Terraform `assets` purpose plus identity bindings (Casey applies), `brand-kit.v2` schema and content-repo CI, templates `report/brief`, `onepager/product`, `diagram/architecture`, `social/announcement`, `social/og`, golden renders in CI, render server with `/render`, `/check`, `/assets`, Pulse asset browser with human Publish, legacy archive Job | Installed on Brightwire by fleet PR; verify suite green; a runner renders the brochure through the renderer from a spec; Pulse shows it with checks |
-| **P2 tool surface** | `services/mcp/pageforge` with the read tools and `pageforge_render`, `pageforge_preview` as image content, `pageforge_export`; hub registration; canary smoke from the spoke gateway | A persona on Brightwire renders a one-pager through the governed gateway; `decision: allow` in the gateway audit; publish answers 403 |
+| **P0 spike** (one week, bounded per workflow PRD D5) | Example `brand.json` v2 with Manrope files; one `report/brief` template in Typst; the AI Control Plane brochure v3 content as a spec; render screen and print variants; `pdffonts`, page count, bleed and empty-bottom checks; side-by-side with the legacy `brochure-v6.pdf` | Hub admin compares the two PDFs on the EPIC card; D2 confirmed or reversed; this PRD revised; plan written |
+| **P1 module** | `modules/pageforge` package (manifest, contract, chart, image, verify), Terraform `assets` purpose plus identity bindings (hub admin applies), `brand-kit.v2` schema and content-repo CI, templates `report/brief`, `onepager/product`, `diagram/architecture`, `social/announcement`, `social/og`, golden renders in CI, render server with `/render`, `/check`, `/assets`, Pulse asset browser with human Publish, legacy archive Job | Installed on the example spoke by fleet PR; verify suite green; a runner renders the brochure through the renderer from a spec; Pulse shows it with checks |
+| **P2 tool surface** | `services/mcp/pageforge` with the read tools and `pageforge_render`, `pageforge_preview` as image content, `pageforge_export`; hub registration; canary smoke from the spoke gateway | A persona on the example spoke renders a one-pager through the governed gateway; `decision: allow` in the gateway audit; publish answers 403 |
 | **P3 formats and publish** | Deck templates plus PPTX export, remaining social sizes, `chart/default`, `print` variant on every report template, PDF/A `archive` variant, `pageforge_publish` behind the Control API approval record tied to a Human Review card | Every v1 family has a golden; publish from a persona completes only with an approval id |
-| **P4 canary and stable** | Opt in tenant-a-energy (ADR-007) with a demo brand kit; soak; promote the module to `stable`; catalog entry in Pulse (M12) | Verify suite green on two spokes for two weeks; `channel: stable` |
+| **P4 canary and stable** | Opt in the roster canary named by ADR-017 with a demo brand kit; soak; promote the module to `stable`; catalog entry in Pulse (M12). The dated ADR-007 opt-in is historical; superseded by ADR-017 | Verify suite green on two spokes for two weeks; `channel: stable` |
 | **P5 retirement** | Delete the Pulse write and render routes, `featureFlags.pageforge`, `PAGEFORGE_PDF_URL`, `brand-kits/*.css`; remove `documents/**.html` from opted-in spokes' docs buckets by fleet PR; amend the platform PRD rows | Layering step forbids the old paths; changelog |
 
 The team PRD's lifecycle skills are written against the P2 tool surface and piloted in its own phases; the pilot's three assets exercise P1-P3 here.
@@ -311,7 +313,7 @@ P0: the four checks on the brochure PDF plus a human look. P1: chart tests, gold
 
 ---
 
-## 8. Open questions for Casey (decide on the EPIC card)
+## 8. Open questions for the owner (decide on the EPIC card)
 
 | ID | Question | Proposed default |
 |---|---|---|
@@ -322,13 +324,13 @@ P0: the four checks on the brochure PDF plus a human look. P1: chart tests, gold
 | O5 | **Tenant templates.** Allow `collateral/templates/` in the tenant content repo behind a reviewed allowance in a later phase, or module templates only? | Later phase, after `stable` |
 | O6 | **Pulse browser scope in P1**: list, preview, download, checks and Publish as proposed, or defer Publish to P3 and keep P1 read-only? | As proposed; the human gate needs a button somewhere |
 | O7 | **Renderer placement**: per spoke (D4) or one hub renderer? | Per spoke |
-| O8 | **Legacy HTML removal** from the docs buckets: fleet PR per spoke after archive, or leave the HTML in place indefinitely? Brightwire is the only spoke with documents | Remove after archive, Brightwire first |
+| O8 | **Legacy HTML removal** from the docs buckets: fleet PR per spoke after archive, or leave the HTML in place indefinitely? The example spoke is the only spoke with documents | Remove after archive, example spoke first |
 
 ---
 
 ## 9. Recommendations, ranked
 
-1. **Run the one-week spike before anything else.** One template, one real brochure, two PDFs side by side. It settles the engine, tests fonts and print on real content, and gives Casey something to approve rather than a plan to read.
+1. **Run the one-week spike before anything else.** One template, one real brochure, two PDFs side by side. It settles the engine, tests fonts and print on real content, and gives the owner something to approve rather than a plan to read.
 2. **Make the spec the only persona input.** This is the single change that removes the 6,587-line skill, the per-asset layout thrash and most critic cycles.
 3. **Validate the brand kit, not the render.** Contrast, sizes and logo variants are properties of the brand kit and the template declaration; check them once at load and in content-repo CI.
 4. **Keep Pulse thin.** A read-only browser and one Publish button. Every write path in the current Pulse PageForge is deleted.
@@ -468,4 +470,4 @@ pulse:
 
 ## Changelog
 
-- 2026-09-23 — v0.1 draft, split from `pageforge-collateral-prd.md` at Casey's request (technical PRD separate from the team, skills and workflow PRD); engine decision Typst pending the P0 spike.
+- 2026-09-23 — v0.1 draft, split from `pageforge-collateral-prd.md` at the owner's request (technical PRD separate from the team, skills and workflow PRD); engine decision Typst pending the P0 spike.

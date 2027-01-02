@@ -122,3 +122,56 @@ class DocAccuracyTest(unittest.TestCase):
         self.assertNotIn("belong in the fleet repositories and in `docs/`", rule)
         self.assertIn("live only in the fleet repositories", rule)
         self.assertIn("`example.com`", rule)
+
+
+CANARY_PRDS = (
+    "docs/prd/documentation-strategy-prd.md",
+    "docs/prd/website-module-and-website-specialist-prd.md",
+    "docs/prd/pageforge-module-prd.md",
+    "docs/prd/gateway-templates-prd.md",
+    "docs/prd/governance-policy-prd.md",
+)
+
+
+def _is_reference_list_line(line: str) -> bool:
+    stripped = line.lstrip()
+    if stripped.startswith("| Companion |") or stripped.startswith("| Parent |"):
+        return True
+    if stripped.startswith("- ") and "ADR-007" in line:
+        return True
+    return False
+
+
+class CanaryAndOperatorsDocAccuracyTest(unittest.TestCase):
+    """Current docs follow ADR-017 and the retired operators group."""
+
+    def test_oauth_runbook_drops_legacy_operators_alias(self):
+        text = read("docs/runbooks/axle-mcp-oauth.md")
+        self.assertNotIn("legacy `operators`", text)
+        self.assertNotIn("legacy operators", text)
+        self.assertNotIn("(or the legacy", text)
+
+    def test_prd_adr_007_hits_are_historical_or_reference_lists(self):
+        leftovers: list[str] = []
+        for rel in CANARY_PRDS:
+            for lineno, line in enumerate(read(rel).splitlines(), 1):
+                if "ADR-007" not in line:
+                    continue
+                historical = "historical" in line.lower() and "ADR-017" in line
+                if historical or _is_reference_list_line(line):
+                    continue
+                leftovers.append(f"{rel}:{lineno}: {line}")
+        self.assertEqual(leftovers, [])
+
+    def test_governance_prd_current_role_text_drops_operators_alias(self):
+        text = read("docs/prd/governance-policy-prd.md")
+        self.assertNotIn(
+            "The legacy `operators` group is the same role",
+            text,
+        )
+        self.assertNotIn(
+            "maps only `hub-admins` (and legacy `operators`)",
+            text,
+        )
+        self.assertIn("hub-admin: [hub-admins]", text)
+        self.assertNotIn("hub-admin: [hub-admins, operators]", text)

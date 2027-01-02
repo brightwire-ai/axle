@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | v0.3 accepted by Casey on 2026-10-06. Implementation follows the [plan](../plan/governance-policy-plan.md). The critic pass (board card GP00) runs against this text; its findings become v0.4 |
-| Author | v0.1 Cursor, from Casey's 2026-10-06 direction, against main `1d725e9`. v0.2 and v0.3 the hub-admin assistant, from Casey's 2026-10-06 review, the three-colour merge direction, and the decisions on section 14 |
-| Critic | v0.1 was reviewed on 2026-10-06 by the hub-admin assistant in a separate session; the findings are folded into v0.2 (section 16). The critic pass by a different model family (Gabriela, card GP00) runs against v0.3 after acceptance; findings become v0.4 |
+| Status | v0.3 accepted by the owner on 2026-10-06. Implementation follows the [plan](../plan/governance-policy-plan.md). The critic pass (board card GP00) runs against this text; its findings become v0.4 |
+| Author | v0.1 Cursor, from the owner's 2026-10-06 direction, against main `1d725e9`. v0.2 and v0.3 the hub-admin assistant, from the owner's 2026-10-06 review, the three-colour merge direction, and the decisions on section 14 |
+| Critic | v0.1 was reviewed on 2026-10-06 by the hub-admin assistant in a separate session; the findings are folded into v0.2 (section 16). The critic pass by a different model family (the reviewer seat, card GP00) runs against v0.3 after acceptance; findings become v0.4 |
 | Plan | [Governance policy plan](../plan/governance-policy-plan.md) v0.1 (draft, same review) |
 | Date | 2026-10-06 |
 | Cost estimate | No build allowance. Docs review only. Run cost USD 0 |
@@ -46,7 +46,7 @@ People, agents, and the control plane are the principals. The assistant is a mod
 
 | Principal | Kind | Reach | What the policy is for |
 |---|---|---|---|
-| Hub admin | Human. Keycloak group `hub-admins` in the hub realm. The legacy `operators` group is the same role | The hub and every spoke | Enterprise operations. Core approval. The only person who can hold the human-only actions |
+| Hub admin | Human. Keycloak group `hub-admins` in the hub realm | The hub and every spoke | Enterprise operations. Core approval. The only person who can hold the human-only actions |
 | Spoke admin | Human. Group `spoke-admins` in that spoke's realm | That spoke | Approves production publish and rollback. Manages that spoke. Does not gain hub tools or another spoke |
 | Spoke user | Human. Group `spoke-users` in that spoke's realm | That spoke | Works with agents and builds the dev site. Can request a publish. Cannot approve one |
 | Hub agent | Agent on the hub gateway. Seven personas, one machine role each (`scopes.js` `ROLES`). Never an admin role | Hub routines inside the role's scopes | Propose and request. The policy keeps DNS, Terraform apply, IAM, egress, secret values, and publish approval off this principal. v1 treats every hub persona alike; a `roles` qualifier is reserved for a later version (D7 is the first case that would use it) |
@@ -57,7 +57,7 @@ People, agents, and the control plane are the principals. The assistant is a mod
 
 No agent holds an admin role. No group maps to `admin`. That is already true in `scopes.js` and it becomes a floor rule.
 
-Spoke admin and spoke user are the groups in an earlier change. Until that change is merged, the Control API still maps only `hub-admins` (and legacy `operators`) to `hub-admin`. This PRD specifies the policy those groups will be evaluated against. It does not depend on the email publisher list remaining an authority. That Keycloak publish-roles change also supersedes decision D1 of the [Pulse Website review PRD](pulse-website-review-prd.md), which chose the publisher list over a Keycloak group so there would be one source of truth; with that change, the group is that source and the list is the transition (section 10).
+Spoke admin and spoke user are the groups in an earlier change. Until that change is merged, the Control API still maps only `hub-admins` to `hub-admin`. The retired `operators` group maps to nothing. This PRD specifies the policy those groups will be evaluated against. It does not depend on the email publisher list remaining an authority. That Keycloak publish-roles change also supersedes decision D1 of the [Pulse Website review PRD](pulse-website-review-prd.md), which chose the publisher list over a Keycloak group so there would be one source of truth; with that change, the group is that source and the list is the transition (section 10).
 
 ## 4. Policy schema
 
@@ -166,7 +166,7 @@ The skill that remains is the procedure: list the current record, write the diff
 
 ### 4.2 Merge colours
 
-Casey's direction, 2026-10-06: three levels, named by who can merge. Green, the spoke agent. Yellow, the hub agent. Red, the hub admin, and by extension the hub admin's assistant.
+The owner's direction, 2026-10-06: three levels, named by who can merge. Green, the spoke agent. Yellow, the hub agent. Red, the hub admin, and by extension the hub admin's assistant.
 
 The policy keeps those three names and adds one refinement so separation of duties holds: the colour names the approval of record, and the control plane is the applier. An authoring persona never approves its own pull request. "The spoke agent merges" means the spoke's own reviewer persona's `approve` is sufficient and the Control API presses merge. "The hub agent merges" means the hub reviewer persona's `approve` is sufficient. "The hub admin merges" means a human approval of record is required; once it exists, the merge is mechanical and the assistant may execute it. The human act in red is the approval, not the button. That matches the role ladder's rule that a protected decision stores the person.
 
@@ -182,7 +182,7 @@ Rules that carry over from the merge-classes plan unchanged: a pull request's co
 
 What changes: today's Class B and Class C both become red, because both need a human. The `core` flag keeps the one difference that matters (the reviewer may not be the approval of record). Today's Class A automerge gains a principal, the control plane, so the live path is modelled. That does not list this repository on `REVIEW_AUTO_MERGE` (`controlApi.reviewer.autoMerge`). Green is the name for the tenant-routine class that ADR-006 already has and the merge-classes plan did not name.
 
-The template default is the tight one (D3): a new hub treats yellow paths as red until its fleet file turns yellow on. Brightwire's fleet file does that on day one (appendix B), so nothing changes for this fleet. The colour rename also settles today's Class B list (D10): ADRs stay red; `docs/plan/**` and `docs/prd/**` are already yellow; every other B path is listed in the rename pull request with a colour each, and that pull request is the soak decision the merge-classes plan deferred to MC51.
+The template default is the tight one (D3): a new hub treats yellow paths as red until its fleet file turns yellow on. The exemplar fleet file does that on day one (appendix B), so nothing changes for this fleet. The colour rename also settles today's Class B list (D10): ADRs stay red; `docs/plan/**` and `docs/prd/**` are already yellow; every other B path is listed in the rename pull request with a colour each, and that pull request is the soak decision the merge-classes plan deferred to MC51.
 
 Red after approval (D9): on every red path, `core` included, the assistant may execute the merge once the hub admin's approval is on record. The stored approver is the human. This is what the hub admin's attended tooling already does today.
 
@@ -440,13 +440,13 @@ Empty secret containers stay where they are (D7): `secrets:provision` on the `de
 
 ## 14. Decisions
 
-The v0.2 open questions were decided by Casey on 2026-10-06, each on the assistant's recommendation. Every decision is applied in the sections it names. No question is open; the critic pass (header) is the remaining step before acceptance.
+The v0.2 open questions were decided by the owner on 2026-10-06, each on the assistant's recommendation. Every decision is applied in the sections it names. No question is open; the critic pass (header) is the remaining step before acceptance.
 
 | # | Question | Decision | Applied in |
 |---|---|---|---|
 | D1 | Zone NS. May a hub admin change a zone's own NS with an in-person confirmation and no break-glass window? | No. Break-glass stays. The change is rare and drops every name under the zone | 4, `dns.zone.ns` |
 | D2 | New principals. May a fleet file define a human role of its own, for a change-manager who approves hub values and not IAM? | No new principals in v1. A fleet file may map extra Keycloak groups onto the existing kinds only | 4, `groups` |
-| D3 | Yellow merge default. Does the template ship with the hub reviewer persona as the approval of record on yellow paths, or with yellow paths red? | Yellow paths are red in the template. The fleet file turns yellow on. A product default is the one a new hub is safe with. Brightwire's fleet file turns it on from day one | 4 table, 4.2, appendix A and B |
+| D3 | Yellow merge default. Does the template ship with the hub reviewer persona as the approval of record on yellow paths, or with yellow paths red? | Yellow paths are red in the template. The fleet file turns yellow on. A product default is the one a new hub is safe with. The exemplar fleet file turns it on from day one | 4 table, 4.2, appendix A and B |
 | D4 | Pulse. May a later Pulse control open the fleet pull request that edits the fleet or spoke file? | Edits stay in the git host in v1 | 5.3 |
 | D5 | Spoke CODEOWNERS. Is a spoke admin a required reviewer on `spokes/<slug>/governance.yaml`? | Hub admin required. Spoke admin optional, since the fleet repo is not visible to the customer today | 5.3 |
 | D6 | Teams publish. Is the publisher list acceptable as the Teams check through phase 4? | Yes, audited as `channel-binding`, ending on the same date the fleet file sets for the publish interim | 10, 11 |
@@ -607,7 +607,7 @@ The other catalog rows (the five explicit-OK changes, `egress.acl.change`, `site
 
 ## Appendix B. Example fleet override
 
-Example only. This is not a file in the product repo, and it is not loaded by any hub. It shows how one small operator (Brightwire, as operated in October 2026) would write its fleet repo. A large enterprise would leave more of the configurable rules at the template, or tighten them.
+Example only. This is not a file in the product repo, and it is not loaded by any hub. It shows how one small operator (an exemplar operator, as operated in October 2026) would write its fleet repo. A large enterprise would leave more of the configurable rules at the template, or tighten them.
 
 The example inherits the template. It records the operator's choices and one spoke tighten.
 
@@ -621,7 +621,7 @@ version: "2026-10-06"
 extends: axle-default
 groups:
   # Extra Keycloak groups onto existing kinds only (D2). No new kinds.
-  hub-admin: [hub-admins, operators]
+  hub-admin: [hub-admins]
 rules:
   # Configurable rule, replaced: this is the statement that turns yellow on
   # for this operator (D3). The template treats yellow paths as red.
@@ -688,7 +688,7 @@ What this example does not put in the product template: the fleet repo path, the
 
 ## 16. Changelog
 
-- 2026-10-06 — accepted by Casey (status row only).
-- 2026-10-06 — v0.3. Section 14 becomes the decision record D1-D10 (Casey, on the assistant's recommendations). Applied: yellow paths red in the template with the fleet file turning yellow on (4, 4.2, appendices); `groups` mapping for extra Keycloak groups onto existing kinds (4); publish interim ends at the date or the verified channel, whichever first, ninety-day cap (4.3); Teams channel binding ends on the same date (10, 11); spoke admin optional reviewer, hub admin required (5.3); Pulse edits git-host only (5.3); empty containers stay on `deployment` (10); red merges executable by the assistant after the approval on every path (4.2); Class B list settled at the colour rename (4.2, 11).
-- 2026-10-06 — v0.2. From the v0.1 review and Casey's merge-colour direction. Enforcement point per action and an honest advisory class (4, 6.1); the publish interim modelled instead of reversed (4.3); last-known-good fallback instead of the parent (5.3); the assistant kind from the token audience (7); floor as invariants on the effective policy (5.1); allOf across layers and monotone tightening (5.3); references to `merge-classes.yaml` and `delegation.yaml` (2, 4); control-plane principal (3); merge colours green, yellow, red with the `core` flag, replacing low-risk, standard, core (4.2); DNS class precedence, zone lookup, and a request kind instead of a card (4.1); `inPerson` and `agentAttestation` approval kinds; rules keyed by action id; `fleet` as the layer name; ConfigMap delivery; hard gates on decisions PRD F4 and N1 and a seven-day shadow metric (11); CODEOWNERS drift check (9); recommendations on every open question and three new ones (14).
+- 2026-10-06 — accepted by the owner (status row only).
+- 2026-10-06 — v0.3. Section 14 becomes the decision record D1-D10 (owner, on the assistant's recommendations). Applied: yellow paths red in the template with the fleet file turning yellow on (4, 4.2, appendices); `groups` mapping for extra Keycloak groups onto existing kinds (4); publish interim ends at the date or the verified channel, whichever first, ninety-day cap (4.3); Teams channel binding ends on the same date (10, 11); spoke admin optional reviewer, hub admin required (5.3); Pulse edits git-host only (5.3); empty containers stay on `deployment` (10); red merges executable by the assistant after the approval on every path (4.2); Class B list settled at the colour rename (4.2, 11).
+- 2026-10-06 — v0.2. From the v0.1 review and the owner's merge-colour direction. Enforcement point per action and an honest advisory class (4, 6.1); the publish interim modelled instead of reversed (4.3); last-known-good fallback instead of the parent (5.3); the assistant kind from the token audience (7); floor as invariants on the effective policy (5.1); allOf across layers and monotone tightening (5.3); references to `merge-classes.yaml` and `delegation.yaml` (2, 4); control-plane principal (3); merge colours green, yellow, red with the `core` flag, replacing low-risk, standard, core (4.2); DNS class precedence, zone lookup, and a request kind instead of a card (4.1); `inPerson` and `agentAttestation` approval kinds; rules keyed by action id; `fleet` as the layer name; ConfigMap delivery; hard gates on decisions PRD F4 and N1 and a seven-day shadow metric (11); CODEOWNERS drift check (9); recommendations on every open question and three new ones (14).
 - 2026-10-06 — v0.1 draft. One policy, three layers, a safety floor, server enforcement, assistant delegation, and the DNS worked example.
