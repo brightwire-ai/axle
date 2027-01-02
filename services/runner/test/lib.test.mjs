@@ -20,6 +20,7 @@ import {
   safePath,
   shrinkPolicy,
   tailText,
+  withGitHubAuthConfig,
 } from '../src/lib.mjs';
 
 function tmpRepo() {
@@ -73,6 +74,36 @@ test('authHeader encodes x-access-token basic auth', () => {
   assert.equal(redact(h), 'AUTHORIZATION: [REDACTED]');
   assert.throws(() => authHeader(''), /non-empty/);
   assert.throws(() => authHeader(undefined), /non-empty/);
+});
+
+test('withGitHubAuthConfig leaves env unchanged without a token and appends GIT_CONFIG otherwise', () => {
+  const base = { PATH: '/usr/bin', KEEP: '1' };
+  const plain = withGitHubAuthConfig(base, undefined);
+  assert.deepEqual(plain, base);
+  assert.equal(plain.GIT_CONFIG_COUNT, undefined);
+  const empty = withGitHubAuthConfig(base, '');
+  assert.equal(empty.GIT_CONFIG_COUNT, undefined);
+
+  const once = withGitHubAuthConfig(base, 'tok123');
+  assert.equal(once.GIT_CONFIG_COUNT, '1');
+  assert.equal(once.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader');
+  assert.equal(once.GIT_CONFIG_VALUE_0, authHeader('tok123'));
+  assert.equal(once.PATH, '/usr/bin');
+  assert.equal(base.GIT_CONFIG_COUNT, undefined, 'the source env is not mutated');
+
+  const appended = withGitHubAuthConfig(
+    {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'safe.directory',
+      GIT_CONFIG_VALUE_0: '*',
+    },
+    'tok123',
+  );
+  assert.equal(appended.GIT_CONFIG_COUNT, '2');
+  assert.equal(appended.GIT_CONFIG_KEY_0, 'safe.directory');
+  assert.equal(appended.GIT_CONFIG_VALUE_0, '*');
+  assert.equal(appended.GIT_CONFIG_KEY_1, 'http.https://github.com/.extraheader');
+  assert.equal(appended.GIT_CONFIG_VALUE_1, authHeader('tok123'));
 });
 
 // ---------------------------------------------------------------- tailText

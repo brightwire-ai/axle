@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import { classifyGitArgs } from './coder-policy.mjs';
-import { authHeader, redact } from './lib.mjs';
+import { redact, withGitHubAuthConfig } from './lib.mjs';
 
 function gitEnv() {
   const env = {
@@ -24,12 +24,9 @@ function gitEnv() {
 }
 
 function runGit(gitBin, repoDir, args, { token } = {}) {
-  const full = token
-    ? ['-c', `http.https://github.com/.extraheader=${authHeader(token)}`, ...args]
-    : args;
-  const r = spawnSync(gitBin, full, {
+  const r = spawnSync(gitBin, args, {
     cwd: repoDir,
-    env: gitEnv(),
+    env: withGitHubAuthConfig(gitEnv(), token),
     encoding: 'utf8',
     maxBuffer: 8 * 1024 * 1024,
     timeout: 10 * 60_000,
