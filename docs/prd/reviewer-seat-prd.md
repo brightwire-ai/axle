@@ -71,7 +71,7 @@ model and tool allowlist).
 
 | Plane | Job | Transport | Owner |
 |---|---|---|---|
-| Coordination inside one gateway | Delegation, hand-offs, replies between seats | OpenClaw `sessions_send` to `agent:<id>:main` (sync, reply as tool result); `sessions_spawn` for sub-agents | Gateway config from the pack roster (3.6) |
+| Coordination inside one gateway | Delegation, hand-offs, replies between seats | OpenClaw `sessions_send` to `agent:<id>:main` (sync, reply as tool result); card dispatch for task sub-agents (`sessions_spawn` remains only for a channel-post spawn with no task brief) | Gateway config from the pack roster (3.6) |
 | Events from outside the gateway | A runner PR exists, a tenant request arrived, a human decided on a card, a stall fired | Control API record plus one bounded `run-turn` directive to the owning seat through the sidecar | Control API (3.3) |
 | State and visibility | Project state, verdicts, human gates, summaries for humans | Planka cards (`## REPORT`, `## REVIEW`, `## DECISION` comments, lists) and chat posts | `board-conventions`; never a wake transport |
 

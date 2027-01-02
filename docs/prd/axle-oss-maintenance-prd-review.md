@@ -1,5 +1,7 @@
 # Review: docs/prd/axle-oss-maintenance-prd.md (v0.1)
 
+- **Status:** Point-in-time review of v0.1. Not a current PRD.
+
 Reviewer: Claude Fable 5, independent maintainer/platform-architect pass, 2026-11-11.
 Method: every repo-facing claim checked against the worktree (`brightwire-ai/axle` @ `docs/oss-maint-prd-20261111`): CODEOWNERS, `.github/workflows/*`, `.github/ISSUE_TEMPLATE/deployment-issue.md`, `fleet-template/policies/hub-admin.yaml`, `schemas/hub-admin-policy.v1.json`, ADR-006/-015/-016, `docs/runbooks/msp-access.md`, `docs/runbooks/axle-mcp-hub-runners.md`, `docs/prd/reviewer-seat-prd.md`, `docs/prd/hub-admin-assistant-kit-prd.md`, `docs/prd/azure-enterprise-deployment-prd.md`, `docs/plan/merge-classes-plan.md`, `docs/plan/axle-implementation-plan.md`, the hub-admin skills. GitHub API was not reachable from this session; repo visibility is taken from the repo's own documents.
 

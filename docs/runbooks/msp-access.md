@@ -29,7 +29,7 @@ customer's ACR ([Azure hub install](azure-hub-install.md) section 7). Nothing is
 
 ## 1. Issues: the vendor support channel (A18, planned)
 
-Product problems go to Brightwire as GitHub issues on `axle` (platform) or `agent-packs` (packs), never as chat
+Product problems go to the vendor as GitHub issues on `axle` (platform and generic packs under `packs/`), never as chat
 between hubs.
 
 Planned (plan unit A18, not built on 2026-10-24):

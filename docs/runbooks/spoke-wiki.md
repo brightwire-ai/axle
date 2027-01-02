@@ -11,7 +11,7 @@ the content repo publish workflow, the Docs module and the RAG index.
 |---|---|---|
 | Template and style guide | `axle/docs/templates/spoke-wiki/` (`README.md` + 10 pages + `_category_.json`) | platform |
 | The wiki itself | `brightwire-ai/<slug>-content` -> `wiki/**` (private repo) | the tenant |
-| Upkeep skill | `agent-packs/spoke-base/skills/wiki-upkeep` (every spoke, 0.1.3) + plugin `control-api` | platform |
+| Upkeep skill | `packs/spoke-base/skills/wiki-upkeep` (every spoke, 1.2.2) + plugin `control-api` | platform |
 | Who does it | fleet `spokes/<slug>/values.yaml` `wiki.{enabled,repo,scribe,reviewer}` -> `ENVIRONMENT.md` `Wiki:` line | the tenant decides personas; fleet PR |
 | Allowed target | fleet `hub/values.yaml` `runners.tenantContentRepos.<slug>` -> Control API `RUNNER_TENANT_REPOS` | hub (`hub/**`, human reviewer) |
 | Transport | sidecar loopback proxy `http://127.0.0.1:9090/control-api/...` (tenant token stays in the sidecar) | chart `sidecar.controlProxy` |
@@ -133,7 +133,7 @@ nobody creates it by hand any more:
 - **Wiki off:** the message tells `main` to read `ENVIRONMENT.md` first; when the `Wiki:` line says off it stops
   with no reply, so a spoke can switch the wiki off in fleet values without a pack change.
 - **Scribe on another seat:** the declaration names `main`; when `wiki.scribe` is another persona, `main` hands
-  the run to it (`sessions_spawn` or `sessions_send`).
+  the run to it (card dispatch or `sessions_send`).
 - **Applier behaviour:** a pin of a pack that declares the job converges the gateway's job with the same key in
   place. A declared job that OpenClaw has disabled, including an auto-disable after failures, is enabled again
   (`openclaw cron enable <id>`). `cron edit` does not change that bit, and `openclaw cron list` without `--all`
@@ -211,7 +211,7 @@ agent-packs #19 did for Brightwire's `main` and `pedro-product`); for tenant-a t
 pick another reviewer. Build: `gcloud builds submit --project example-project-b --config cloudbuild.yaml
 --service-account projects/example-project-b/serviceAccounts/cloud-build@example-project-b.iam.gserviceaccount.com
 --substitutions=_PACK=tenants/<slug>,_IMAGE=packs/tenants/<slug>,_TAG=0.1.1,_REVISION=$(git rev-parse HEAD),_KMS_KEY=gcpkms://projects/example-project-b/locations/us-central1/keyRings/axle/cryptoKeys/cosign/cryptoKeyVersions/1 .`
-(the pack composes the current spoke-base 0.1.3, so it gains the `wiki-upkeep` skill, the `control-api` plugin and the
+(the pack composes the current spoke-base 0.4.121, so it gains the `wiki-upkeep` skill, the `control-api` plugin and the
 `ENVIRONMENT.md` Wiki line). Then in `spokes/<slug>/values.yaml`: `pack.version: 0.1.1`, `pack.image: <digest>`,
 `pack.plugins: [litellm-end-user, outbound-identity-guard, deployment-profile, control-api]` (as `spokes/example`).
 After the sync: `ENVIRONMENT.md` shows the `Wiki:` line, and the cron's first run (or a one-off `openclaw agent --agent

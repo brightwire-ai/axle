@@ -3,7 +3,7 @@ name: marketing-diagram-svg
 description: "SVG-first marketing diagrams for PageForge figures — tokenized kit v0, brand injection, FIX3 embed, shell lint. Hybrid: multipage HTML + SVG figures (not full-SVG brochures)."
 metadata:
   owner: sophia-marketing
-  version: 1.0.0
+  version: 1.0.1
   verification: fixtures/marketing-diagram-svg.eval.yaml
   origin: "seed shared tier; triage KEEP"
 ---

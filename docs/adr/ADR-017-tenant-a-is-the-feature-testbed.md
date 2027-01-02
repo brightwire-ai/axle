@@ -6,6 +6,7 @@
   - **Restated from ADR-016:** decisions 2 to 4, in item 4 below.
   - **Amends:** the release train of the [maintenance PRD](../prd/axle-oss-maintenance-prd.md), section 9.1.
   - **Takes effect for the Brightwire GCP hub** when the `your-org-fleet` `roster.yaml` sets `canary: brightwire`.
+  - **Current state 2027-01-01:** catalog labels `verify:testbed` and `needs-testbed-verify` are the testbed checks. The retired label `test:tenant-a` and `.github/workflows/test-tenant-a.yml` are not in this repository. The alternatives and follow-up below keep the wording recorded when this ADR was accepted.
 - **Context:**
   - **ADR-016 put new builds on a paying customer first.** It made `tenant-c` the canary because Tenant A had moved to Azure and the generic `fleet-canary` of ADR-012 was never built.
   - **Tenant A has since become a complete installation of its own.** Tenant A is Brightwire's own demo company:

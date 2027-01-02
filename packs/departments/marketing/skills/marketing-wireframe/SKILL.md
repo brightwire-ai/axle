@@ -3,7 +3,7 @@ name: marketing-wireframe
 description: Iris wire lock + G2 LINE_INVENTORY; no invented center spines; gold-over-wire amend.
 metadata:
   owner: sophia-marketing
-  version: 1.0.0
+  version: 1.0.1
   verification: fixtures/marketing-wireframe.eval.yaml
   origin: "seed shared tier; triage KEEP"
 ---
@@ -248,7 +248,7 @@ When the deliverable is a **marketing architecture / hub-spoke / flow figure** (
 | Medium | **SVG wire** (`wire.svg`) with the **same viewBox** as the eventual `master.svg` (default `0 0 1280 720`) |
 | IDs | Stable `node-*` / `edge-*` / `boundary-*` — Author must not invent a second graph in HTML |
 | Not | HTML absolute `.hub`/`.spoke` div-graphs for the diagram geometry |
-| Kit | `marketing-diagram-svg` kit v0 symbols + `scripts/diagrams/check-shell-no-div-graph.py` on shells |
+| Kit | `marketing-diagram-svg` kit v0 symbols + `packs/departments/marketing/skills/marketing-diagram-svg/scripts/check-shell-no-div-graph.py` on shells |
 | Brochure wires | Still HTML zones (PageForge). Hybrid doctrine: multipage = HTML; **figures** = SVG |
 
 Iris locks wire.svg before Diana colors master. See `marketing-diagram-svg` + `docs/svg-first-diagram-runbook.md`.

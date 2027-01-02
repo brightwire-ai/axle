@@ -3,7 +3,7 @@ name: "marketing-design-qa"
 description: "Cold design QA core: dual verdict craft vs customer-ready; gold binary gate."
 metadata:
   owner: sophia-marketing
-  version: 1.0.0
+  version: 1.0.1
   verification: fixtures/marketing-design-qa.eval.yaml
   origin: "seed shared tier; triage KEEP"
 ---
@@ -163,7 +163,7 @@ For PageForge **figures** / one-up diagram shells (skill `marketing-diagram-svg`
 
 | Gate | Fail if |
 |------|---------|
-| Div-graph | Shell recreates hub/spoke as absolute CSS `.hub`/`.spoke` nodes — run `scripts/diagrams/check-shell-no-div-graph.py` |
+| Div-graph | Shell recreates hub/spoke as absolute CSS `.hub`/`.spoke` nodes — run `packs/departments/marketing/skills/marketing-diagram-svg/scripts/check-shell-no-div-graph.py` |
 | Tokens | Production master ships the tenant dogfood `#331956`/`#fdc65c` as **fleet default** without tenant inject — require BRAND.md rewrite or neutral tokens |
 | FIX3 embed | Figure uses CSS `scale()` of 1280 canvas instead of `preserveAspectRatio="xMidYMid meet"` in a reserved band |
 | Label budget | >6 primary labeled regions on one glance |

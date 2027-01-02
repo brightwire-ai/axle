@@ -79,7 +79,7 @@ oras pull ghcr.io/<org>/axle/releases:main && jq '.charts[] | {name, version, di
 
 ### Packs and Cloud Build images
 
-`build-images.yml` builds only the services with a `services/**/build.yaml`. Agent packs come from Cloud Build in `agent-packs` (`cloudbuild.yaml`), and some axle images are still built with `gcloud builds submit`. Cloud Build signs both with the same KMS key. They reach a release through the `distribute` job of `build-images.yml`, dispatched on `main` with the Artifact Registry refs by digest:
+`build-images.yml` builds only the services with a `services/**/build.yaml`. Generic pack source lives under `packs/` in this repository, and some axle images are still built with `gcloud builds submit`. Cloud Build signs both with the same KMS key. They reach a release through the `distribute` job of `build-images.yml`, dispatched on `main` with the Artifact Registry refs by digest:
 
 ```bash
 gh workflow run build-images.yml --repo brightwire-ai/axle -f dry_run=true \
@@ -105,7 +105,7 @@ oras pull ghcr.io/<org>/axle/releases:main && jq '.packs[] | {name, version, dig
 tools/release/import-release.sh main <any registry> --dry-run --from ghcr.io/<org>/axle
 ```
 
-Nothing dispatches it on its own yet: agent-packs Cloud Build and the `gcloud builds submit` images do not call it after a push.
+Nothing dispatches it on its own yet: pack builds and the `gcloud builds submit` images do not call it after a push.
 
 `make push-dev` from a workstation is still how a publish opens the fleet pin PR in the same step.
 

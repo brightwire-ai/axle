@@ -23,7 +23,7 @@ description: >-
   already available. If the tool is missing, say so plainly.
 metadata:
   owner: axle-platform
-  version: 1.7.0
+  version: 1.7.1
   verification: fixtures/msteams-comms.eval.yaml
   origin: "seed shared tier; triage KEEP (shipped in spoke-base 0.0.0-dev); 1.1.0 newRoot=true for a new channel topic and empty root_id receipt; 1.2.0 Casey 2026-10-05 readability pass (blank-line paragraphs, flat bullets, bold labels, short-answer status shape; pipe tables and fenced code stay banned on the bot text path); 1.3.0 references/format.md, the short layout card personas read before every Teams reply (Casey 2026-10-08); 1.4.0 Microsoft-identity actions stay on this turn (a child turn has no Microsoft user); 1.5.0 hub note (one hub bot, relay prefix, ops/alerts channels; axle plan unit A11); 1.6.0 Casey 2026-11-02 text receipts replace emoji reactions (a bot reaction is invisible to the requester; one-line in-thread receipt before a slow answer, answer formatted per references/format.md); 1.7.0 read Office attachments with teams_read_attachment (never ask for a PDF re-send; sharepoint_get_doc when the tool returns drive ids; axle card 9000000000000001118)"
 ---
@@ -45,7 +45,7 @@ next step. Persona AGENTS.md files point at it so layout updates ship with this 
 2026-07-22 on Azure the canary spoke (the platform Agent): a `| col | col |` table collapsed
 into one run-on paragraph with literal `|---|---|` separators visible to the
 user. Microsoft Learn: *"Text-only messages don't support table formatting."*
-OpenClaw docs (`docs/channels/msteams.md`): *"Complex markdown (tables, nested
+OpenClaw docs (`docs/channels/msteams/troubleshooting.md`): *"Complex markdown (tables, nested
 lists) may not render correctly."*
 
 ### Forbidden in Teams chat
@@ -595,19 +595,18 @@ enabling ambient channel listening. Three separate gates:
    hub / Teams admin. Without this, unmentioned top-level messages never hit
    the webhook.
 2. **OpenClaw per-channel exception** — spoke **admin** agent only, via
-   `spoke-admin-provision` → `scripts/msteams-set-mention-policy.sh`.
+   the `spoke-admin-provision` skill (per-channel `channel` request; there is no `scripts/msteams-set-mention-policy.sh` in this repository).
    Fleet default stays `requireMention: true`; ambient is channel allowlist,
    not a global flip. Do **not** raw-edit `channels.msteams`.
 3. **Lurk posture** — even after 1+2, group prompts may still stay silent
    unless the room policy says to answer unmentioned traffic when helpful.
 
 Persona / non-admin agents: if someone asks to "turn off require mention,"
-escalate to the spoke admin agent (or hub for RSC). Full procedure:
-`docs/runbooks/msteams-ambient-listening-enable.md`.
+escalate to the spoke admin agent (or hub for RSC). The dedicated ambient-listening runbook is not in this repository. Use `spoke-admin-provision` and `docs/plan/msteams-bots-plan.md`.
 
 ## Human deliverables: link, never a filesystem path (+ long → memo)
 
-**Fleet contract:** `docs/human-delivery-contract.md` · AGENTS marker `human-delivery`.
+**Fleet contract:** AGENTS marker `human-delivery`. The file `docs/human-delivery-contract.md` is not in this repository.
 
 Same rule as Mattermost: **humans cannot open agent filesystem paths.**
 
@@ -725,7 +724,7 @@ seat's bound account, so the rule above is kept. Only `main` posts. A backplane 
 the ops channel in the hub's `HUB_CHAT_URL` link (see `hub-fleet-comms`). The alerts channel belongs to the Control API's
 restart notices. Spokes never post as the hub bot, and the hub never posts as a spoke's bot.
 
-### Conversation-id registry (TOOLS.md)
+### Conversation-id registry (MEMORY.md)
 
 Keep a running note of Teams conversation ids you post to often — the Teams
 twin of Mattermost's channel name→id registry:
@@ -736,7 +735,7 @@ twin of Mattermost's channel name→id registry:
 - exec-updates → conversationId=<id>, teamId=<id>
 ```
 
-Store under the gateway's `TOOLS.md`. Use ids from inbound metadata or Graph;
+Store under the persona's `MEMORY.md`. OpenClaw 2026.10.35 retired `TOOLS.md` from bootstrap files. Use ids from inbound metadata or Graph;
 do not invent name-based routing.
 
 ## Config (base-owned)
@@ -863,11 +862,11 @@ Notes:
   one-delivery-path, Doc threshold, id registry, long-running session safety,
   proactive thread bind+verify, persona bot identity (Teams-mapped; no MM API).
 - `session-concurrency-guardrails` — lock storms, silent threads, recovery ladder
-- `spoke-admin-provision` — Teams ambient exceptions (`msteams-set-mention-policy.sh`)
-- `docs/runbooks/msteams-ambient-listening-enable.md` — RSC + exception runbook
+- `spoke-admin-provision` — Teams ambient exceptions (per-channel `channel` request)
+- Ambient listening runbook — not in this repository; see `docs/plan/msteams-bots-plan.md`
 - OpenClaw docs: `docs/channels/msteams.md`
 - MS Learn: Bot message formatting (no tables in text-only messages)
-- `google-docs` / `google-drive-client` — human deliverables
+- `google-docs` / `google-drive` — human deliverables
 - `create-global-skill` — how this skill is shipped fleet-wide
 
 ## Ops pitfall: green check but silent (2026-09-14)

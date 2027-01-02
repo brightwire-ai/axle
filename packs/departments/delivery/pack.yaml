@@ -11,7 +11,8 @@ name: delivery
 # 0.1.56 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
 #   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
 # 0.1.57 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
-version: 0.1.58
+# 0.1.59 (2027-01-02): bakes spoke-base 0.4.123.
+version: 0.1.59
 description: 'Delivery department pack: delivery lead, product truth and quality personas for post-signature execution,
   product claims and cold QA; planning and boards doctrine from spoke-base. Minimal: persona-only.'
 extends: spoke-base

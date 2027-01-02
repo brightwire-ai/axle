@@ -1,6 +1,7 @@
 # ADR-018: Hub admin assistant environments, Brightwire ops bots, and MSP commissioning hand-off
 
 - **Status:** Accepted 2026-12-26.
+  - **Amended 2027-01-01:** `tools/hub-admin-vm/` and `docs/runbooks/hub-admin-vm.md` are not in this repository. In-repo install steps are `docs/runbooks/hub-admin-kit-install.md`. The decision text below keeps the earlier wording.
   - **Supersedes from [hub-admin-assistant-kit-prd.md](../prd/hub-admin-assistant-kit-prd.md):** non-goal **X2** (rejecting per-deployment VMs in favor of macOS users alone).
   - **Restates and extends:** **AK-D2** (separating attended operator credentials from unattended read-only runtime credentials) and **AK-D8** (retiring the legacy Grok Bot hub-admin webhook lane; no Grok Bot accounts on customer deployments).
   - **Companions:** [ADR-001](ADR-001-planes-and-identities.md), [ADR-003](ADR-003-hub-spoke-contract.md), [ADR-015](ADR-015-hub-admin-routines-on-the-server.md), [MSP access](../runbooks/msp-access.md), Hub admin assistant VM, [Hub escalation lifecycle PRD](../prd/hub-escalation-lifecycle-prd.md).

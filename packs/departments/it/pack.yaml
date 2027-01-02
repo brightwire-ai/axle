@@ -25,7 +25,8 @@ name: it
 #   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
 # 0.1.60 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
 # 0.1.61 (2026-12-30): sharepoint-client 2.2.0 documents sharepoint_word_accept_tracked_changes; no allowlist change.
-version: 0.1.62
+# 0.1.63 (2027-01-02): bakes spoke-base 0.4.123.
+version: 0.1.63
 description: 'IT department pack: the tenant IT persona with MCP-first DNS (Route 53, Cloudflare) and Microsoft
   365 collaboration doctrine (SharePoint, Teams). Composes on spoke-base.'
 extends: spoke-base

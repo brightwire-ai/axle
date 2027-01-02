@@ -1604,7 +1604,7 @@
         "accessTokenLifespan": {
           "$ref": "#/$defs/accessTokenLifespan"
         },
-        "groupMembers": { "type": "object", "description": "group -> e-mail addresses of existing realm users to add (add-only; users who have not signed in yet are skipped until they have). pulse-admins and pulse-viewers are always created.", "propertyNames": { "pattern": "^[a-z][a-z0-9-]{1,62}$" }, "additionalProperties": { "type": "array", "items": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" } } },
+        "groupMembers": { "type": "object", "description": "group -> e-mail addresses to add (add-only). If the address has no realm user yet, ensure_group_members in the realm bootstrap Job creates an enabled account with that email and no password (charts/axle-hub/tests/test_realm_groups.sh). First brokered sign-in linking is unverified. pulse-admins and pulse-viewers are always created.", "propertyNames": { "pattern": "^[a-z][a-z0-9-]{1,62}$" }, "additionalProperties": { "type": "array", "items": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" } } },
         "identityProviders": {
           "type": "array",
           "items": {

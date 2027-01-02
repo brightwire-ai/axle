@@ -127,7 +127,8 @@ name: hub
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
 # 0.3.106: spoke-onboarding 1.2.1 cites test-spoke.sh §3c (agent-to-agent core seats) and §3d
 #   (channel DM/group policy); any FAIL blocks Stage 5, including those checks.
-version: 0.3.107
+# 0.3.108 (2027-01-02): agent-security-hardening 1.0.1 and specialist-verification 1.0.1 correct retired docs and tool names. Bakes spoke-base 0.4.123.
+version: 0.3.108
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
   fronted seat), and six backplane seats: Sonya (service desk), Mateo (reliability), Diego (deployment),
@@ -952,7 +953,7 @@ files:
   - path: skills/VENDORED.md
     sha256: 28b01de487238c7d2eb4b25f37ffc21ed21872df5f7cbf27951114e01903465c
   - path: skills/agent-security-hardening/SKILL.md
-    sha256: b991a95d98f2d313f1e6bcf20c6051b2fa3201af3f2b668dc127d2c0da18a93c
+    sha256: ee48d86c41f78064cb09fbc44e03f4ee6597e303b1b6cd76be469386d29ee202
   - path: skills/agentops/SKILL.md
     sha256: 7c933917e0f427ee5746e7cb96cadbb2c5981a17162af65cc72ae47274a28041
   - path: skills/code-review/SKILL.md
@@ -1026,7 +1027,7 @@ files:
   - path: skills/seat-activation/SKILL.md
     sha256: 78371532d73261f43c1b2885f9ff5752168a13b539521ec8fc17ca2e24fc8ba4
   - path: skills/specialist-verification/SKILL.md
-    sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
+    sha256: c1803118c8fda55d3b9f5208afa7a52b3e84d68516beb6833866bd6a3d9ee3b6
   - path: skills/specialist-verification/check.sh
     sha256: 65f62683e308918984448808a1b9952320b76515a42e565941f44c23a037c8f1
   - path: skills/spoke-acceptance-test/SKILL.md

@@ -12,7 +12,8 @@ name: marketing
 # 0.1.60 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
 #   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
 # 0.1.61 (2026-12-27): persona AGENTS.md and marketing-team-collaboration 1.2.2 route sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
-version: 0.1.62
+# 0.1.63 (2027-01-02): marketing skill docs cite the in-repo diagram check script. Bakes spoke-base 0.4.123.
+version: 0.1.63
 description: 'Marketing department pack: CMO orchestrator, designer, art director, design QA, adversarial critic
   and the marketing craft doctrine (positioning, brand extraction, team collaboration, wireframes, diagrams, QA).
   Composes on spoke-base.'
@@ -306,9 +307,9 @@ files:
   - path: skills/marketing-art-direction/SKILL.md
     sha256: 8df47405f8cbc26ec822a8cb42ea2d47f6f451e0e8eee9149002772613c208de
   - path: skills/marketing-design-qa/SKILL.md
-    sha256: bc3868de62f36500888ddd496502dbaf1a7069cbbaeb6c5125c75b268a094ecc
+    sha256: b3b1b30f30560efbec7b04713467408d748401b3a64ae104432b05bdf31a389f
   - path: skills/marketing-diagram-svg/SKILL.md
-    sha256: c37791801475e315cd1dc901834d2dc85a1920317f11bdab623600e08968089a
+    sha256: fbe91312e90d9775508f2eca7245a46dca7d068bb2a344893705a50a9ff251f9
   - path: skills/marketing-diagram-svg/references/BRAND-TOKEN-TRIAL.md
     sha256: 698d607218627e44c646dc1fb8e3d81aa6f3c5c99b9a97288eeba7a085a6aabf
   - path: skills/marketing-diagram-svg/references/PRE-HUB-TEST-REPORT.md
@@ -326,7 +327,7 @@ files:
   - path: skills/marketing-diagram-svg/references/fixtures/var-no-fallback.svg
     sha256: 052a7b406637be6e35d999a526a9a8b39a19b47c95b7db4f92022868c1b01ab9
   - path: skills/marketing-diagram-svg/references/kit/v0/README.md
-    sha256: fdbb9a9173d10b0b024823fd6539df33e1e1ae3941d152bdc7c3eb27024e26e5
+    sha256: f0ded40b226457e3cdc6db827f61317c76508e8ba2841b2fcb44d780771461e9
   - path: skills/marketing-diagram-svg/references/kit/v0/examples/minimal-hub-spoke.svg
     sha256: d76afa8b8b01b70460418a1a5d9422d524cd897ae2f6370fc84fe12d01bdf018
   - path: skills/marketing-diagram-svg/references/kit/v0/examples/minimal-hub-spoke.wire.svg
@@ -348,6 +349,6 @@ files:
   - path: skills/marketing-team-collaboration/SKILL.md
     sha256: 8dbaf92638f59907b3ecb603af72386b32c2dc236d687888c75ba3ec06e8be41
   - path: skills/marketing-wireframe/SKILL.md
-    sha256: 539fbab7b7bf21c822988ecbf7ab88d9a78539320b45fb4601bd369ac19d8ae1
+    sha256: 8f018d2bb47125b5242dc673151b84e842448bfefb5b4241799927f2c58bf8b7
   - path: skills/product-marketing-foundation/SKILL.md
     sha256: b38acea9b6132caf9350bef53ed6bceed549a629dc30dfd589c982eea7f6b9ca

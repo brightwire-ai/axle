@@ -1,5 +1,7 @@
 # RAG platform PRD: tenant document memory, connectors and retrieval quality
 
+- **Status:** v0.2, 2026-09-27. The body records that the recommendations were accepted that day.
+
 > Current acceptance: [October 1 fleet and connector audit](../status/2026-10-01-rag-platform.md).
 > The dated implementation and pending lists below are historical; use the latest audit for live state.
 
@@ -201,7 +203,7 @@ reranked.
    └── sync state + telemetry ──> Control API ──> Pulse "Documents" tab        evaluation: golden set, nightly recall
 ```
 
-**L1 Sources and connectors.** Hub-side ingest worker per tenant (chart `charts/axle-ingest`, one CronJob per tenant
+**L1 Sources and connectors.** Hub-side ingest worker per tenant (the planned chart `charts/axle-ingest` is not in `charts/` on this repository; current charts are `axle-argocd-bootstrap`, `axle-hub`, `axle-platform`, and `axle-spoke`. One CronJob per tenant
 and source, identity `ingest`). The ingest worker never holds a connector credential: it reads listings and bytes
 from an internal export endpoint of the governed MCP server (`mcp-gdrive`, `mcp-sharepoint`, `mcp-fireflies`), which
 keeps the `int--<server>--<slug>--*` secrets and allowlists as PRD §15 requires.
@@ -328,7 +330,7 @@ Card numbers follow `docs/plan/rag-platform-plan.md` §4 (the plan is authoritat
 - **RG04** Golden set (synthetic seed on every spoke + curated file), `POST /eval/run`, nightly eval Job.
 - **RG05** `/status`, `/documents` v2, `/sync`, maintenance purge; sidecar `body.documents`.
 - **RG06** Defects and surface: rename dedupe and the unique `source` index, wiki exclusions, `rag-mcp` v0.2, skill rewrite.
-- **RG07** `charts/axle-ingest`, the `ingest` identity and the hub-to-spoke path.
+- **RG07** `charts/axle-ingest` (not present under `charts/` in this repository), the `ingest` identity and the hub-to-spoke path.
 - **RG08** `mcp-gdrive` internal export endpoint + `gdrive` source.
 - **RG09** `mcp-sharepoint` internal export endpoint + `sharepoint` source.
 - **RG10** `mcp-fireflies` internal export endpoint + `fireflies` source.

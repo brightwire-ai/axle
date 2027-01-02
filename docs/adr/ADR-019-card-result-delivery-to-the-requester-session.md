@@ -1,6 +1,7 @@
 # ADR-019: Card result delivery to the requester's session
 
 - **Status:** Accepted 2026-12-09.
+  - **Amended 2027-01-01:** hub filings currently apply `from:hub`; non-hub filings apply the neutral `src:hub` label plus a private `issue_caller_links` row. The catalog label `verify:testbed` replaced the retired `test:tenant-a` label. The work steps below keep the wording accepted on 2026-12-09.
 - **Changes:** the rule that a Control API `run-turn` never posts to a chat channel (`services/sidecar/src/handlers.js`, run-turn: `deliver: false`, message tool off). The change applies to one new rule only, `RESULT`.
 - **Companions:** An issue / #1786 (dispatch grants), an issue (sweep credential), #849 (msteams conversation references), [ADR-017](ADR-017-tenant-a-is-the-feature-testbed.md).
 

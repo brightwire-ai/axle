@@ -40,10 +40,10 @@ The report line is `SESSION_TOOL_ISOLATION_REPORT` followed by one JSON object.
 
 ## User profiles
 
-`five-user-profile.mjs` imports a copy of the pristine OpenClaw 2026.9.5 dist. Set `OPENCLAW_PRISTINE` to the pinned package dist. The runner copies it and deletes only that temp copy. It calls native `users.prefs.get`, `users.prefs.set`, `users.setDisplayName`, `recordShortTermRecalls`, `rankShortTermPromotionCandidates`, `applyShortTermPromotions`, and `readAgentMemoryFile`. Preference reads are bound to `authenticatedUserProfile.profileId`. A direct identity-row change is reported as privileged database corruption. Workspace `memory_get` stays unproven. The whole gate stays NO-GO.
+`five-user-profile.mjs` imports a copy of the pristine OpenClaw dist. Set `OPENCLAW_PRISTINE` to the pinned package dist (`openclaw@2026.10.35`). The runner copies it and deletes only that temp copy. It calls native `users.prefs.get`, `users.prefs.set`, `users.setDisplayName`, `recordShortTermRecalls`, `rankShortTermPromotionCandidates`, `applyShortTermPromotions`, and `readAgentMemoryFile`. Preference reads are bound to `authenticatedUserProfile.profileId`. A direct identity-row change is reported as privileged database corruption. Workspace `memory_get` stays unproven. The whole gate stays NO-GO.
 
 ```bash
-OPENCLAW_PRISTINE=/path/to/openclaw-2026.9.5/dist node tools/isolation/run-five-user-profile.mjs
+OPENCLAW_PRISTINE=/path/to/openclaw-2026.10.35/dist node tools/isolation/run-five-user-profile.mjs
 ```
 
 The report line is `PROFILE_ISOLATION_REPORT` followed by one JSON object. This is a diagnostic baseline: a passing fixture can record `promotionBoundary=fail` and `wholeGate=NO-GO`; it never green-lights the rollout. The executed case joins the fact to one native private session, then a different persisted user in the same persona reads the promoted fact through native `memory_get`. No real identities or network are used.

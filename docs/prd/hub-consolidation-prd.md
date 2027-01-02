@@ -245,7 +245,7 @@ Repos and files, when the phases in the plan run:
 | Repo | Files |
 |---|---|
 | `axle` | This PRD and the plan now. `docs/runbooks/pack-authoring.md` gains a "new hub" pointer at HC15. `docs/operations/fleet-operations-guide.md` section 2 changes when the roster is live (existing HC11). No chart change is required for the pack to exist |
-| `agent-packs` | New `hub-base/` (`pack.yaml`, `defaults/personas/{main,engineering,reviewer}/`, `defaults/agents.local.json5`, `skills/`, `fixtures/`). `hub/` is unchanged until HC-D12. `tools/compose-pack.sh` only if HC-D13 allows an installation pack to extend `hub-base` |
+| `packs/` | New `hub-base/` (`pack.yaml`, `defaults/personas/{main,engineering,reviewer}/`, `defaults/agents.local.json5`, `skills/`, `fixtures/`). `hub/` is unchanged until HC-D12. `packs/tools/compose-pack.sh` only if HC-D13 allows an installation pack to extend `hub-base` |
 | `your-org-fleet` | `hub/agents-values.yaml` (pin, three token secrets, `maxPersonas`, `heartbeatModel`, placeholders, one bot). `hub/values.yaml` (governed-gateway personas, `mentionRouter`, `hubMattermost.personaAccounts`, Control API job knobs). `bootstrap/values/hub-boards.yaml` (three identities and managers). `policies/delegation.yaml` is not in the diff |
 
 Phased work, each phase waiting for the hub admin. Detail and cards are plan section 4.7.

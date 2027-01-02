@@ -448,9 +448,9 @@ turn is part of the sequence.
 | `workspace/<old>/USER.md` | `workspace/<new>/USER.md`, only when absent | always archived as well |
 | Charter files (`SOUL.md`, `AGENTS.md`, `IDENTITY.md`, `MEMORY.md`, `USER.md`) and every other non-dot top-level entry except `ENVIRONMENT.md`, `memory/`, `skills/` | `workspace/<new>/legacy-<old>/<name>` | verbatim archive; not loaded, not indexed (memory search reads `MEMORY.md`, `memory/` and the configured extra paths only) |
 | Workspace skills `workspace/<old>/skills/**` | `legacy-<old>/skills/**` | archived, not loaded |
-| Workshop skills `runtime/agents/<old>/agent/workshop-skills/**` | `legacy-<old>/workshop-skills/**` | archived, not loaded: an unreviewed skill never lands at top precedence in the merge-gate seat and never shadows the seat's own Workshop. A human reads it and promotes it only through an agent-packs PR |
+| Workshop skills `runtime/agents/<old>/agent/workshop-skills/**` | `legacy-<old>/workshop-skills/**` | archived, not loaded: an unreviewed skill never lands at top precedence in the merge-gate seat and never shadows the seat's own Workshop. A human reads it and promotes it only through a pull request under `packs/` in this repository |
 | The new seat's pack charter (`SOUL.md`, `AGENTS.md`, `IDENTITY.md`, `MEMORY.md`) and `skills/` | stay | never written by the carry |
-| Agent store `runtime/agents/<old>/agent/` (SQLite: sessions, transcripts, memory index, standing intents) | stays | owner-bound in OpenClaw 2026.9.5: it cannot be attached to another id, and a copy under the new id would be quarantined or leave the seat degraded. Covered by the disk snapshot (step 0) and the per-agent backup (step 2) |
+| Agent store `runtime/agents/<old>/agent/` (SQLite: sessions, transcripts, memory index, standing intents) | stays | owner-bound in OpenClaw 2026.10.35 (`openclaw@2026.10.35` `inspectAgentDatabaseAdmission` returns `agent-database-ownership-mismatch` when database metadata names another agent): it cannot be attached to another id, and a copy under the new id would be quarantined or leave the seat degraded. Covered by the disk snapshot (step 0) and the per-agent backup (step 2) |
 | `ENVIRONMENT.md` | stays | platform-owned, re-rendered at every boot for every workspace |
 | MemPalace | stays | one shared palace; the new seat reaches it as before |
 | `workspace/<old>/`, `runtime/agents/<old>/` | stay | no step modifies, renames or deletes anything under `<old>` |
@@ -640,4 +640,4 @@ or be revoked.
   reviewer seat wrote it. Planka authorship is no evidence of who decided, and no code may trust a card
   verdict for a merge until `X-Axle-Persona` is bound to the calling agent id (RS31 follow-up).
 - The old seat's chat history, sessions, transcripts and standing intents stay in its retained store;
-  OpenClaw 2026.9.5 cannot move them to another agent id.
+  OpenClaw 2026.10.35 cannot move them to another agent id (`openclaw@2026.10.35` agent-database ownership mismatch).

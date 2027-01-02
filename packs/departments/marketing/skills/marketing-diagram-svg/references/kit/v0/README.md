@@ -64,7 +64,7 @@ Author with the neutral palette in `tokens.default.json`. Inject a tenant `BRAND
 ```bash
 python3 -c "import xml.etree.ElementTree as ET; ET.parse('references/kit/v0/symbols.svg')"
 python3 -c "import xml.etree.ElementTree as ET; ET.parse('references/kit/v0/examples/minimal-hub-spoke.svg')"
-python3 scripts/diagrams/check-shell-no-div-graph.py path/to/shell.html
+python3 packs/departments/marketing/skills/marketing-diagram-svg/scripts/check-shell-no-div-graph.py path/to/shell.html
 ```
 
 ## Examples

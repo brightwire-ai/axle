@@ -1,6 +1,6 @@
 # Comparison plan for the hub Firecrawl pilot against the spoke's existing web_fetch.
-# The live website-module cases live in agent-packs at
-# spoke-base/fixtures/website-module.eval.yaml (not in this repo). Run those
+# The live website-module cases live at
+# packs/spoke-base/fixtures/website-module.eval.yaml. Run those
 # prompts twice when the hub flag is on: once with only web_fetch / web_search /
 # browser, and once allowing web_scrape, web_map, web_crawl, and web_extract.
 # Record tokens, turns, and latency. The runner is

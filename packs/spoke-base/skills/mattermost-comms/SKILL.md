@@ -10,7 +10,7 @@ description: >-
   start a thread in Mattermost.
 metadata:
   owner: axle-platform
-  version: 1.9.3
+  version: 1.9.4
   verification: fixtures/mattermost-comms.eval.yaml
   origin: "seed shared tier; triage KEEP (shipped in spoke-base 0.0.0-dev); 1.1.0 Casey: always link GitHub PRs and file locations; 1.3.0 Casey: paste-safe multi-gh merge blocks; 1.4.0 same-channel newRoot=true and empty root_id receipt; 1.5.0 Casey 2026-10-07: one standard for every Mattermost gateway, tool surface first, REST/token recipes removed; 1.6.0 team-qualified targets (<group_space>/<channel>, <team>/<channel>) for multi-team servers; 1.7.0 Hub Agent posts; 1.8.0 one topic per thread, status says what is live and running in America/Chicago; 1.9.0 Casey 2026-11-11: a Mattermost thread pointer is a /pl/ permalink, never a bare root id; 1.9.1: SiteURL is THREADS_URL or the HUB_CHAT_URL origin, never a tenant hostname; 1.9.2 human-facing status is red, yellow, or green; 1.9.3 AP1 hub escalation mentions human @<hub admin> only, never @hub-admin-assistant"
 ---
@@ -259,7 +259,7 @@ export from Tuesday?"), never a bare "I don't have context."
 
 ## Human deliverables: link NEVER a filesystem path (+ long → memo)
 
-**Fleet contract:** `docs/human-delivery-contract.md` · AGENTS marker `human-delivery`.
+**Fleet contract:** AGENTS marker `human-delivery`. The file `docs/human-delivery-contract.md` is not in this repository.
 
 **The user does not have access to the agent's filesystem.** Telling a human "I
 wrote it to `~/.openclaw/workspace/report.md`, please review" is a dead end
@@ -288,10 +288,10 @@ Chat stays coordination: status, questions, blockers, links, tiny diffs.
 **How (mechanics live in the `google-docs` skill — read it for the index-math and
 formatting details):**
 
-1. Auth + create via the **`google-drive-client`** skill (`scripts/gdrive.sh`). On
+1. Auth + create via the **`google-drive`** skill. On
    spokes this is Shared Drive SA mode; on the hub it's DWD. Create the doc on a
-   **Shared Drive** (`supportsAllDrives=true`), per policy.
-2. Populate/format with the `google-docs` skill's `scripts/write_doc.py`.
+   **Shared Drive** (`supportsAllDrives=true`), per policy. The removed `scripts/gdrive.sh` helper is not in this repository.
+2. Populate/format with the `google-docs` skill. That skill ships `SKILL.md` only; `scripts/write_doc.py` is not in this repository.
 3. **⚠️ Make the link actually openable.** A doc the SA creates is, by default,
    readable by *no one* (My Drive) or only Shared-Drive members. Before you post the
    link, confirm the intended reader can open it — either it lives on a Shared Drive
@@ -402,7 +402,7 @@ still watching it.
 ### Skill / global doctrine homes
 - This section = MM thread/session behavior (fleet-wide via mattermost-comms)
 - Card cut + closeout capture = `cards-from-plan` + `project-close` (board rules: `board-conventions`)
-- Fleet ship queue kinds = `docs/fleet-release-queue.md`
+- Fleet ship queue kinds = `docs/architecture/release-and-deploy.md` (`docs/fleet-release-queue.md` is not in this repository)
 
 ## Customer-safe human surface (mandatory)
 

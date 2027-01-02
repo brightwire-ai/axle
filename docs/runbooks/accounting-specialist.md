@@ -22,8 +22,8 @@ Sources: [accounting plan](../plan/accounting-specialist-plan.md),
 
 | Piece | Where | Behaviour |
 |---|---|---|
-| Template | agent-packs `spoke-base/skills/runtime-specialists/templates/accounting/` version **1.1.0** (`template.json`, `AGENTS.md`, `SOUL.md`, `MEMORY.md`) | Shipped create defaults. SOUL folds into API `instructions`; MEMORY is seeded by the platform. Not a top-level `specialists/` path |
-| Skill | agent-packs `runtime-specialists` | Calls `control_api_request` as `main`, reads entitlement, loads the template, creates **one** seat on yes, updates an existing accounting role instead of duplicating |
+| Template | `packs/spoke-base/skills/runtime-specialists/templates/accounting/` version **1.2.0** (`template.json`, `AGENTS.md`, `SOUL.md`, `MEMORY.md`) | Shipped create defaults. SOUL folds into API `instructions`; MEMORY is seeded by the platform. Not a top-level `specialists/` path |
+| Skill | `packs/spoke-base/skills/runtime-specialists` | Calls `control_api_request` as `main`, reads entitlement, loads the template, creates **one** seat on yes, updates an existing accounting role instead of duplicating |
 | Entitlement | `readSpokeEntitlement` / `booksModuleEnabled` in control-api and sidecar `specialists.js` | `books` needs an enabled `akaunting` or `books` module entry **and** the `akaunting` MCP server. `bank` needs `mercury`. `workspace` is always available. No bank credential handling by the seat |
 | Mode | review file / sync skill | Human-set when already present: **preserve it unchanged**. A newly created seat defaults **`dry-run`**. Adopting this runbook never authorizes enabling writes or switching to `apply-rules` |
 | Crons | template (four, `--no-deliver`) | `books-daily`, `held-items-weekly`, `month-end`, `health`. Cron messages stay mode-neutral (report; do not assume apply-rules) |
@@ -51,7 +51,7 @@ it is not commissioning, U9 acceptance, or customer promotion.
    Mercury is optional: without it, state bank duties as a limit and omit `bank`
    from `dataAccess` ([`specialists.js` entitlement](../../services/control-api/src/specialists.js)).
 4. **Signed compatible artifacts.** Spoke pack includes `runtime-specialists` with
-   the accounting template 1.1.0; control-api and sidecar images project
+   the accounting template 1.2.0; control-api and sidecar images project
    `books`/`bank` and match the pins under test. Persona destructive override
    (A11) only when those fleet policy pins are part of the reviewed candidate.
 5. **Roster.** Governed-gateway specialist roster accepts registry ids for this
@@ -73,7 +73,7 @@ fake-token prompts against live books.
    module opt-in first; do not continue.
 2. On the person's ask (or the one-time offer after Books is connected), record
    the explicit yes verbatim in `requestedBy`. No yes → no create.
-3. `main` loads template 1.1.0, runs the skill gap check, and
+3. `main` loads template 1.2.0, runs the skill gap check, and
    `POST /api/tenants/<slug>/specialists` (via `control_api_request`) with
    template binding, derived `dataAccess` (`workspace` + connected `books` /
    `bank` / docs), skills and the four crons. If an accounting seat already

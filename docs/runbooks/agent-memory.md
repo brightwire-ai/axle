@@ -4,7 +4,7 @@ How a spoke's agents remember, where each plane lives, how it is wired, backed u
 verified, and how the legacy memory classes map onto it. PRD 10.5 (base-owned configuration),
 PRD 16 (LiteLLM is the only model path), PRD 20 (tenant state backups). Skills that teach the
 agents to use these planes: `memory-topology` (chooser), `recall` (fused answer),
-`rag-search` (documents) in `agent-packs/spoke-base`.
+`rag-search` (documents) in `packs/spoke-base`.
 
 ## 1. Planes
 
@@ -234,7 +234,7 @@ and for the MCP servers a connect line per server on first use.
 | `~/.openclaw/mempalace/palace` | `/home/node/.openclaw/mempalace/palace` (copy the palace directory and `knowledge_graph.sqlite3` on migration; `mempalace repair --mode from-sqlite` does not copy the KG) |
 | `rag-search` skill env `RAG_URL/RAG_TOKEN/RAG_TENANT`, curl helper | `rag-mcp` server, module `rag-api`, token from `tenant--<slug>--RAG_API_TOKEN` |
 | `recall` skill (`recall_cli.py`, `FEATURE_SPOKE_RECALL`) | `recall` skill doctrine: fan-out over the tools, rank fusion, gap note; no scripts, no flag |
-| `memory-core` plugin (bundled) | same, bundled with OpenClaw 2026.9.5 |
+| `memory-core` plugin (bundled) | same, bundled with OpenClaw 2026.10.35 |
 | hub `~/.mempalace` (uv tool install, hand patches) | hub spoke gets the same image; patches not needed at 3.10.0 |
 | hub `workspace/MEMORY.md`, `workspace/memory/`, `agents/<id>/workspace/memory/` and the hub palace | relabelled, not merged: `workspace/<persona>/legacy-hub/` with the legacy banner, `mempalace/palace-legacy` behind the read-only `mempalace-legacy` server; fresh `MEMORY.md` per persona seeded from the pack (section 9) |
 
@@ -384,8 +384,8 @@ never merged into the live notes:
 A hub persona starts from a factual `MEMORY.md`, not from an empty file and not from a copy of
 an older hub's notes:
 
-- The pack ships `defaults/personas/<id>/MEMORY.md` (`personas[].templates.memory`, agent-packs
-  schema format v1): the persona's role and scopes, its levers (Control API endpoints and token
+- The pack ships `defaults/personas/<id>/MEMORY.md` (`personas[].templates.memory`, `packs/schemas`
+  format v1): the persona's role and scopes, its levers (Control API endpoints and token
   variable, PRs through runners, no kubectl), the memory planes, the doc and runbook map, the model
   aliases, a "what changed from legacy" paragraph, under ~120 lines, every fact with a link.
 - The pack names no tenant, project, hostname or credential (layering law). Operator facts enter

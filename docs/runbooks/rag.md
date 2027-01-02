@@ -16,7 +16,7 @@ Documents telemetry verified through sidecar, Control API and Pulse.
 | `rag-indexer` 0.4.x | `services/rag-indexer` | One image for every source. `gcs` reads the docs bucket. `fireflies`, `sharepoint` and `gdrive` are governed connectors. It also runs the nightly eval (`src/eval.js`) and uses chunker v2 (heading paths, whole tables, a `Title > Section` header, pages). |
 | `parse` | `services/parse` | Docling: PDF text plus OCR, DOCX, PPTX, XLSX and images to markdown by page. It runs as a native sidecar of the indexer and connector Jobs (`indexer.parse.enabled`). |
 | `rag-mcp` 0.2 | `services/gateway-image/tools/rag-mcp.py` | The agents' tools: `rag_search` (filters, citations), `rag_fetch_document` and `rag_list_documents`. The tool description lists the tenant's collections. |
-| Skill | agent-packs `spoke-base/skills/rag-search` 2.0.0 | Keep exact terms, judge hits by their content, fetch before quoting, cite, and never claim a source the tenant does not have. |
+| Skill | `packs/spoke-base/skills/rag-search` 2.0.0 | Keep exact terms, judge hits by their content, fetch before quoting, cite, and never claim a source the tenant does not have. |
 | Rerank | fleet `bootstrap/values/llm-proxy.yaml` `semantic-ranker` → `vertex_ai/semantic-ranker-default@latest`. Terraform: `discoveryengine.googleapis.com` and `roles/discoveryengine.viewer` on `llm-proxy@` | Tenant keys need `semantic-ranker` in their model list (`policies/model-allowlist.yaml`, then the key sync). |
 
 Collections: `docs` (the bucket), `drive`, `sharepoint`, `meetings` (Fireflies), and
