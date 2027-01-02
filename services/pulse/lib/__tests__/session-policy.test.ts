@@ -54,17 +54,17 @@ describe('parseSessionTimeoutsStrict', () => {
 });
 
 describe('sessionTimeoutsFromEnv', () => {
-  it('falls back to defaults for bad values and clamps max >= idle', () => {
-    expect(sessionTimeoutsFromEnv({ PULSE_SESSION_IDLE_SECONDS: 'bad' })).toEqual({
-      idleSeconds: 43_200,
-      maxSeconds: 86_400,
-    });
-    expect(
+  it('uses the same strict parser as startup', () => {
+    expect(sessionTimeoutsFromEnv({})).toEqual(parseSessionTimeoutsStrict({}));
+    expect(() => sessionTimeoutsFromEnv({ PULSE_SESSION_IDLE_SECONDS: 'bad' })).toThrow(
+      /PULSE_SESSION_IDLE_SECONDS/,
+    );
+    expect(() =>
       sessionTimeoutsFromEnv({
         PULSE_SESSION_IDLE_SECONDS: '10800',
         PULSE_SESSION_MAX_SECONDS: '7200',
       }),
-    ).toEqual({ idleSeconds: 10_800, maxSeconds: 10_800 });
+    ).toThrow(/PULSE_SESSION_MAX_SECONDS.*>=.*PULSE_SESSION_IDLE_SECONDS/);
   });
 });
 

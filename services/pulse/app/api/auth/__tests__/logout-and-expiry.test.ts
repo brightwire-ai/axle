@@ -201,6 +201,27 @@ describe('GET /api/auth/session-expired', () => {
     expect(res.cookies.get('__Secure-authjs.session-token.1')?.maxAge).toBe(0);
   });
 
+  it('clears a live-looking session when timeout env values are invalid', async () => {
+    process.env.PULSE_SESSION_IDLE_SECONDS = '12h';
+    const now = Date.now();
+    const res = await sessionExpired(
+      new Request('http://pulse:3000/api/auth/session-expired?callbackUrl=%2Fmodels', {
+        headers: {
+          cookie: await encodedCookie('__Secure-authjs.session-token', {
+            sessionMaxExpiresAt: now + 3_600_000,
+            lastActivityAt: now - 1_000,
+          }),
+        },
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fmodels',
+    );
+    expect(res.cookies.get('__Secure-authjs.session-token')?.maxAge).toBe(0);
+    delete process.env.PULSE_SESSION_IDLE_SECONDS;
+  });
+
   it('leaves a valid session unchanged', async () => {
     const now = Date.now();
     const res = await sessionExpired(

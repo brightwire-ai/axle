@@ -82,24 +82,12 @@ export function parseSessionTimeoutsStrict(env: SessionEnv = process.env): Sessi
   return { idleSeconds, maxSeconds };
 }
 
-function parseOneSafe(env: SessionEnv, name: string, fallback: number): number {
-  const raw = (env[name] ?? '').trim();
-  if (!raw || !INT_RE.test(raw)) return fallback;
-  const value = Number.parseInt(raw, 10);
-  if (!Number.isSafeInteger(value) || value < MIN_SESSION_SECONDS || value > MAX_SESSION_SECONDS) {
-    return fallback;
-  }
-  return value;
-}
-
 /**
- * Non-throwing parser for Edge middleware: reads valid overrides and falls back to the
- * 12h / 24h defaults, clamping `maxSeconds >= idleSeconds`.
+ * Same strict parser as startup. Middleware and session-expired fail closed
+ * when this throws instead of substituting a looser default.
  */
 export function sessionTimeoutsFromEnv(env: SessionEnv = process.env): SessionTimeouts {
-  const idleSeconds = parseOneSafe(env, 'PULSE_SESSION_IDLE_SECONDS', DEFAULT_SESSION_IDLE_SECONDS);
-  const rawMax = parseOneSafe(env, 'PULSE_SESSION_MAX_SECONDS', DEFAULT_SESSION_MAX_SECONDS);
-  return { idleSeconds, maxSeconds: Math.max(rawMax, idleSeconds) };
+  return parseSessionTimeoutsStrict(env);
 }
 
 export type SessionInvalidReason =

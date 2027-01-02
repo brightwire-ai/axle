@@ -220,6 +220,22 @@ describe('Pulse middleware session policy', () => {
     expect(jwtMock.encode).not.toHaveBeenCalled();
   });
 
+  it('fails closed when session timeout env values are invalid', async () => {
+    process.env.PULSE_SESSION_IDLE_SECONDS = '12h';
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - 2 * 60 * 60 * 1000,
+    };
+    const page = await middleware(req('/models', { cookie: `${SECURE}=tok` }));
+    expect(page.status).toBe(307);
+    expect(page.cookies.get(SECURE)?.maxAge).toBe(0);
+
+    const api = await middleware(req('/api/models', { cookie: `${SECURE}=tok` }));
+    expect(api.status).toBe(401);
+    expect(api.cookies.get(SECURE)?.maxAge).toBe(0);
+  });
+
   it('rejects max-lifespan-expired sessions even when recently active', async () => {
     jwtMock.tokens[SECURE] = {
       sub: 'u1',

@@ -32,15 +32,19 @@ async function readSessionToken(req: Request) {
 
 function sessionIsLive(token: Record<string, unknown> | null): boolean {
   if (!token) return false;
-  const timeouts = sessionTimeoutsFromEnv();
-  const check = evaluateSession(token, {
-    mode: pulseMode(),
-    idleSeconds: timeouts.idleSeconds,
-    maxSeconds: timeouts.maxSeconds,
-    now: Date.now(),
-    requireTimestamps: pulseMode() === 'hub',
-  });
-  return check.valid;
+  try {
+    const timeouts = sessionTimeoutsFromEnv();
+    const check = evaluateSession(token, {
+      mode: pulseMode(),
+      idleSeconds: timeouts.idleSeconds,
+      maxSeconds: timeouts.maxSeconds,
+      now: Date.now(),
+      requireTimestamps: pulseMode() === 'hub',
+    });
+    return check.valid;
+  } catch {
+    return false;
+  }
 }
 
 /**

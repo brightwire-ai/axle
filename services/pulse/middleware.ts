@@ -124,18 +124,24 @@ export async function middleware(req: NextRequest) {
   }
 
   const now = Date.now();
-  const timeouts = sessionTimeoutsFromEnv();
-  const check = token
-    ? evaluateSession(token as Record<string, unknown>, {
-        mode: pulseMode(),
-        idleSeconds: timeouts.idleSeconds,
-        maxSeconds: timeouts.maxSeconds,
-        now,
-        requireTimestamps: pulseMode() === 'hub',
-      })
-    : null;
+  let timeouts: { idleSeconds: number; maxSeconds: number } | null = null;
+  try {
+    timeouts = sessionTimeoutsFromEnv();
+  } catch {
+    timeouts = null;
+  }
+  const check =
+    token && timeouts
+      ? evaluateSession(token as Record<string, unknown>, {
+          mode: pulseMode(),
+          idleSeconds: timeouts.idleSeconds,
+          maxSeconds: timeouts.maxSeconds,
+          now,
+          requireTimestamps: pulseMode() === 'hub',
+        })
+      : null;
 
-  if (!token || !check || !check.valid) {
+  if (!token || !check?.valid) {
     const shouldClear = Boolean(token) || hasSessionCookieHeader(cookieHeader);
     if (isApiPath(pathname)) {
       const res = NextResponse.json(
@@ -156,6 +162,9 @@ export async function middleware(req: NextRequest) {
     const res = NextResponse.redirect(signInUrl);
     if (shouldClear) clearPulseSessionCookies(res, { cookieHeader });
     return res;
+  }
+  if (!timeouts) {
+    return NextResponse.json({ error: 'Unauthorized: sign in required' }, { status: 401 });
   }
 
   const operator = check.operator;
