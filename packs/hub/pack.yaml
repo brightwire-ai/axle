@@ -127,7 +127,8 @@ name: hub
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
 # 0.3.106: spoke-onboarding 1.2.1 cites test-spoke.sh §3c (agent-to-agent core seats) and §3d
 #   (channel DM/group policy); any FAIL blocks Stage 5, including those checks.
-version: 0.3.107
+# 0.3.108: spoke-onboarding 1.2.2 passes --new-spoke <slug> when rendering a new spoke.
+version: 0.3.108
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
   fronted seat), and six backplane seats: Sonya (service desk), Mateo (reliability), Diego (deployment),
@@ -263,7 +264,7 @@ skills:
     owner: diego-deployment
     description: End-to-end new spoke onboarding across the 6-stage Planka spoke-deployment board (Terraform-first infra, fleet PR, day-1 invariants, non-bot test user @mention and DM acceptance, M10 commissioning record); never ready on Argo health or CLI-only checks alone.
     verification: fixtures/spoke-onboarding.eval.yaml
-    origin: hub spoke-deploy-lifecycle; REWRITE; 1.2.0 end-to-end human-path DoD; 1.2.1 test-spoke.sh §3c/§3d readiness rows
+    origin: hub spoke-deploy-lifecycle; REWRITE; 1.2.0 end-to-end human-path DoD; 1.2.1 test-spoke.sh §3c/§3d readiness rows; 1.2.2 pass --new-spoke when rendering a new spoke
   - name: openclaw-gateway-update
     owner: diego-deployment
     description: Canary-first pin bumps for images, packs, charts and modules by PR; rollback is a revert.
@@ -1034,7 +1035,7 @@ files:
   - path: skills/spoke-hibernation/SKILL.md
     sha256: 5decc8ddfcc8a3da877a9b468ad945b1a0fa5977b216757ddeade7ee3aef0167
   - path: skills/spoke-onboarding/SKILL.md
-    sha256: 954c84c4ab4adcdca2e0f55406bf03e297dbf9c052fb0f5cc9ce6315c3f5c908
+    sha256: e0d50a3cc71a5ed05a44e3d286507e82d1ff0f1f4ab418b85c12982c159d8e7d
   - path: skills/support-sso-password-reset/SKILL.md
     sha256: e9008dd75797cc021e96d93b46f7a7f090b2c1e2ba04874b103af013da2b2828
   - path: skills/support-triage/SKILL.md

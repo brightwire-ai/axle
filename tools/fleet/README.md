@@ -32,6 +32,10 @@ On the pinned runtime the account settings replace the channel policy and
 allow lists. Flat overlay keys cannot tighten once the generated base defaults
 are present.
 
+When mcp-planka serves a spoke, the generator also writes a standing Planka
+project (`projects.enabled: true`, one shared item named `Standing` with
+`main` as manager and `boardRole: editor`).
+
 For an external website that must remain on its source during TLS validation, install answers may set
 `acme.cloudflare.dnsZones` and `acme.siteCustomDomains`. The generator declares the scoped DNS-01 solver
 and the dedicated token's ESO reference; token values stay in Key Vault. See
