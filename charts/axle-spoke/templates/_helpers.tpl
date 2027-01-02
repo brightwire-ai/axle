@@ -19,6 +19,41 @@ Common helpers for axle-spoke.
 {{- index .Values.profiles (include "axle-spoke.profile" .) | toYaml -}}
 {{- end -}}
 
+{{/* True when the active profile enables command execution. Unused profiles are ignored. */}}
+{{- define "axle-spoke.execEnabled" -}}
+{{- $profile := include "axle-spoke.profileValues" . | fromYaml -}}
+{{- ternary "true" "false" (eq (toString ($profile.exec.enabled | default false)) "true") -}}
+{{- end -}}
+
+{{/* sidecar.processIsolation: legacy (default) keeps today's render; enforce is opt-in. */}}
+{{- define "axle-spoke.processIsolation" -}}
+{{- $v := .Values.sidecar.processIsolation | default "legacy" -}}
+{{- if not (has $v (list "legacy" "enforce")) -}}
+{{- fail (printf "sidecar.processIsolation must be legacy or enforce, got %q" $v) -}}
+{{- end -}}
+{{- $v -}}
+{{- end -}}
+
+{{/*
+Whether the gateway pod shares a process namespace. legacy keeps
+sidecar.shareProcessNamespace. enforce turns the shared namespace off when
+the active profile enables command execution, and refuses signal restarts
+in that combination so the operator switches to pod-delete.
+*/}}
+{{- define "axle-spoke.shareProcessNamespace" -}}
+{{- $isolation := include "axle-spoke.processIsolation" . -}}
+{{- $execOn := eq (include "axle-spoke.execEnabled" .) "true" -}}
+{{- $share := and .Values.sidecar.enabled .Values.sidecar.shareProcessNamespace -}}
+{{- if and (eq $isolation "enforce") .Values.sidecar.enabled $execOn -}}
+{{- if eq (.Values.sidecar.restart.mode | default "signal") "signal" -}}
+{{- $profile := include "axle-spoke.profile" . -}}
+{{- fail (printf "sidecar.processIsolation=enforce cannot keep sidecar.restart.mode=signal while profiles.%s.exec.enabled is true; set sidecar.restart.mode=pod-delete or set profiles.%s.exec.enabled=false" $profile $profile) -}}
+{{- end -}}
+{{- $share = false -}}
+{{- end -}}
+{{- ternary "true" "false" $share -}}
+{{- end -}}
+
 {{/*
 Gateway memory limit as bytes. OpenClaw's session sqlite workers count toward this cgroup, and the
 process RSS (not the V8 heap) is what the kubelet OOM-kills.

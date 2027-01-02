@@ -108,13 +108,26 @@ if python3 -c 'import jsonschema' 2>/dev/null; then
   python3 - "${CHART_DIR}/values.schema.json" "${REPO_DIR}/schemas/spoke-values.schema.json" <<'PY' || fail "schema rejects unknown processIsolation"
 import json, sys, jsonschema
 chart, fleet = (json.load(open(p)) for p in sys.argv[1:3])
-jsonschema.validate({"sidecar": {"processIsolation": "legacy"}}, chart)
+chart_ok = {"sidecar": {"processIsolation": "legacy"}}
+jsonschema.validate(chart_ok, chart)
 jsonschema.validate({"sidecar": {"processIsolation": "enforce"}}, chart)
-jsonschema.validate({"sidecar": {"processIsolation": "legacy"}}, fleet)
-jsonschema.validate({"sidecar": {"processIsolation": "enforce"}}, fleet)
-for schema in (chart, fleet):
+fleet_base = {
+    "profile": "standard",
+    "tenant": {"hostname": "example.spokes.example.com"},
+    "pack": {
+        "name": "spoke-base",
+        "version": "1.2.3",
+        "image": "registry.example.com/axle/packs/spoke-base@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    },
+}
+jsonschema.validate({**fleet_base, "sidecar": {"processIsolation": "legacy"}}, fleet)
+jsonschema.validate({**fleet_base, "sidecar": {"processIsolation": "enforce"}}, fleet)
+for schema, sample in (
+    (chart, {"sidecar": {"processIsolation": "strict"}}),
+    (fleet, {**fleet_base, "sidecar": {"processIsolation": "strict"}}),
+):
     try:
-        jsonschema.validate({"sidecar": {"processIsolation": "strict"}}, schema)
+        jsonschema.validate(sample, schema)
     except jsonschema.ValidationError:
         continue
     raise SystemExit("schema accepted processIsolation=strict")

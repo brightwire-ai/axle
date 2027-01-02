@@ -9,3 +9,6 @@ axle-spoke {{ .Chart.Version }} rendered for tenant "{{ include "axle-spoke.slug
 
 Modules are composed into the Application by the fleet repo; see templates/modules/README.md.
 The Control API needs ignoreDifferences on ConfigMap/{{ .Values.sidecar.directivesConfigMap }} (annotations, data).
+{{- if and (eq (include "axle-spoke.processIsolation" .) "legacy") (eq (include "axle-spoke.execEnabled" .) "true") (eq (include "axle-spoke.shareProcessNamespace" .) "true") }}
+WARNING: sidecar.processIsolation is legacy while command execution is enabled and the gateway pod shares a process namespace. Set sidecar.processIsolation=enforce and sidecar.restart.mode=pod-delete to isolate the sidecar process, or leave command execution off.
+{{- end }}
