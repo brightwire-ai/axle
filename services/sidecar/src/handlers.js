@@ -16,6 +16,7 @@ import { log } from './log.js';
 import { guardOptIn, MODEL_TIER_IDS } from './model-tiers.js';
 import { observeOpenclawVersion } from './openclaw-version.js';
 import { applyOverlayPatch, OverlayPolicyError, rollbackOverlay } from './overlay.js';
+import { resolveSessionConcurrencyFromConfig } from './session-admission-queue.js';
 import { reconcileSpecialists } from './specialists.js';
 import { createVerifyTurn, toolCallFromEvent } from './verifyturn.js';
 import { probeWebScrape } from './web-smoke.js';
@@ -287,6 +288,11 @@ export function createHandlers({
     for (const t of ['overlay', 'workspace', 'memory', 'sessions', 'tenant-skills']) {
       trees[t] = await treeSize(join(cfg.stateDir, t));
     }
+    const base = await baseConfig();
+    const scNorm = resolveSessionConcurrencyFromConfig(base ?? {});
+    const scActive =
+      scNorm.disabled !== true &&
+      (scNorm.default > 0 || Object.values(scNorm.overrides).some((cap) => cap > 0));
     const out = {
       pod: cfg.pod.name,
       gateway: {
@@ -303,6 +309,14 @@ export function createHandlers({
       chartOpenclawVersion: runtime.chartVersion || '',
       openclawVersionSource: runtime.source,
       openclawRuntime: runtime,
+      sessionConcurrency: {
+        default: scNorm.default,
+        overrides: scNorm.overrides,
+        maxWaitMs: scNorm.maxWaitMs,
+        maxQueuePerAgent: scNorm.maxQueuePerAgent,
+        invalid: scNorm.invalid,
+        active: scActive,
+      },
       layers: {
         hashes,
         files,

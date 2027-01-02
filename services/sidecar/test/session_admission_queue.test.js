@@ -48,7 +48,7 @@ test('valid default and overrides are kept', () => {
   });
 });
 
-test('malformed values become unlimited and are recorded as invalid', () => {
+test('malformed values are recorded as invalid and are not applied', () => {
   for (const bad of [-1, 1.5, '2', null, Number.NaN]) {
     assert.deepEqual(normalizeSessionConcurrency({ default: bad }), {
       default: 0,
@@ -61,15 +61,15 @@ test('malformed values become unlimited and are recorded as invalid', () => {
     overrides: { main: -1, reviewer: 1.5, coder: '2', steward: null, ok: 4 },
   });
   assert.equal(out.default, 3);
-  assert.deepEqual(out.overrides, { main: 0, reviewer: 0, coder: 0, steward: 0, ok: 4 });
+  assert.deepEqual(out.overrides, { ok: 4 });
   assert.deepEqual(out.invalid, [
     'overrides.main',
     'overrides.reviewer',
     'overrides.coder',
     'overrides.steward',
   ]);
-  // A malformed override is unlimited; it does not fall back to the default cap.
-  assert.equal(capForAgent(out, 'main'), 0);
+  // A malformed override is dropped; capForAgent falls back to the default cap.
+  assert.equal(capForAgent(out, 'main'), 3);
 });
 
 test('bad override keys are dropped and recorded', () => {

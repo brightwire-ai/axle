@@ -53,4 +53,9 @@ smoke:
         grep -F 'axle durable async peer drain' /opt/openclaw/lib/node_modules/openclaw/dist/server-restart-sentinel-*.mjs
         test -f /opt/openclaw/lib/node_modules/openclaw/dist/axle-async-session-reply.mjs
         grep -F 'axle async reply receipt retention' /opt/openclaw/lib/node_modules/openclaw/dist/server-instance-runtime-*.mjs
+        test -f /opt/openclaw/lib/node_modules/openclaw/dist/axle-session-admission-queue.mjs
+        test -f /opt/openclaw/lib/node_modules/openclaw/dist/axle-agent-session-concurrency.mjs
+        grep -F 'axle agent-session-concurrency' /opt/openclaw/lib/node_modules/openclaw/dist/zod-schema-*.mjs
+        grep -F 'axle agent-session-concurrency' /opt/openclaw/lib/node_modules/openclaw/dist/zod-schema.core-*.mjs
+        grep -F 'axle agent-session-concurrency' /opt/openclaw/lib/node_modules/openclaw/dist/embedded-agent-*.mjs
         openclaw --version | grep -F 2026.10.35

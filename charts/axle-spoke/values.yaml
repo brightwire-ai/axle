@@ -444,13 +444,15 @@ gateway:
     # tools.sessions.visibility: `self` (default) hides peer sessions; `all` lets personas discover each other
     # with sessions_list, which peer sends need (agent-collab skill). Set with agentToAgent.enabled.
     sessionsVisibility: self
-    # RL01: per-agent session concurrency cap seam (docs/status/rl01-openclaw-2026.9.5-admission-anchors.md).
-    # 0 = unlimited. MUST stay 0 until the OpenClaw runtime schema registers the key (the strict 2026.9.5
-    # schema rejects unknown agents keys; the upstream registration in AgentEntrySchema/AgentDefaultsSchema
-    # is a separate slice). While both are at defaults the rendered openclaw.json is byte-identical to today.
+    # Per-agent session concurrency admission queue (docs/runbooks/agent-session-concurrency.md).
+    # Registered in OpenClaw 2026.10.35 by the gateway-image agent-session-concurrency patch.
+    # 0 = unlimited. Defaults stay 0 / empty so openclaw.json stays byte-identical until a fleet opts in;
+    # enabling or changing a live limit is a separate fleet decision.
     sessionConcurrency:
       default: 0
-      overrides: {}   # per-agent id -> cap, e.g. { main: 2 }; starting shape when activated: default 1, main 2
+      overrides: {}   # per-agent id -> cap, e.g. { main: 2 }; 0 overrides to unlimited
+      maxWaitMs: 60000
+      maxQueuePerAgent: 100
   # Hub coding-runner agent. compose-config writes this roster entry on every
   # hub boot (hub.enabled and codingAgent.enabled). Spokes do not render it.
   # main's tools, model, skills, and bindings stay as the pack left them.
