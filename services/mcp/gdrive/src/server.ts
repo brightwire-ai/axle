@@ -62,6 +62,13 @@ import {
 import { DRIVE_READONLY_SCOPE, GoogleApiError } from './google-auth.js';
 import { getTranscript, listConferences, listTranscripts, MEET_SCOPES } from './meet.js';
 import {
+  type CallerIdentity,
+  decidePersonScope,
+  NO_CALLER,
+  type PersonScopeDecision,
+  resolveCaller,
+} from './person-scope.js';
+import {
   type GdrivePolicy,
   loadGdrivePolicy,
   redactSecrets,
@@ -209,7 +216,17 @@ export function buildMcpServer(
   policy: GdrivePolicy,
   audit: (line: string) => void = (l) => console.log(l),
   tenantPolicy: TenantPolicySource = NO_TENANT_POLICY,
+  caller: CallerIdentity = NO_CALLER,
 ): McpServer {
+  const tp = tenantPolicy.get(slug);
+  const person: PersonScopeDecision =
+    tp.state === 'invalid'
+      ? {
+          kind: 'refuse',
+          error: `gdrive tenant policy for '${slug}' is invalid (${tp.reason}); refusing Meet transcript reads`,
+        }
+      : decidePersonScope(tp.state === 'ok' ? tp.policy : {}, caller, slug);
+  const meetOpts = { ...policy, person };
   const mcp = new McpServer({ name: 'mcp-gdrive', version: VERSION });
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
@@ -1305,7 +1322,7 @@ export function buildMcpServer(
       },
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
-    async (a: any) => read(() => listConferences(resolver.credsFor(slug), a, policy)),
+    async (a: any) => read(() => listConferences(resolver.credsFor(slug), a, meetOpts)),
   );
 
   server.registerTool(
@@ -1349,7 +1366,7 @@ export function buildMcpServer(
       },
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
-    async (a: any) => read(() => listTranscripts(resolver.credsFor(slug), a, policy)),
+    async (a: any) => read(() => listTranscripts(resolver.credsFor(slug), a, meetOpts)),
   );
 
   server.registerTool(
@@ -1378,7 +1395,7 @@ export function buildMcpServer(
       },
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
-    async (a: any) => read(() => getTranscript(resolver.credsFor(slug), a, policy)),
+    async (a: any) => read(() => getTranscript(resolver.credsFor(slug), a, meetOpts)),
   );
 
   return mcp;
@@ -1448,7 +1465,8 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
       return;
     }
     try {
-      const server = buildMcpServer(slug, resolver, policy, undefined, tenantPolicy);
+      const caller = resolveCaller(req.headers, { publicKeyPem: pubKey || null });
+      const server = buildMcpServer(slug, resolver, policy, undefined, tenantPolicy, caller);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       res.on('close', () => {
         transport.close();

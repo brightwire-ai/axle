@@ -296,7 +296,8 @@ for bad in '{"example":{"blockedDomains":["x.test"]}}' '{"example":{"mailWrites"
   '{"example":{"draftMailboxes":["assistant@*.example.test"]}}' '{"example":{"draftMailboxes":["00000000-0000-0000-0000-000000000001"]}}' \
   "{\"example\":{\"allowedRecipientDomains\":[\"$(printf 'abcdefghi.%.0s' $(seq 26))test\"]}}" \
   '{"example":{"allowExternalAttendees":"true"}}' '{"example":{"calendarMailboxes":[]}}' \
-  '{"example":{"calendarMailboxes":["Boss <boss@example.test>"]}}' '{"example":{"calendarMailboxes":["not-an-email"]}}'; do
+  '{"example":{"calendarMailboxes":["Boss <boss@example.test>"]}}' '{"example":{"calendarMailboxes":["not-an-email"]}}' \
+  '{"example":{"personScope":"on"}}' '{"example":{"personScope":true}}'; do
   ! render --set mcp.servers.outlook.enabled=true --set mcp.servers.outlook.image=$IMG --set 'mcp.servers.outlook.tenants[0]=example' \
     --set-json "mcp.servers.outlook.tenantPolicy=$bad" >/dev/null 2>&1 || fail "schema accepted outlook tenantPolicy $bad"
 done
@@ -311,6 +312,29 @@ cm = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ConfigMap"}["mcp-o
 assert json.loads(cm["data"]["example.json"]) == {"calendarWrites": True, "allowExternalAttendees": False, "calendarMailboxes": ["Owner@Example.Test"]}, cm["data"]
 print("outlook calendarMailboxes tenant policy renders")
 PY
+# personScope defaults off; enforce and the service/mailbox maps render.
+render --set mcp.servers.outlook.enabled=true --set mcp.servers.outlook.image=$IMG --set 'mcp.servers.outlook.tenants[0]=example' \
+  --set-json 'mcp.servers.outlook.tenantPolicy={"example":{"mailRead":true,"personScope":"enforce","personScopeServiceIdentities":["ingest"],"personMailboxes":{"alice@example.com":["intake@example.test"]}}}' \
+  > "$out" || fail "schema refused outlook personScope"
+python3 - "$out" <<'PY'
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+cm = {d["metadata"]["name"]: d for d in docs if d["kind"] == "ConfigMap"}["mcp-outlook-tenant-policy"]
+assert json.loads(cm["data"]["example.json"]) == {"mailRead": True, "personScope": "enforce", "personScopeServiceIdentities": ["ingest"], "personMailboxes": {"alice@example.com": ["intake@example.test"]}}, cm["data"]
+print("outlook personScope tenant policy renders")
+PY
+render --set mcp.servers.fireflies.enabled=true --set mcp.servers.fireflies.image=$IMG --set 'mcp.servers.fireflies.tenants[0]=example' \
+  --set-json 'mcp.servers.fireflies.tenantPolicy={"example":{"personScope":"off","personScopeServiceIdentities":["ingest"]}}' \
+  > "$out" || fail "schema refused fireflies personScope"
+! render --set mcp.servers.fireflies.enabled=true --set mcp.servers.fireflies.image=$IMG --set 'mcp.servers.fireflies.tenants[0]=example' \
+  --set-json 'mcp.servers.fireflies.tenantPolicy={"example":{"personScope":"on"}}' >/dev/null 2>&1 || fail "schema accepted fireflies personScope=on"
+render --set mcp.servers.gdrive.enabled=true --set mcp.servers.gdrive.image=$IMG --set 'mcp.servers.gdrive.tenants[0]=example' \
+  --set mcp.servers.gdrive.gsaEmail=mcp-gdrive@example-project.iam.gserviceaccount.com \
+  --set-json 'mcp.servers.gdrive.tenantPolicy={"example":{"internalDomains":["example.test"],"personScope":"enforce","personScopeServiceIdentities":["ingest"]}}' \
+  > "$out" || fail "schema refused gdrive personScope"
+! render --set mcp.servers.gdrive.enabled=true --set mcp.servers.gdrive.image=$IMG --set 'mcp.servers.gdrive.tenants[0]=example' \
+  --set mcp.servers.gdrive.gsaEmail=mcp-gdrive@example-project.iam.gserviceaccount.com \
+  --set-json 'mcp.servers.gdrive.tenantPolicy={"example":{"personScope":"enforce","extra":true}}' >/dev/null 2>&1 || fail "schema accepted unknown gdrive tenantPolicy key"
 # Shapes the server accepts render (schema and recipients.ts agree): multi-label hosts, a digit-led
 # label below the top one, an xn-- TLD, a 64-character local part.
 render --set mcp.servers.outlook.enabled=true --set mcp.servers.outlook.image=$IMG --set 'mcp.servers.outlook.tenants[0]=example' \

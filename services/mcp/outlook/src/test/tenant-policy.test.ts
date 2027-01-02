@@ -182,7 +182,7 @@ describe('parseTenantPolicy', () => {
   it('refuses unknown keys: a misspelt key must not silently leave a guard off', () => {
     assert.throws(
       () => parseTenantPolicy({ mailWrites: true, alowedRecipientDomains: ['allowed.test'] }),
-      /unknown key\(s\) alowedRecipientDomains \(known: mailRead, mailWrites, mailDrafts, calendarWrites, allowExternalAttendees, sendAs, allowedRecipientDomains, mailReadMailboxes, draftMailboxes, calendarMailboxes\)/,
+      /unknown key\(s\) alowedRecipientDomains \(known: mailRead, mailWrites, mailDrafts, calendarWrites, allowExternalAttendees, sendAs, allowedRecipientDomains, mailReadMailboxes, draftMailboxes, calendarMailboxes, personScope, personScopeServiceIdentities, personMailboxes\)/,
     );
     assert.throws(
       () => parseTenantPolicy({ calendarWrite: false, blockedDomains: ['x'] }),

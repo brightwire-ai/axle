@@ -61,6 +61,13 @@ import {
   validateUpdateEventArgs,
 } from './graph.js';
 import {
+  type CallerIdentity,
+  decidePersonScope,
+  NO_CALLER,
+  personMailboxGate,
+  resolveCaller,
+} from './person-scope.js';
+import {
   DailyQuotaTracker,
   EVENT_CREATE_QUOTA,
   EVENT_UPDATE_QUOTA,
@@ -295,9 +302,13 @@ export function buildMcpServer(
   envPolicy: OutlookPolicy,
   quotas: DailyQuotaTracker,
   tenantPolicy: TenantPolicyStatus = NO_TENANT_POLICY,
+  caller: CallerIdentity = NO_CALLER,
 ): McpServer {
   // Env switches narrowed by this tenant's hub policy (tenant-policy.ts); a write needs both.
   const policy = effectiveOutlookPolicy(envPolicy, tenantPolicy);
+  const person = decidePersonScope(tenantPolicy.policy, caller, slug);
+  const mailPersonGate = (user: string | undefined, action: string) =>
+    personMailboxGate(person, user, action);
   // Calendar invites use a narrower copy of the recipient policy. Mail send keeps allowedRecipientDomains.
   const calendarPolicy = {
     ...policy,
@@ -555,6 +566,19 @@ export function buildMcpServer(
       try {
         const gate = mailReadGate(policy, slug, 'list_mailboxes');
         if (gate) return err(gate);
+        if (person.kind === 'refuse') return err(person.error);
+        if (person.kind === 'human') {
+          let list = person.mailboxes;
+          if (policy.mailReadMailboxes !== undefined) {
+            list = list.filter((m) => policy.mailReadMailboxes?.includes(m));
+          }
+          return ok(
+            [
+              `source: personScope (${tenantPolicy.source}); mail read is limited to this person's ${list.length} mailbox(es)`,
+              ...list.map((m) => `• ${m}`),
+            ].join('\n'),
+          );
+        }
         if (policy.mailReadMailboxes !== undefined) {
           const list = policy.mailReadMailboxes;
           return ok(
@@ -630,7 +654,8 @@ export function buildMcpServer(
       try {
         const gate =
           mailReadGate(policy, slug, 'list_messages') ??
-          mailboxScopeGate(policy, slug, a.user, 'list_messages');
+          mailboxScopeGate(policy, slug, a.user, 'list_messages') ??
+          mailPersonGate(a.user, 'list_messages');
         if (gate) return err(gate);
         const creds = resolver.credsFor(slug);
         const page = await listMessages(creds, {
@@ -678,7 +703,8 @@ export function buildMcpServer(
       try {
         const gate =
           mailReadGate(policy, slug, 'get_message') ??
-          mailboxScopeGate(policy, slug, a.user, 'get_message');
+          mailboxScopeGate(policy, slug, a.user, 'get_message') ??
+          mailPersonGate(a.user, 'get_message');
         if (gate) return err(gate);
         const creds = resolver.credsFor(slug);
         const m = scrubSecretDeep(
@@ -748,7 +774,8 @@ export function buildMcpServer(
       try {
         const gate =
           mailReadGate(policy, slug, 'search_messages') ??
-          mailboxScopeGate(policy, slug, a.user, 'search_messages');
+          mailboxScopeGate(policy, slug, a.user, 'search_messages') ??
+          mailPersonGate(a.user, 'search_messages');
         if (gate) return err(gate);
         const creds = resolver.credsFor(slug);
         const page = await searchMessages(creds, {
@@ -790,7 +817,8 @@ export function buildMcpServer(
       try {
         const gate =
           mailReadGate(policy, slug, 'list_attachments') ??
-          mailboxScopeGate(policy, slug, a.user, 'list_attachments');
+          mailboxScopeGate(policy, slug, a.user, 'list_attachments') ??
+          mailPersonGate(a.user, 'list_attachments');
         if (gate) return err(gate);
         const creds = resolver.credsFor(slug);
         const atts = scrubSecretDeep(
@@ -830,7 +858,8 @@ export function buildMcpServer(
       try {
         const gate =
           mailReadGate(policy, slug, 'get_attachment') ??
-          mailboxScopeGate(policy, slug, a.user, 'get_attachment');
+          mailboxScopeGate(policy, slug, a.user, 'get_attachment') ??
+          mailPersonGate(a.user, 'get_attachment');
         if (gate) return err(gate);
         const creds = resolver.credsFor(slug);
         const r = await getAttachment(creds, {
@@ -926,7 +955,8 @@ export function buildMcpServer(
       try {
         const gate =
           mailReadGate(policy, slug, 'save_attachment_to_sharepoint') ??
-          mailboxScopeGate(policy, slug, a.user, 'save_attachment_to_sharepoint');
+          mailboxScopeGate(policy, slug, a.user, 'save_attachment_to_sharepoint') ??
+          mailPersonGate(a.user, 'save_attachment_to_sharepoint');
         if (gate) return err(gate);
         return err(
           'outlook_save_attachment_to_sharepoint requires the governed gateway transfer path; no transfer attempted',
@@ -1374,7 +1404,15 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
       return;
     }
     try {
-      const server = buildMcpServer(slug, resolver, policy, quotas, tenantPolicies.forSlug(slug));
+      const caller = resolveCaller(req.headers, { publicKeyPem: pubKey || null });
+      const server = buildMcpServer(
+        slug,
+        resolver,
+        policy,
+        quotas,
+        tenantPolicies.forSlug(slug),
+        caller,
+      );
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       res.on('close', () => {
         transport.close();
@@ -1423,10 +1461,14 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
       res.status(400).json({ error: 'user, message_id, and attachment_id are required' });
       return null;
     }
-    const effective = effectiveOutlookPolicy(policy, tenantPolicies.forSlug(slug));
+    const tenantPolicy = tenantPolicies.forSlug(slug);
+    const effective = effectiveOutlookPolicy(policy, tenantPolicy);
+    const caller = resolveCaller(req.headers, { publicKeyPem: pubKey || null });
+    const person = decidePersonScope(tenantPolicy.policy, caller, slug);
     const gate =
       mailReadGate(effective, slug, 'get_attachment') ??
-      mailboxScopeGate(effective, slug, user, 'get_attachment');
+      mailboxScopeGate(effective, slug, user, 'get_attachment') ??
+      personMailboxGate(person, user, 'get_attachment');
     if (gate) {
       res.status(403).json({ error: gate });
       return null;

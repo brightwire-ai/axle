@@ -1015,7 +1015,7 @@ function tenantPolicyLines(
   const list = (l: string[] | undefined) => (l === undefined ? 'unset' : `${l.length} entries`);
   const lines = [
     `tenantPolicy: ${status}`,
-    `tenantPolicyKeys: mailRead=${flag(v.mailRead)} mailWrites=${flag(v.mailWrites)} mailDrafts=${flag(v.mailDrafts)} calendarWrites=${flag(v.calendarWrites)} allowExternalAttendees=${flag(v.allowExternalAttendees)} sendAs=${list(v.sendAs)} allowedRecipientDomains=${list(v.allowedRecipientDomains)} mailReadMailboxes=${list(v.mailReadMailboxes)} draftMailboxes=${list(v.draftMailboxes)} calendarMailboxes=${list(v.calendarMailboxes)}`,
+    `tenantPolicyKeys: mailRead=${flag(v.mailRead)} mailWrites=${flag(v.mailWrites)} mailDrafts=${flag(v.mailDrafts)} calendarWrites=${flag(v.calendarWrites)} allowExternalAttendees=${flag(v.allowExternalAttendees)} sendAs=${list(v.sendAs)} allowedRecipientDomains=${list(v.allowedRecipientDomains)} mailReadMailboxes=${list(v.mailReadMailboxes)} draftMailboxes=${list(v.draftMailboxes)} calendarMailboxes=${list(v.calendarMailboxes)}${v.personScope || v.personScopeServiceIdentities || v.personMailboxes ? ` personScope=${v.personScope ?? 'off'} personScopeServiceIdentities=${list(v.personScopeServiceIdentities)} personMailboxes=${v.personMailboxes ? `${Object.keys(v.personMailboxes).length} entries` : 'unset'}` : ''}`,
   ];
   if (policy.global) {
     lines.push(

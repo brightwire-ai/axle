@@ -1174,6 +1174,71 @@
             "pattern": "^[A-Za-z0-9#$&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9#$&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
             "allOf": [{ "pattern": "^[^@]{1,64}@[^@]{1,253}$" }]
           }
+        },
+        "personScope": {
+          "type": "string",
+          "enum": ["off", "enforce"],
+          "description": "off (default): mail read keeps the tenant mailbox reach. enforce: a verified human actor reads only their own mailbox plus personMailboxes mapped to that actor; an allowlisted personScopeServiceIdentities caller keeps tenant-wide mail read; a persona turn with no verified human actor is refused."
+        },
+        "personScopeServiceIdentities": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Ingest or service identities (persona id, actor, or mailbox) that keep tenant-wide mail read while personScope is enforce.",
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        },
+        "personMailboxes": {
+          "type": "object",
+          "description": "Optional extra mailboxes a verified human actor may read, keyed by that actor's email. The actor's own mailbox is always included under enforce.",
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 320,
+              "pattern": "^[A-Za-z0-9#$&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9#$&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+            }
+          }
+        }
+      }
+    },
+    "firefliesTenantPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "mcp-fireflies per-tenant policy (services/mcp/fireflies/src/tenant-policy.ts). personScope defaults off. Unknown keys make the server refuse transcript reads for that tenant.",
+      "properties": {
+        "personScope": {
+          "type": "string",
+          "enum": ["off", "enforce"],
+          "description": "off (default): transcript reads keep the tenant key's reach. enforce: a verified human actor receives only transcripts whose organizer or participant list contains that actor's email."
+        },
+        "personScopeServiceIdentities": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Ingest or service identities that keep tenant-wide transcript reads while personScope is enforce.",
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      }
+    },
+    "gdriveTenantPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "mcp-gdrive per-tenant policy (services/mcp/gdrive/src/tenant-policy.ts). internalDomains turns on internal sharing. personScope defaults off and applies to Meet transcript tools only. Unknown keys make the server fail the file closed.",
+      "properties": {
+        "internalDomains": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "maxLength": 253 }
+        },
+        "personScope": {
+          "type": "string",
+          "enum": ["off", "enforce"],
+          "description": "off (default): Meet transcript tools keep the organizer-allowlist reach. enforce: a verified human actor receives only transcripts whose organizer or attendee list contains that actor."
+        },
+        "personScopeServiceIdentities": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Ingest or service identities that keep tenant-wide Meet transcript reads while personScope is enforce.",
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
         }
       }
     },
@@ -1418,7 +1483,7 @@
         },
         "tenantPolicy": {
           "type": "object",
-          "description": "Per tenant slug: the server's non-secret tenant policy, rendered into ConfigMap mcp-<name>-tenant-policy as <slug>.json and mounted at mcp.tenantPolicyMountPath (MCP_TENANT_POLICY_DIR); read by the server per request. Every slug must be in this server's tenants. The keys are server-specific (mcp-outlook: $defs.outlookTenantPolicy; mcp-gmail: $defs.gmailTenantPolicy; mcp-sharepoint: $defs.sharepointTenantPolicy; mcp-github: $defs.githubTenantPolicy).",
+          "description": "Per tenant slug: the server's non-secret tenant policy, rendered into ConfigMap mcp-<name>-tenant-policy as <slug>.json and mounted at mcp.tenantPolicyMountPath (MCP_TENANT_POLICY_DIR); read by the server per request. Every slug must be in this server's tenants. The keys are server-specific (mcp-outlook: $defs.outlookTenantPolicy; mcp-gmail: $defs.gmailTenantPolicy; mcp-sharepoint: $defs.sharepointTenantPolicy; mcp-github: $defs.githubTenantPolicy; mcp-fireflies: $defs.firefliesTenantPolicy; mcp-gdrive: $defs.gdriveTenantPolicy).",
           "propertyNames": { "$ref": "#/$defs/slug" },
           "additionalProperties": { "type": "object" }
         },
@@ -6598,6 +6663,26 @@
                 {
                   "properties": {
                     "tenantPolicy": { "additionalProperties": { "$ref": "#/$defs/githubTenantPolicy" } }
+                  }
+                }
+              ]
+            },
+            "fireflies": {
+              "allOf": [
+                { "$ref": "#/$defs/mcpServer" },
+                {
+                  "properties": {
+                    "tenantPolicy": { "additionalProperties": { "$ref": "#/$defs/firefliesTenantPolicy" } }
+                  }
+                }
+              ]
+            },
+            "gdrive": {
+              "allOf": [
+                { "$ref": "#/$defs/mcpServer" },
+                {
+                  "properties": {
+                    "tenantPolicy": { "additionalProperties": { "$ref": "#/$defs/gdriveTenantPolicy" } }
                   }
                 }
               ]

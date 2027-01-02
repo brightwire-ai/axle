@@ -37,7 +37,7 @@ Always resolve the destination explicitly in the **same tenant** before calling 
   - **Exchange / Microsoft Graph:** Supports standard Outlook file attachments up to Graph/Exchange limits (~150 MiB).
   - **SharePoint / OneDrive:** Files `<= 4 MiB` (4,194,304 bytes) upload via simple `PUT`; files `> 4 MiB` automatically stream through a Microsoft Graph resumable upload session with 320 KiB-aligned chunks (up to SharePoint's 250 GB file limit, subject to site storage quota and SharePoint filename/path character rules).
 - **Permissions and controls:**
-  - Outlook mail-read controls apply (`OUTLOOK_MAIL_READ_ENABLED`, tenant `mailRead`, `mailReadMailboxes`, and `MailFolderGuard` excluding Conversation History, hidden, and recoverable folders).
+  - Outlook mail-read controls apply (`OUTLOOK_MAIL_READ_ENABLED`, tenant `mailRead`, `mailReadMailboxes`, optional `personScope`, and `MailFolderGuard` excluding Conversation History, hidden, and recoverable folders). When `personScope` is `enforce`, a verified human reads only their own mailbox plus mailboxes mapped to that actor; an allowlisted ingest identity keeps tenant-wide read; a persona turn with no verified human actor is refused.
   - SharePoint write controls apply (`SHAREPOINT_WRITES_ENABLED`, `SITE_ALLOWLIST`, drive-to-site binding, `actorAcl`, and `hubAgent` scopes). Both servers must be enabled for the tenant and tool policy must allow `outlook_save_attachment_to_sharepoint`, `outlook_get_attachment`, and `sharepoint_upload_file`.
   - Cross-tenant transfers are refused: tenant identity is derived solely from the caller's gateway credential.
 

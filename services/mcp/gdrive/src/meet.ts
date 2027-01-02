@@ -24,6 +24,12 @@
 import { type AuthOptions, accessToken, GoogleApiError } from './google-auth.js';
 import { getFetch } from './http.js';
 import {
+  DENIED_TRANSCRIPT,
+  MISSING_ACTOR,
+  meetVisibleToActor,
+  type PersonScopeDecision,
+} from './person-scope.js';
+import {
   assertDriveId,
   clampMaxResults,
   escapeDriveQuery,
@@ -57,7 +63,7 @@ const RFC3339_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\
 const READER_MSG =
   'Meet transcripts impersonate an allowlisted organizer; the shared-drive-reader profile cannot impersonate a Workspace user. No Google call was made.';
 
-export type MeetOptions = GdrivePolicy & { now?: () => number };
+export type MeetOptions = GdrivePolicy & { now?: () => number; person?: PersonScopeDecision };
 
 interface ConferenceRecord {
   name?: string;
@@ -88,9 +94,36 @@ interface TranscriptEntry {
 }
 interface Participant {
   name?: string;
-  signedinUser?: { displayName?: string };
+  email?: string;
+  signedinUser?: { displayName?: string; user?: string; email?: string };
   anonymousUser?: { displayName?: string };
   phoneUser?: { displayName?: string };
+}
+
+function refuseMeetPerson(opts: MeetOptions): void {
+  if (opts.person?.kind === 'refuse') throw new SafetyError(opts.person.error || MISSING_ACTOR);
+}
+
+async function conferenceVisible(
+  creds: TenantCreds,
+  organizer: string,
+  conferenceName: string,
+  opts: MeetOptions,
+): Promise<boolean> {
+  const person = opts.person;
+  if (!person || person.kind === 'off' || person.kind === 'service') return true;
+  if (person.kind === 'refuse') return false;
+  if (organizer.trim().toLowerCase() === person.email) return true;
+  if (!/^conferenceRecords\/[A-Za-z0-9_-]{1,128}$/.test(conferenceName)) return false;
+  const people = await listAll<Participant>(
+    creds,
+    organizer,
+    'Meet participants.list',
+    `/${conferenceName}/participants`,
+    'participants',
+    opts,
+  );
+  return meetVisibleToActor(organizer, people, person.email, person.subject);
 }
 interface DriveFile {
   id?: string;
@@ -320,6 +353,7 @@ export async function listConferences(
   opts: MeetOptions,
 ) {
   const organizer = requireOrganizer(creds, args.organizer);
+  refuseMeetPerson(opts);
   const { min, max } = transcriptWindow(args.timeMin, args.timeMax, (opts.now ?? Date.now)());
   const meetingCode = normalizeMeetingCode(args.meetingCode);
   const pageSize = clampMaxResults(args.maxResults, opts.maxResults);
@@ -334,6 +368,7 @@ export async function listConferences(
   );
   const conferences = [];
   for (const rec of page.conferenceRecords ?? []) {
+    if (!(await conferenceVisible(creds, organizer, rec.name ?? '', opts))) continue;
     const space = await spaceOf(creds, organizer, rec.space ?? '', opts);
     conferences.push({
       name: rec.name ?? '',
@@ -484,6 +519,7 @@ export async function listTranscripts(
   opts: MeetOptions,
 ) {
   const organizer = requireOrganizer(creds, args.organizer);
+  refuseMeetPerson(opts);
   const { min, max } = transcriptWindow(args.timeMin, args.timeMax, (opts.now ?? Date.now)());
   const meetingCode = normalizeMeetingCode(args.meetingCode);
   const title = assertSearchTerm(args.title, 'title');
@@ -522,6 +558,12 @@ export async function listTranscripts(
       ),
     ]);
     const attendees = people.map(participantDisplayName);
+    if (
+      opts.person?.kind === 'human' &&
+      !meetVisibleToActor(organizer, people, opts.person.email, opts.person.subject)
+    ) {
+      continue;
+    }
     for (const t of rows) {
       const documentId = documentIdFromDestination(t.docsDestination?.document);
       let docTitle = '';
@@ -568,6 +610,11 @@ export async function listTranscripts(
       const id = f.id ?? '';
       if (!id || seenDocs.has(id)) continue;
       if (!matchesTitle(f.name ?? '', title)) continue;
+      // Expired records have no participant list. Under enforce, only the organizer (or a
+      // service identity) may see those Docs; attendees fail closed.
+      if (opts.person?.kind === 'human' && organizer.trim().toLowerCase() !== opts.person.email) {
+        continue;
+      }
       transcripts.push({
         name: null,
         conferenceRecord: null,
@@ -628,6 +675,7 @@ export async function getTranscript(
   opts: MeetOptions,
 ) {
   const organizer = requireOrganizer(creds, args.organizer);
+  refuseMeetPerson(opts);
   const name = typeof args.name === 'string' ? args.name.trim() : '';
   const documentIdArg = typeof args.documentId === 'string' ? args.documentId.trim() : '';
   if (!name && !documentIdArg)
@@ -673,6 +721,12 @@ export async function getTranscript(
       opts,
     );
     for (const p of people) if (p.name) names.set(p.name, participantDisplayName(p));
+    if (
+      opts.person?.kind === 'human' &&
+      !meetVisibleToActor(organizer, people, opts.person.email, opts.person.subject)
+    ) {
+      throw new SafetyError(DENIED_TRANSCRIPT);
+    }
     try {
       const listed = await listAllEntries(creds, organizer, name, opts);
       entries = listed.entries;
@@ -691,6 +745,9 @@ export async function getTranscript(
   let exportUri = transcript?.docsDestination?.exportUri ?? '';
   let modifiedTime = '';
   if (documentId) {
+    if (opts.person?.kind === 'human' && organizer.trim().toLowerCase() !== opts.person.email) {
+      if (!transcript) throw new SafetyError(DENIED_TRANSCRIPT);
+    }
     const meta = await driveFile(creds, organizer, documentId, opts);
     if (meta.trashed) throw new SafetyError(`document '${documentId}' is in the trash`);
     if (meta.mimeType && meta.mimeType !== GDOC_MIME)

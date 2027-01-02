@@ -77,6 +77,9 @@ policy-gated mail send through Microsoft Graph, one Entra application per tenant
   | `sendAs` | mailbox addresses allowed as `from`; replaces `OUTLOOK_MAIL_SEND_ALLOWLIST` for this tenant | env allowlist |
   | `allowedRecipientDomains` | every send_mail/create_draft to/cc/bcc and, unless `allowExternalAttendees`, every event attendee must be one plain ASCII address whose domain is exactly one of these (case-insensitive; display names, route addresses, lists, `%`/`!` routing, several `@`, non-ASCII look-alikes refused). With tenant policies and this key unset, every calendar attendee is refused | not restricted for mail; calendar attendees refused once tenant policies exist |
   | `mailReadMailboxes` | the only mailboxes the mail read tools may read; `outlook_list_mailboxes` returns exactly this list, and any other mailbox (or one named by object id) is refused without a Graph call. Narrows `mailRead`, never enables it | every mailbox the Graph app reaches; `outlook_list_mailboxes` lists the directory's member mailboxes |
+  | `personScope` | `off` (default) keeps the tenant mailbox reach. `enforce` limits a verified human actor to their own mailbox plus `personMailboxes` mapped to that actor. Filter happens before Graph. | `off` |
+  | `personScopeServiceIdentities` | ingest or service identities (persona, actor, or mailbox) that keep tenant-wide mail read while `personScope` is `enforce` | none |
+  | `personMailboxes` | extra mailboxes a verified human may read, keyed by that actor's email | none |
 
   The env flags stay platform-wide kill switches: a write needs both layers.
   - No `tenantPolicy` for any tenant (the chart then sets no
