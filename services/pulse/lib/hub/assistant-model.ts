@@ -196,7 +196,9 @@ export function assistantChatSsoUrl(chatUrl: string | null | undefined): string 
   if (valid.startsWith('/')) {
     return `${valid.replace(/\/+$/, '')}/oauth/oidc/login`;
   }
-  return `${new URL(valid).origin}/oauth/oidc/login`;
+  const url = new URL(valid);
+  const basePath = url.pathname.replace(/\/+$/, '');
+  return `${url.origin}${basePath}/oauth/oidc/login`;
 }
 
 /** True when `chatUrl` is relative or shares the same origin as `pulsePublicUrl`. */

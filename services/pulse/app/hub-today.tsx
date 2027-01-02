@@ -13,6 +13,6 @@ export async function HubToday() {
   if (caller.admin && caller.humanState === 'reauth') {
     await redirectExpiredHubSession('/');
   }
-  const { model, enabledModules } = await loadTodayPageModel();
+  const { model, enabledModules } = await loadTodayPageModel(caller);
   return <TodayLive key={model.now} model={model} enabledModules={enabledModules} />;
 }

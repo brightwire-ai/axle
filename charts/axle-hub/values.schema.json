@@ -313,8 +313,8 @@
         },
         "backchannelLogoutUrl": {
           "type": "string",
-          "pattern": "^https?://[^\\s]+$",
-          "description": "Optional OIDC back-channel logout URL (sets Keycloak client attribute backchannel.logout.url) so ending a Keycloak SSO session terminates the client session too."
+          "pattern": "^https?://[^/\\s@?#]+(?::[0-9]{1,5})?(?:/[^\\s]*)?$",
+          "description": "Optional OIDC back-channel logout URL (sets Keycloak client attribute backchannel.logout.url). Must be an http(s) URL without userinfo; operators should point it at the Hub Chat Service Keycloak can reach."
         },
         "backchannelLogoutSessionRequired": {
           "type": "boolean",

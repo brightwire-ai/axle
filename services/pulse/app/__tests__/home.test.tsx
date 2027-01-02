@@ -41,9 +41,16 @@ vi.mock('@/lib/hub/human-token', () => ({
     humanState: state.humanState,
     humanToken: state.humanToken,
   }),
-  hubReadOptions: async () => {
-    if (state.humanToken) return { humanToken: state.humanToken };
-    if (state.admin && state.humanState === 'reauth') return { allowServiceFallback: false };
+  hubReadOptionsFor: (caller: {
+    viewer: boolean;
+    admin: boolean;
+    humanState: string;
+    humanToken: string | null;
+  }) => {
+    if (caller.humanToken) return { humanToken: caller.humanToken };
+    if (!caller.viewer || (caller.admin && caller.humanState === 'reauth')) {
+      return { allowServiceFallback: false };
+    }
     return {};
   },
 }));

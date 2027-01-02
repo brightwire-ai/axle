@@ -199,6 +199,11 @@ if render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" \
   >/dev/null 2>"$tmp/bad-bc.err"; then
   fail "backchannelLogoutUrl with whitespace must fail schema"
 fi
+if render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" \
+  --set 'keycloak.realmBootstrap.hubRealm.clients[0].backchannelLogoutUrl=http://user:pass@open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout' \
+  >/dev/null 2>"$tmp/userinfo-bc.err"; then
+  fail "backchannelLogoutUrl with userinfo must fail schema"
+fi
 
 # 4. PRD N13 fail-closed guards: control-api as door audience or client audience must fail render.
 if render "${BASE[@]}" --set assistantQueue.enabled=true \

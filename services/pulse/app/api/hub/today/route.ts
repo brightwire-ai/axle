@@ -22,7 +22,7 @@ export async function GET() {
       { status: 401, headers: { 'Cache-Control': 'no-store' } },
     );
   }
-  const { model } = await loadTodayPageModel();
+  const { model } = await loadTodayPageModel(caller);
   return NextResponse.json(model, {
     headers: { 'Cache-Control': 'no-store' },
   });

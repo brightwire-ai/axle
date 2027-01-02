@@ -67,16 +67,22 @@ export async function hubCaller(): Promise<HubCaller> {
  * service token for an expired (`reauth`) or unauthenticated session. Viewers and transient
  * `retry` blips keep the service-token read path.
  */
+export function hubReadOptionsFor(caller: HubCaller): {
+  humanToken?: string;
+  allowServiceFallback?: boolean;
+} {
+  if (caller.humanToken) return { humanToken: caller.humanToken };
+  if (!caller.viewer || (caller.admin && caller.humanState === 'reauth')) {
+    return { allowServiceFallback: false };
+  }
+  return {};
+}
+
 export async function hubReadOptions(): Promise<{
   humanToken?: string;
   allowServiceFallback?: boolean;
 }> {
-  const { viewer, admin, humanState, humanToken } = await hubCaller();
-  if (humanToken) return { humanToken };
-  if (!viewer || (admin && humanState === 'reauth')) {
-    return { allowServiceFallback: false };
-  }
-  return {};
+  return hubReadOptionsFor(await hubCaller());
 }
 
 /**
