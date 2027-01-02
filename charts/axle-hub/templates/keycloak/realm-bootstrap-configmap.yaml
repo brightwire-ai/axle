@@ -35,7 +35,11 @@
 {{- $customAuds = append $customAuds $aud }}
 {{- $_ := set $c "customAudiences" $customAuds }}
 {{- end }}
-{{- if not $c.backchannelLogoutUrl }}
+{{- if $c.backchannelLogoutUrl }}
+{{- if ne $c.backchannelLogoutUrl $defaultBackchannelUrl }}
+{{- fail (printf "hubRealm.clients[%s].backchannelLogoutUrl must be %s so Keycloak posts to the Hub Chat Service the egress NetworkPolicy allows" $cid $defaultBackchannelUrl) }}
+{{- end }}
+{{- else }}
 {{- $_ := set $c "backchannelLogoutUrl" $defaultBackchannelUrl }}
 {{- end }}
 {{- $_ := set $c "includeAmr" true }}

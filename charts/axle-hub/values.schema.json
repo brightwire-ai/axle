@@ -314,7 +314,7 @@
         "backchannelLogoutUrl": {
           "type": "string",
           "pattern": "^https?://[^/\\s@?#]+(?::[0-9]{1,5})?(?:/[^\\s]*)?$",
-          "description": "Optional OIDC back-channel logout URL (sets Keycloak client attribute backchannel.logout.url). Must be an http(s) URL without userinfo; operators should point it at the Hub Chat Service Keycloak can reach."
+          "description": "Optional OIDC back-channel logout URL (sets Keycloak client attribute backchannel.logout.url). Must be an http(s) URL without userinfo. When the Hub Chat door is enabled, the hub-chat client URL must match the default open-webui Service URL the Keycloak egress NetworkPolicy allows."
         },
         "backchannelLogoutSessionRequired": {
           "type": "boolean",

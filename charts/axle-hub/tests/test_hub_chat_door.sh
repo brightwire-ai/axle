@@ -204,6 +204,41 @@ if render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" \
   >/dev/null 2>"$tmp/userinfo-bc.err"; then
   fail "backchannelLogoutUrl with userinfo must fail schema"
 fi
+if render "${BASE[@]}" -f "$tmp/explicit-backchannel.yaml" \
+  --set 'keycloak.realmBootstrap.hubRealm.clients[0].backchannelLogoutUrl=http://open-webui.hub.svc.cluster.local:18080/oauth/backchannel-logout' \
+  >/dev/null 2>"$tmp/mismatch-bc.err"; then
+  fail "backchannelLogoutUrl on a port the Keycloak egress policy does not allow must fail render"
+fi
+
+# 3c. Default back-channel URL matches the Hub Chat Service the open-webui chart renders.
+OW_CHART="$CHART_DIR/../../modules/open-webui/chart"
+OW_VALUES="$CHART_DIR/../../fleet-template/bootstrap/values/hub-chat.yaml"
+"${HELM}" template hub-chat "$OW_CHART" -f "$OW_VALUES" \
+  --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
+  --set 'hub.frameAncestors[0]=https://pulse.hub.example.test' \
+  --set platform.keycloak.url=https://auth.example.test \
+  --set database.host=10.0.0.5 \
+  --set 'network.database.cidrs[0]=10.0.0.5/32' \
+  --set network.database.egress=true \
+  --set 'network.keycloak.cidrs[0]=198.51.100.7/32' \
+  --set sidecar.backupBucket=example-hub-backups \
+  --set tools.image=registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  > "$tmp/ow-hub.yaml" || fail "hub Chat chart must render for the Service contract"
+python3 - "$tmp/ow-hub.yaml" "$tmp/on.yaml" <<'PY' || fail "back-channel URL must match the rendered Hub Chat Service"
+import json, sys, yaml
+ow = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+svc = next(d for d in ow if d["kind"] == "Service" and d["metadata"]["name"] == "open-webui")
+port = next(p["port"] for p in svc["spec"]["ports"] if p["name"] == "http")
+want = f"http://{svc['metadata']['name']}.{svc['metadata']['namespace']}.svc.cluster.local:{port}/oauth/backchannel-logout"
+hub = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+cm = next(d for d in hub if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+hc = next(c for c in json.loads(cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert hc["backchannelLogoutUrl"] == want, (hc["backchannelLogoutUrl"], want)
+eg = next(d for d in hub if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat")
+assert eg["spec"]["egress"][0]["ports"] == [{"port": port, "protocol": "TCP"}], eg["spec"]["egress"]
+print("back-channel URL matches rendered Hub Chat Service ok")
+PY
 
 # 4. PRD N13 fail-closed guards: control-api as door audience or client audience must fail render.
 if render "${BASE[@]}" --set assistantQueue.enabled=true \
