@@ -45,6 +45,15 @@ describe('GET /api/hub/assistant/launch', () => {
     expect(res.headers.get('location')).not.toContain('secret-human-token');
   });
 
+  it('resolves a relative chat URL against the incoming request before redirecting', async () => {
+    process.env.ASSISTANT_CHAT_URL = '/open-webui';
+    const res = await GET(new Request('https://hub-pulse.example.test/api/hub/assistant/launch'));
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/open-webui/oauth/oidc/login',
+    );
+  });
+
   it('keeps a configured chat base path on the OIDC login redirect', async () => {
     process.env.ASSISTANT_CHAT_URL = 'https://hub-chat.example.test/open-webui';
     const res = await GET(new Request('https://hub-pulse.example.test/api/hub/assistant/launch'));

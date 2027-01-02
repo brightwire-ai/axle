@@ -63,7 +63,8 @@ export async function GET(req: Request) {
       { status: 404, headers: NO_STORE },
     );
   }
-  const res = NextResponse.redirect(target, 302);
+  const location = target.startsWith('/') ? new URL(target, req.url).toString() : target;
+  const res = NextResponse.redirect(location, 302);
   res.headers.set('Cache-Control', 'no-store');
   return res;
 }
