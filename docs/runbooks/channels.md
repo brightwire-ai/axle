@@ -7,7 +7,15 @@ the gateway's core `hooks` endpoint from the hub receiver; see `docs/prd/spoke-e
 Channel plugins (`@openclaw/mattermost`, `@openclaw/msteams`) are the inbound path from a tenant's
 Threads module (or Microsoft Teams) into the gateway. This runbook records how OpenClaw 2026.9.5
 decided whether a channel plugin may receive messages at all, the 2026-09-21 canary finding, and
-the fix. The current spoke chart pins OpenClaw 2026.10.35 (`charts/axle-spoke/Chart.yaml` `appVersion`). On 2026.10.35, `openChannelIngressQueue` is available to every loaded plugin, including `plugins.load.paths` installs, so the ingress-queue trust refusal recorded here is not the current behavior. Memory planes are in `agent-memory.md`; the Mattermost module itself in `module-authoring.md`.
+the fix. The current spoke chart pins OpenClaw 2026.10.35 (`charts/axle-spoke/Chart.yaml` `appVersion`).
+On that pin, `openclaw@2026.10.35` `docs/plugins/sdk-runtime/state-and-system.md` says
+`openChannelIngressQueue` is available to every loaded plugin, including `plugins.load.paths`, and
+the registry proxy in `dist/registry-*.mjs` opens the queue with no origin check. The 2026.9.5
+refusal string is absent from that dist. Channel admission in the same registry still requires
+`origin === "bundled"` or `trustedOfficialInstall` before the host wraps inbound delivery, so a
+path-loaded channel plugin is still not the supported receive path. The chart keeps baking the
+channel plugins into the bundled root. Memory planes are in `agent-memory.md`; the Mattermost
+module itself in `module-authoring.md`.
 
 ## 1. Finding (canary, 2026-09-21)
 
@@ -160,7 +168,9 @@ and the surrounding checks.
 ## 6. Rules
 
 - Channel plugins are bundled in the image, at the gateway's OpenClaw version. Never put one under
-  `plugins.load.paths`, in a pack, or in the tenant overlay: it loads, connects, and cannot receive.
+  `plugins.load.paths`, in a pack, or in the tenant overlay. On OpenClaw 2026.10.35 the ingress
+  queue itself is available to a path-loaded plugin, but channel admission still requires bundled
+  origin or a trusted official install, so a path-loaded channel is not the supported receive path.
 - Do not work around the trust check by writing install records into the tenant's plugin registry or by
   pointing `OPENCLAW_BUNDLED_PLUGINS_DIR` elsewhere; the check exists so tenant-writable paths cannot
   become message ingress.
