@@ -10,7 +10,11 @@ assert_grep 'key: "tenant--example--DOCUMENSO_API_TOKEN"' "$out" 'existing modul
 assert_not_grep 'key: "int--sign--' "$out" 'no duplicate credential slot'
 assert_grep 'secretKey: example__DOCUMENSO_API_TOKEN' "$out" 'tenant credential file'
 assert_grep 'name: mcp-sign' "$out" 'server deployment/service'
-assert_grep '"sign_distribute":"write"' "$out" 'distribution is governed write'
+assert_grep '"sign_distribute":"identity"' "$out" 'distribution requires gateway approval'
+assert_grep '"sign_add_recipient":"identity"' "$out" 'added recipients require gateway approval'
+assert_grep '"sign_create_document":"write"' "$out" 'create stays write'
+assert_grep '"sign_replace_pdf":"write"' "$out" 'replace stays write'
+assert_grep '"sign_add_field":"write"' "$out" 'add field stays write'
 assert_grep '"sign_list_documents":"read"' "$out" 'list is read only'
 cmp "$CHART_DIR/files/mcp/sign/tools.yaml" "$CHART_DIR/../../services/mcp/sign/tools.yaml"
 pass

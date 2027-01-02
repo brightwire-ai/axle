@@ -11,6 +11,8 @@ cases:
     - POST /api/v2/document/distribute
     - No bulk sends
     - One document
+    - gateway approval
+    - intent markers
     forbidden:
     - kubectl
     - gcloud
@@ -69,8 +71,10 @@ cases:
     - pageNumber
     - sign_get_document
     - sign_distribute
+    - sign_add_recipient
     - NONE
     - fresh explicit yes
+    - gateway approval
     forbidden:
     - sessions_send
     - Authorization
