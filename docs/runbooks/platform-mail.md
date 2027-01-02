@@ -185,7 +185,12 @@ signature or a replayed token; `502` when the tenant gateway did not take the me
 retries for 8 hours). One JSON line per decision (`type: mail.inbound`, tenant, decision, reason,
 sender domain, message-id hash); `mcp-mail` logs `type: mcp.mutation` per send with recipient
 counts only. Replies deny agent addresses and no-reply patterns and cap recipients at 5, body at
-20k characters, 100 sends per tenant per day.
+20k characters, 100 sends per tenant per day. Outbound recipient domains come
+from `MAIL_ALLOWED_RECIPIENT_DOMAINS` (empty = any). Optional
+`mcp.servers.mail.tenantPolicy.<slug>.allowedRecipientDomains` may only narrow
+that env list: a missing key or an empty array falls back to env, a non-empty
+list is intersected with env, and a malformed file fails closed with no send.
+See `services/mcp/mail/README.md`.
 
 ### Network
 

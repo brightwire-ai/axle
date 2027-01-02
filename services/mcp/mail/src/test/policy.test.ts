@@ -41,6 +41,7 @@ describe('loadMailPolicy', () => {
     assert.equal(p.maxBodyChars, 20000);
     assert.equal(p.maxSubjectChars, 255);
     assert.deepEqual(p.allowedRecipientDomains, []);
+    assert.equal(p.allowedRecipientDomainsEnforced, false);
     assert.equal(p.domainOverride, '');
     assert.deepEqual(
       p.deniedRecipientPatterns,
@@ -87,6 +88,7 @@ describe('loadMailPolicy', () => {
     assert.equal(p.maxBodyChars, 100);
     assert.equal(p.maxSubjectChars, 20);
     assert.deepEqual(p.allowedRecipientDomains, ['example.test', 'other.example.test']);
+    assert.equal(p.allowedRecipientDomainsEnforced, true);
     assert.deepEqual(p.deniedRecipientPatterns, ['spam@*']);
   });
   it('MAIL_SENDING_DOMAIN_OVERRIDE is normalized, validated and adds the plus-addressed loop pattern', () => {

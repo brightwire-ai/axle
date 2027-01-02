@@ -1101,6 +1101,24 @@
         }
       }
     },
+    "mailTenantPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "mcp-mail per-tenant policy (services/mcp/mail/src/tenant-policy.ts). A missing or empty allowedRecipientDomains falls back to MAIL_ALLOWED_RECIPIENT_DOMAINS. A non-empty list intersects the env list and cannot widen it. Unknown keys make the server fail closed for that tenant.",
+      "properties": {
+        "allowedRecipientDomains": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Bare domains; every mail_send / mail_send_reply to and cc address must match one of these exactly or as a subdomain (case-insensitive). Missing or empty falls back to MAIL_ALLOWED_RECIPIENT_DOMAINS. A non-empty list intersects the env list and cannot widen it. Built-in deny rules still apply first.",
+          "items": {
+            "type": "string",
+            "maxLength": 253,
+            "description": "Same rules as the server (tenant-policy.ts isBareDomain): lowercase host name, two or more labels, the last starting with a letter (no IP address, no '@', no wildcard).",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+          }
+        }
+      }
+    },
     "outlookTenantPolicy": {
       "type": "object",
       "additionalProperties": false,
@@ -1418,7 +1436,7 @@
         },
         "tenantPolicy": {
           "type": "object",
-          "description": "Per tenant slug: the server's non-secret tenant policy, rendered into ConfigMap mcp-<name>-tenant-policy as <slug>.json and mounted at mcp.tenantPolicyMountPath (MCP_TENANT_POLICY_DIR); read by the server per request. Every slug must be in this server's tenants. The keys are server-specific (mcp-outlook: $defs.outlookTenantPolicy; mcp-gmail: $defs.gmailTenantPolicy; mcp-sharepoint: $defs.sharepointTenantPolicy; mcp-github: $defs.githubTenantPolicy).",
+          "description": "Per tenant slug: the server's non-secret tenant policy, rendered into ConfigMap mcp-<name>-tenant-policy as <slug>.json and mounted at mcp.tenantPolicyMountPath (MCP_TENANT_POLICY_DIR); read by the server per request. Every slug must be in this server's tenants. The keys are server-specific (mcp-outlook: $defs.outlookTenantPolicy; mcp-gmail: $defs.gmailTenantPolicy; mcp-sharepoint: $defs.sharepointTenantPolicy; mcp-github: $defs.githubTenantPolicy; mcp-mail: $defs.mailTenantPolicy).",
           "propertyNames": { "$ref": "#/$defs/slug" },
           "additionalProperties": { "type": "object" }
         },
@@ -6598,6 +6616,16 @@
                 {
                   "properties": {
                     "tenantPolicy": { "additionalProperties": { "$ref": "#/$defs/githubTenantPolicy" } }
+                  }
+                }
+              ]
+            },
+            "mail": {
+              "allOf": [
+                { "$ref": "#/$defs/mcpServer" },
+                {
+                  "properties": {
+                    "tenantPolicy": { "additionalProperties": { "$ref": "#/$defs/mailTenantPolicy" } }
                   }
                 }
               ]

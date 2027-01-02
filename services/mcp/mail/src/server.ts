@@ -13,8 +13,10 @@
  * Tools and tiers: tools.yaml (package contract, PRD 14). Sends are additionally
  * gated by MAIL_SEND_ENABLED (kill switch) and, for new messages,
  * MAIL_NEW_MESSAGE_ENABLED (fail closed); recipients pass deny patterns
- * (agent-to-agent loops, machine senders) and the optional domain allowlist;
- * daily per-tenant quota and size caps apply (policy.ts).
+ * (agent-to-agent loops, machine senders) and the optional domain allowlist
+ * (MAIL_ALLOWED_RECIPIENT_DOMAINS, optionally narrowed by a per-tenant file
+ * under MCP_TENANT_POLICY_DIR); daily per-tenant quota and size caps apply
+ * (policy.ts, tenant-policy.ts).
  *
  * Endpoints:
  *   GET  /healthz   -> 200 (no tenant)
@@ -45,6 +47,12 @@ import {
   validateSubject,
 } from './policy.js';
 import { TenantHeader } from './tenant-header.js';
+import {
+  effectiveMailPolicy,
+  type TenantPolicySource,
+  tenantPolicyGate,
+  tenantPolicySourceFromEnv,
+} from './tenant-policy.js';
 import {
   DirCredSource,
   EnvCredSource,
@@ -95,7 +103,15 @@ export function statusSummary(
     `maxRecipients: ${policy.maxRecipients}`,
     `maxBodyChars: ${policy.maxBodyChars}`,
     `maxSubjectChars: ${policy.maxSubjectChars}`,
-    `allowedRecipientDomains: ${allowed.length === 0 ? '(any)' : allowed.length <= 8 ? allowed.join(',') : `(${allowed.length} entries)`}`,
+    `allowedRecipientDomains: ${
+      !policy.allowedRecipientDomainsEnforced
+        ? '(any)'
+        : allowed.length === 0
+          ? '(none)'
+          : allowed.length <= 8
+            ? allowed.join(',')
+            : `(${allowed.length} entries)`
+    }`,
     `deniedRecipientPatterns: ${policy.deniedRecipientPatterns.length}`,
   ];
   return lines.join('\n');
@@ -109,11 +125,21 @@ export interface ServerDeps {
   mailgun: MailgunClient | null;
   /** Audit sink (one JSON line per send); defaults to console.log. */
   audit?: (line: string) => void;
+  /** Per-tenant policy files; defaults to no tenant policies (env allowlist only). */
+  tenantPolicies?: TenantPolicySource;
 }
 
 export function buildMcpServer(slug: string, deps: ServerDeps): McpServer {
   const { resolver, policy, quotas } = deps;
+  const tenantPolicies = deps.tenantPolicies ?? tenantPolicySourceFromEnv({});
   const audit = deps.audit ?? ((line: string) => console.log(line));
+
+  function policyForTenant(): ReturnType<typeof effectiveMailPolicy> | { error: string } {
+    const st = tenantPolicies.load(slug);
+    const blocked = tenantPolicyGate(st, slug, 'this request');
+    if (blocked) return { error: blocked };
+    return effectiveMailPolicy(policy, st);
+  }
   const mcp = new McpServer({ name: 'mcp-mail', version: VERSION });
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
@@ -134,24 +160,26 @@ export function buildMcpServer(slug: string, deps: ServerDeps): McpServer {
     const gate = sendGateMessage(policy, kind);
     if (gate) return err(gate);
     if (!deps.mailgun) return err(NOT_CONFIGURED_MESSAGE);
+    const resolved = policyForTenant();
+    if ('error' in resolved) return err(resolved.error);
     const identity = resolver.credsFor(slug);
     // Validate everything before burning quota or touching the network.
-    const { to, cc } = validateRecipients(a.to, a.cc, policy, identity.fromAddress);
-    const subjectRaw = validateSubject(a.subject, policy);
+    const { to, cc } = validateRecipients(a.to, a.cc, resolved, identity.fromAddress);
+    const subjectRaw = validateSubject(a.subject, resolved);
     const subject = kind === 'reply' ? replySubject(subjectRaw) : subjectRaw;
-    if (subject.length > policy.maxSubjectChars) {
+    if (subject.length > resolved.maxSubjectChars) {
       throw new SafetyError(
-        `subject length ${subject.length} exceeds MAIL_MAX_SUBJECT_CHARS (${policy.maxSubjectChars}) after the Re: prefix`,
+        `subject length ${subject.length} exceeds MAIL_MAX_SUBJECT_CHARS (${resolved.maxSubjectChars}) after the Re: prefix`,
       );
     }
-    const body = validateBody(a.text, a.html, policy);
+    const body = validateBody(a.text, a.html, resolved);
     let inReplyTo: string | undefined;
     let references: string | undefined;
     if (kind === 'reply') {
       inReplyTo = normalizeMessageId(a.inReplyTo, 'inReplyTo');
       references = buildReferences(a.references, inReplyTo);
     }
-    quotas.consume(slug, MAIL_SEND_QUOTA, policy.maxSendsPerDay);
+    quotas.consume(slug, MAIL_SEND_QUOTA, resolved.maxSendsPerDay);
     const result = await deps.mailgun.send(identity.domain, {
       from: formatFrom(identity.fromName, identity.fromAddress),
       to,
@@ -185,15 +213,22 @@ export function buildMcpServer(slug: string, deps: ServerDeps): McpServer {
     {
       description:
         "WHAT: Return THIS spoke's resolved tenant slug, the from address and display name in effect, the Mailgun sending domain, whether sending and new messages are enabled, remaining daily send quota and whether the platform Mailgun key is configured (never the key). " +
-        'WHEN to use: Confirm which address a reply will come from, check quota before replying, or debug wiring. Makes no upstream call. ' +
+        'WHEN to use: Confirm which address a reply will come from, check quota before replying, see the effective allowedRecipientDomains for this tenant, or debug wiring. Makes no upstream call. ' +
         'WHEN NOT: Does not read mail. Do not use to retrieve credentials; secrets are never returned.',
       inputSchema: {},
     },
     async () => {
       try {
+        const resolved = policyForTenant();
+        if ('error' in resolved) return err(resolved.error);
         const identity = resolver.credsFor(slug);
         return ok(
-          statusSummary(identity, policy, quotas.get(slug, MAIL_SEND_QUOTA), deps.mailgun !== null),
+          statusSummary(
+            identity,
+            resolved,
+            quotas.get(slug, MAIL_SEND_QUOTA),
+            deps.mailgun !== null,
+          ),
         );
       } catch (e: unknown) {
         return err(safeErr(e));
@@ -207,7 +242,7 @@ export function buildMcpServer(slug: string, deps: ServerDeps): McpServer {
       description:
         "WHAT: Reply to ONE inbound email from this tenant's agent address via Mailgun. Threads the reply (In-Reply-To + References), prefixes the subject with 'Re: ' when missing, stamps Auto-Submitted: auto-replied and the X-Axle-Agent-* loop headers. Returns the Mailgun message id. " +
         "WHEN to use: Answering a message a human sent to the tenant's agents@ address; pass the inbound Message-Id as inReplyTo, the inbound References as references and the inbound subject as subject. " +
-        'WHEN NOT: Not for starting threads (mail_send), not for bulk or marketing. Refused when MAIL_SEND_ENABLED is false, when a recipient is another agent address, a noreply/bounce address or off the allowed domains, or when the daily quota is spent. The from address is fixed by the platform; you cannot choose it.',
+        "WHEN NOT: Not for starting threads (mail_send), not for bulk or marketing. Refused when MAIL_SEND_ENABLED is false, when a recipient is another agent address, a noreply/bounce address or off the allowed domains (env list, narrowed by this tenant's allowedRecipientDomains when that list is non-empty), or when the daily quota is spent. The from address is fixed by the platform; you cannot choose it.",
       inputSchema: {
         to: z.string().describe("The original sender's email address (one address)"),
         subject: z
@@ -252,7 +287,7 @@ export function buildMcpServer(slug: string, deps: ServerDeps): McpServer {
       description:
         "WHAT: Send a NEW email (no thread) from this tenant's agent address via Mailgun with Auto-Submitted: auto-generated and the X-Axle-Agent-* loop headers. Returns the Mailgun message id. " +
         'WHEN to use: A persona must proactively contact a human (not answering an inbound message) and the operator has enabled new messages for the platform. ' +
-        'WHEN NOT: Use mail_send_reply for answers to inbound mail. Refused (fail closed) when MAIL_NEW_MESSAGE_ENABLED is false or MAIL_SEND_ENABLED is false, for agent/noreply/bounce recipients, recipients off the allowed domains, over the recipient cap or when the daily quota is spent. Not for bulk or marketing.',
+        "WHEN NOT: Use mail_send_reply for answers to inbound mail. Refused (fail closed) when MAIL_NEW_MESSAGE_ENABLED is false or MAIL_SEND_ENABLED is false, for agent/noreply/bounce recipients, recipients off the allowed domains (env list, narrowed by this tenant's allowedRecipientDomains when that list is non-empty), over the recipient cap or when the daily quota is spent. Not for bulk or marketing.",
       inputSchema: {
         to: z
           .array(z.string())
@@ -299,6 +334,7 @@ export function createApp(env: NodeJS.ProcessEnv = process.env, opts: CreateAppO
     fromNameDefault: policy.fromNameDefault,
     domainOverride: policy.domainOverride,
   });
+  const tenantPolicies = tenantPolicySourceFromEnv(env);
   const mailgun = createMailgunFromEnv(env, policy.apiBase, opts.fetchImpl);
   if (!mailgun) {
     console.error(
@@ -314,7 +350,14 @@ export function createApp(env: NodeJS.ProcessEnv = process.env, opts: CreateAppO
     ? readFileSync(env.AXLE_TENANT_PUBLIC_KEY_FILE, 'utf8')
     : (env.AXLE_TENANT_PUBLIC_KEY ?? null);
   const tenantHeader = new TenantHeader({ publicKeyPem: pubKey || null });
-  const deps: ServerDeps = { resolver, policy, quotas, mailgun, audit: opts.audit };
+  const deps: ServerDeps = {
+    resolver,
+    policy,
+    quotas,
+    mailgun,
+    audit: opts.audit,
+    tenantPolicies,
+  };
 
   const app = express();
   app.disable('x-powered-by');
@@ -380,7 +423,7 @@ export function createApp(env: NodeJS.ProcessEnv = process.env, opts: CreateAppO
     });
   app.get('/mcp', notAllowed);
   app.delete('/mcp', notAllowed);
-  return { app, resolver, policy, tenantHeader, mailgun, quotas };
+  return { app, resolver, policy, tenantHeader, mailgun, quotas, tenantPolicies };
 }
 
 if (process.argv[1] && /server\.js$/.test(process.argv[1])) {
