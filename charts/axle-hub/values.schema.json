@@ -1104,12 +1104,12 @@
     "mailTenantPolicy": {
       "type": "object",
       "additionalProperties": false,
-      "description": "mcp-mail per-tenant policy (services/mcp/mail/src/tenant-policy.ts). When allowedRecipientDomains is set it replaces MAIL_ALLOWED_RECIPIENT_DOMAINS for that tenant. An empty array means no extra domain limit. A missing file falls back to the env list. Unknown keys make the server fail closed for that tenant.",
+      "description": "mcp-mail per-tenant policy (services/mcp/mail/src/tenant-policy.ts). A missing or empty allowedRecipientDomains falls back to MAIL_ALLOWED_RECIPIENT_DOMAINS. A non-empty list intersects the env list and cannot widen it. Unknown keys make the server fail closed for that tenant.",
       "properties": {
         "allowedRecipientDomains": {
           "type": "array",
           "uniqueItems": true,
-          "description": "Bare domains; every mail_send / mail_send_reply to and cc address must match one of these exactly or as a subdomain (case-insensitive). Replaces MAIL_ALLOWED_RECIPIENT_DOMAINS for this tenant. Empty array = no extra domain limit. Built-in deny rules still apply first.",
+          "description": "Bare domains; every mail_send / mail_send_reply to and cc address must match one of these exactly or as a subdomain (case-insensitive). Missing or empty falls back to MAIL_ALLOWED_RECIPIENT_DOMAINS. A non-empty list intersects the env list and cannot widen it. Built-in deny rules still apply first.",
           "items": {
             "type": "string",
             "maxLength": 253,

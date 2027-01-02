@@ -39,8 +39,14 @@ export type MailPolicy = {
   maxRecipients: number;
   maxBodyChars: number;
   maxSubjectChars: number;
-  /** Lowercased recipient domains; empty = any domain. */
+  /** Lowercased recipient domains; empty and not enforced = any domain. */
   allowedRecipientDomains: string[];
+  /**
+   * When true, recipients must match allowedRecipientDomains. An empty enforced
+   * list denies every domain (used when a tenant list intersects the env list
+   * to nothing). Empty env with no tenant list leaves this false (any domain).
+   */
+  allowedRecipientDomainsEnforced: boolean;
   /** Lowercased address globs (`*` wildcard); always checked before the allowlist. */
   deniedRecipientPatterns: string[];
 };
@@ -71,6 +77,9 @@ export function loadMailPolicy(env: NodeJS.ProcessEnv = process.env): MailPolicy
     throw new Error('MAIL_SENDING_DOMAIN_OVERRIDE must be a bare domain name (e.g. example.test)');
   }
   const denied = parseCsv(env.MAIL_DENIED_RECIPIENT_PATTERNS);
+  const allowedRecipientDomains = parseCsv(env.MAIL_ALLOWED_RECIPIENT_DOMAINS)
+    .map(normalizeDomain)
+    .filter(Boolean);
   return {
     apiBase,
     domainSuffix,
@@ -83,9 +92,8 @@ export function loadMailPolicy(env: NodeJS.ProcessEnv = process.env): MailPolicy
     maxRecipients: parsePositiveInt(env.MAIL_MAX_RECIPIENTS, 5),
     maxBodyChars: parsePositiveInt(env.MAIL_MAX_BODY_CHARS, 20000),
     maxSubjectChars: parsePositiveInt(env.MAIL_MAX_SUBJECT_CHARS, 255),
-    allowedRecipientDomains: parseCsv(env.MAIL_ALLOWED_RECIPIENT_DOMAINS)
-      .map(normalizeDomain)
-      .filter(Boolean),
+    allowedRecipientDomains,
+    allowedRecipientDomainsEnforced: allowedRecipientDomains.length > 0,
     deniedRecipientPatterns:
       denied.length > 0
         ? denied
@@ -225,6 +233,7 @@ export function assertRecipientAllowed(
   address: string,
   policy: Pick<MailPolicy, 'allowedRecipientDomains' | 'deniedRecipientPatterns'> & {
     allowedRecipientDomainsSource?: string;
+    allowedRecipientDomainsEnforced?: boolean;
   },
   ownFromAddress: string,
 ): void {
@@ -239,7 +248,9 @@ export function assertRecipientAllowed(
       `recipient '${address}' matches denied pattern '${hit}' (MAIL_DENIED_RECIPIENT_PATTERNS); refusing`,
     );
   }
-  if (policy.allowedRecipientDomains.length > 0) {
+  const enforced =
+    policy.allowedRecipientDomainsEnforced ?? policy.allowedRecipientDomains.length > 0;
+  if (enforced) {
     const d = domainOf(address);
     const ok = policy.allowedRecipientDomains.some((a) => d === a || d.endsWith(`.${a}`));
     if (!ok) {
@@ -260,6 +271,7 @@ export function validateRecipients(
     'allowedRecipientDomains' | 'deniedRecipientPatterns' | 'maxRecipients'
   > & {
     allowedRecipientDomainsSource?: string;
+    allowedRecipientDomainsEnforced?: boolean;
   },
   ownFromAddress: string,
 ): { to: string[]; cc: string[] } {

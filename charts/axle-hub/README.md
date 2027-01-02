@@ -615,9 +615,9 @@ schema checks the mcp-outlook keys strictly (`$defs.outlookTenantPolicy`: `mailR
 `sendAs`, `allowedRecipientDomains`, `mailReadMailboxes`), the
 mcp-gmail keys (`$defs.gmailTenantPolicy`: `mailDrafts`, `draftMailboxes`, `mailDraftDeletes`,
 `allowedDraftRecipientDomains`, and opt-in `mailSend: { persona, mailbox, allowedRecipients }`), and the
-mcp-mail keys (`$defs.mailTenantPolicy`: `allowedRecipientDomains`; a set list replaces
-`MAIL_ALLOWED_RECIPIENT_DOMAINS` for that tenant, an empty array means no extra domain limit, and a
-missing file falls back to the env list); other servers take a free-form object. No `tenantPolicy` renders nothing extra. For mcp-outlook, once any tenant has
+mcp-mail keys (`$defs.mailTenantPolicy`: `allowedRecipientDomains`; a missing key or an empty
+array falls back to `MAIL_ALLOWED_RECIPIENT_DOMAINS`, and a non-empty list intersects that env
+list and cannot widen it); other servers take a free-form object. No `tenantPolicy` renders nothing extra. For mcp-outlook, once any tenant has
 an entry every write and mail read is a per-tenant opt-in (a listed tenant without an entry gets
 none), so turning an env write flag on for one tenant does not open the others.
 

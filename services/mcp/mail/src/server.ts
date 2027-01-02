@@ -14,9 +14,9 @@
  * gated by MAIL_SEND_ENABLED (kill switch) and, for new messages,
  * MAIL_NEW_MESSAGE_ENABLED (fail closed); recipients pass deny patterns
  * (agent-to-agent loops, machine senders) and the optional domain allowlist
- * (MAIL_ALLOWED_RECIPIENT_DOMAINS, or a per-tenant file under
- * MCP_TENANT_POLICY_DIR that replaces that list); daily per-tenant quota and
- * size caps apply (policy.ts, tenant-policy.ts).
+ * (MAIL_ALLOWED_RECIPIENT_DOMAINS, optionally narrowed by a per-tenant file
+ * under MCP_TENANT_POLICY_DIR); daily per-tenant quota and size caps apply
+ * (policy.ts, tenant-policy.ts).
  *
  * Endpoints:
  *   GET  /healthz   -> 200 (no tenant)
@@ -103,7 +103,15 @@ export function statusSummary(
     `maxRecipients: ${policy.maxRecipients}`,
     `maxBodyChars: ${policy.maxBodyChars}`,
     `maxSubjectChars: ${policy.maxSubjectChars}`,
-    `allowedRecipientDomains: ${allowed.length === 0 ? '(any)' : allowed.length <= 8 ? allowed.join(',') : `(${allowed.length} entries)`}`,
+    `allowedRecipientDomains: ${
+      !policy.allowedRecipientDomainsEnforced
+        ? '(any)'
+        : allowed.length === 0
+          ? '(none)'
+          : allowed.length <= 8
+            ? allowed.join(',')
+            : `(${allowed.length} entries)`
+    }`,
     `deniedRecipientPatterns: ${policy.deniedRecipientPatterns.length}`,
   ];
   return lines.join('\n');
@@ -234,7 +242,7 @@ export function buildMcpServer(slug: string, deps: ServerDeps): McpServer {
       description:
         "WHAT: Reply to ONE inbound email from this tenant's agent address via Mailgun. Threads the reply (In-Reply-To + References), prefixes the subject with 'Re: ' when missing, stamps Auto-Submitted: auto-replied and the X-Axle-Agent-* loop headers. Returns the Mailgun message id. " +
         "WHEN to use: Answering a message a human sent to the tenant's agents@ address; pass the inbound Message-Id as inReplyTo, the inbound References as references and the inbound subject as subject. " +
-        "WHEN NOT: Not for starting threads (mail_send), not for bulk or marketing. Refused when MAIL_SEND_ENABLED is false, when a recipient is another agent address, a noreply/bounce address or off the allowed domains (env list, or this tenant's allowedRecipientDomains when a tenant policy file sets it), or when the daily quota is spent. The from address is fixed by the platform; you cannot choose it.",
+        "WHEN NOT: Not for starting threads (mail_send), not for bulk or marketing. Refused when MAIL_SEND_ENABLED is false, when a recipient is another agent address, a noreply/bounce address or off the allowed domains (env list, narrowed by this tenant's allowedRecipientDomains when that list is non-empty), or when the daily quota is spent. The from address is fixed by the platform; you cannot choose it.",
       inputSchema: {
         to: z.string().describe("The original sender's email address (one address)"),
         subject: z
@@ -279,7 +287,7 @@ export function buildMcpServer(slug: string, deps: ServerDeps): McpServer {
       description:
         "WHAT: Send a NEW email (no thread) from this tenant's agent address via Mailgun with Auto-Submitted: auto-generated and the X-Axle-Agent-* loop headers. Returns the Mailgun message id. " +
         'WHEN to use: A persona must proactively contact a human (not answering an inbound message) and the operator has enabled new messages for the platform. ' +
-        "WHEN NOT: Use mail_send_reply for answers to inbound mail. Refused (fail closed) when MAIL_NEW_MESSAGE_ENABLED is false or MAIL_SEND_ENABLED is false, for agent/noreply/bounce recipients, recipients off the allowed domains (env list, or this tenant's allowedRecipientDomains when a tenant policy file sets it), over the recipient cap or when the daily quota is spent. Not for bulk or marketing.",
+        "WHEN NOT: Use mail_send_reply for answers to inbound mail. Refused (fail closed) when MAIL_NEW_MESSAGE_ENABLED is false or MAIL_SEND_ENABLED is false, for agent/noreply/bounce recipients, recipients off the allowed domains (env list, narrowed by this tenant's allowedRecipientDomains when that list is non-empty), over the recipient cap or when the daily quota is spent. Not for bulk or marketing.",
       inputSchema: {
         to: z
           .array(z.string())

@@ -134,27 +134,46 @@ describe('tenant policy source', () => {
     assert.ok(none instanceof NoTenantPolicySource);
     assert.equal(none.load('alpha').state, 'none');
   });
-  it('a tenant list replaces env; a missing key or missing file keeps env', () => {
+  it('missing key or missing file keeps env; empty list falls back to env; tenant list only narrows', () => {
     const env = loadMailPolicy({
       MAIL_DOMAIN_SUFFIX: 'axle.example.test',
       MAIL_ALLOWED_RECIPIENT_DOMAINS: 'example.test',
     });
-    const replaced = effectiveMailPolicy(env, {
-      state: 'loaded',
-      source: 'alpha.json',
-      policy: { allowedRecipientDomains: ['partner.example.test'] },
-    });
-    assert.deepEqual(replaced.allowedRecipientDomains, ['partner.example.test']);
+    const omitted = effectiveMailPolicy(env, { state: 'loaded', source: 'alpha.json', policy: {} });
+    assert.deepEqual(omitted.allowedRecipientDomains, ['example.test']);
+    assert.equal(omitted.allowedRecipientDomainsEnforced, true);
+    const missing = effectiveMailPolicy(env, { state: 'missing', source: 'beta.json', policy: {} });
+    assert.deepEqual(missing.allowedRecipientDomains, ['example.test']);
     const empty = effectiveMailPolicy(env, {
       state: 'loaded',
       source: 'alpha.json',
       policy: { allowedRecipientDomains: [] },
     });
-    assert.deepEqual(empty.allowedRecipientDomains, []);
-    const omitted = effectiveMailPolicy(env, { state: 'loaded', source: 'alpha.json', policy: {} });
-    assert.deepEqual(omitted.allowedRecipientDomains, ['example.test']);
-    const missing = effectiveMailPolicy(env, { state: 'missing', source: 'beta.json', policy: {} });
-    assert.deepEqual(missing.allowedRecipientDomains, ['example.test']);
+    assert.deepEqual(
+      empty.allowedRecipientDomains,
+      ['example.test'],
+      'empty tenant list falls back to env, matching empty-env = no extra tenant restriction',
+    );
+    assert.equal(empty.allowedRecipientDomainsEnforced, true);
+    const narrower = effectiveMailPolicy(env, {
+      state: 'loaded',
+      source: 'alpha.json',
+      policy: { allowedRecipientDomains: ['partner.example.test'] },
+    });
+    assert.deepEqual(narrower.allowedRecipientDomains, ['partner.example.test']);
+    const wider = effectiveMailPolicy(env, {
+      state: 'loaded',
+      source: 'alpha.json',
+      policy: { allowedRecipientDomains: ['example.test', 'outside.test'] },
+    });
+    assert.deepEqual(wider.allowedRecipientDomains, ['example.test']);
+    const disjoint = effectiveMailPolicy(env, {
+      state: 'loaded',
+      source: 'alpha.json',
+      policy: { allowedRecipientDomains: ['outside.test'] },
+    });
+    assert.deepEqual(disjoint.allowedRecipientDomains, []);
+    assert.equal(disjoint.allowedRecipientDomainsEnforced, true, 'empty intersection denies all');
   });
 });
 
@@ -166,7 +185,7 @@ describe('mcp-mail tenant allowedRecipientDomains', () => {
     policyDir = '';
   });
 
-  it('a tenant file replaces the env allowlist for that tenant', async () => {
+  it('a tenant file narrows the env allowlist for that tenant', async () => {
     policyDir = mkdtempSync(join(tmpdir(), 'mcp-mail-policy-'));
     writeFileSync(
       join(policyDir, 'alpha.json'),
@@ -348,7 +367,41 @@ describe('mcp-mail tenant allowedRecipientDomains', () => {
     );
   });
 
-  it('an empty tenant allowedRecipientDomains array means no extra domain limit', async () => {
+  it('a missing allowedRecipientDomains key falls back to the env list', async () => {
+    policyDir = mkdtempSync(join(tmpdir(), 'mcp-mail-policy-'));
+    writeFileSync(join(policyDir, 'alpha.json'), JSON.stringify({}));
+    const seen = { n: 0 };
+    await withServer(
+      {
+        ...BASE_ENV,
+        MAIL_ALLOWED_RECIPIENT_DOMAINS: 'example.test',
+        MCP_TENANT_POLICY_DIR: policyDir,
+      },
+      countingFetch(seen),
+      async (port) => {
+        const okSend = await call(port, 'mail_send', {
+          to: ['user@example.test'],
+          subject: 'Hi',
+          text: 'Hello',
+        });
+        assert.doesNotMatch(await okSend.text(), /"isError":\s*true/);
+        assert.equal(seen.n, 1);
+
+        const refused = await call(port, 'mail_send', {
+          to: ['user@outside.test'],
+          subject: 'Hi',
+          text: 'Hello',
+        });
+        assert.match(await refused.text(), /"isError":\s*true/);
+        assert.equal(seen.n, 1);
+
+        const status = await (await call(port, 'mail_status', {})).text();
+        assert.match(status, /allowedRecipientDomains: example\.test/);
+      },
+    );
+  });
+
+  it('an empty tenant allowedRecipientDomains array falls back to the env list', async () => {
     policyDir = mkdtempSync(join(tmpdir(), 'mcp-mail-policy-'));
     writeFileSync(join(policyDir, 'alpha.json'), JSON.stringify({ allowedRecipientDomains: [] }));
     const seen = { n: 0 };
@@ -360,8 +413,16 @@ describe('mcp-mail tenant allowedRecipientDomains', () => {
       },
       countingFetch(seen),
       async (port) => {
+        const refused = await call(port, 'mail_send', {
+          to: ['user@outside.test'],
+          subject: 'Hi',
+          text: 'Hello',
+        });
+        assert.match(await refused.text(), /"isError":\s*true/);
+        assert.equal(seen.n, 0, 'empty tenant list must not lift the env allowlist');
+
         const okSend = await call(port, 'mail_send', {
-          to: ['user@anywhere.example.test'],
+          to: ['user@sub.example.test'],
           subject: 'Hi',
           text: 'Hello',
         });
@@ -369,15 +430,80 @@ describe('mcp-mail tenant allowedRecipientDomains', () => {
         assert.equal(seen.n, 1);
 
         const status = await (await call(port, 'mail_status', {})).text();
-        assert.match(status, /allowedRecipientDomains: \(any\)/);
+        assert.match(status, /allowedRecipientDomains: example\.test/);
+        assert.doesNotMatch(status, /allowedRecipientDomains: \(any\)/);
+      },
+    );
+  });
 
-        const denied = await call(port, 'mail_send', {
-          to: ['noreply@anywhere.example.test'],
+  it('a narrower tenant list intersects the env list', async () => {
+    policyDir = mkdtempSync(join(tmpdir(), 'mcp-mail-policy-'));
+    writeFileSync(
+      join(policyDir, 'alpha.json'),
+      JSON.stringify({ allowedRecipientDomains: ['partner.example.test'] }),
+    );
+    const seen = { n: 0 };
+    await withServer(
+      {
+        ...BASE_ENV,
+        MAIL_ALLOWED_RECIPIENT_DOMAINS: 'example.test',
+        MCP_TENANT_POLICY_DIR: policyDir,
+      },
+      countingFetch(seen),
+      async (port) => {
+        const okSend = await call(port, 'mail_send', {
+          to: ['user@partner.example.test'],
           subject: 'Hi',
           text: 'Hello',
         });
-        assert.match(await denied.text(), /denied pattern/);
-        assert.equal(seen.n, 1, 'built-in deny still applies when the tenant list is empty');
+        assert.doesNotMatch(await okSend.text(), /"isError":\s*true/);
+        assert.equal(seen.n, 1);
+
+        const refused = await call(port, 'mail_send', {
+          to: ['user@example.test'],
+          subject: 'Hi',
+          text: 'Hello',
+        });
+        assert.match(await refused.text(), /"isError":\s*true/);
+        assert.equal(seen.n, 1);
+      },
+    );
+  });
+
+  it('a wider tenant list cannot add domains outside the env list', async () => {
+    policyDir = mkdtempSync(join(tmpdir(), 'mcp-mail-policy-'));
+    writeFileSync(
+      join(policyDir, 'alpha.json'),
+      JSON.stringify({ allowedRecipientDomains: ['example.test', 'outside.test'] }),
+    );
+    const seen = { n: 0 };
+    await withServer(
+      {
+        ...BASE_ENV,
+        MAIL_ALLOWED_RECIPIENT_DOMAINS: 'example.test',
+        MCP_TENANT_POLICY_DIR: policyDir,
+      },
+      countingFetch(seen),
+      async (port) => {
+        const refused = await call(port, 'mail_send', {
+          to: ['user@outside.test'],
+          subject: 'Hi',
+          text: 'Hello',
+        });
+        assert.match(await refused.text(), /"isError":\s*true/);
+        assert.equal(seen.n, 0, 'tenant list must not widen MAIL_ALLOWED_RECIPIENT_DOMAINS');
+
+        const okSend = await call(port, 'mail_send', {
+          to: ['user@example.test'],
+          subject: 'Hi',
+          text: 'Hello',
+        });
+        assert.doesNotMatch(await okSend.text(), /"isError":\s*true/);
+        assert.equal(seen.n, 1);
+
+        const status = await (await call(port, 'mail_status', {})).text();
+        assert.match(status, /allowedRecipientDomains: example\.test/);
+        assert.doesNotMatch(status, /outside\.test/);
       },
     );
   });

@@ -394,8 +394,8 @@ for bad in \
   ! render --set mcp.servers.sharepoint.enabled=true --set mcp.servers.sharepoint.image=$IMG --set 'mcp.servers.sharepoint.tenants[0]=example' \
     --set-json "mcp.servers.sharepoint.tenantPolicy=$bad" >/dev/null 2>&1 || fail "schema accepted sharepoint tenantPolicy $bad"
 done
-# mcp-mail: allowedRecipientDomains replaces the env list for that tenant; an empty array is
-# allowed (no extra domain limit). Shapes the server would refuse fail the render.
+# mcp-mail: allowedRecipientDomains narrows the env list for that tenant; an empty array is
+# allowed (falls back to env). Shapes the server would refuse fail the render.
 render --set mcp.servers.mail.enabled=true --set mcp.servers.mail.image=$IMG --set 'mcp.servers.mail.tenants[0]=example' \
   --set-json 'mcp.servers.mail.tenantPolicy={"example":{"allowedRecipientDomains":["example.test","sub.example.co.uk"]}}' > "$out" \
   || fail "schema refused a mail tenantPolicy the server accepts"

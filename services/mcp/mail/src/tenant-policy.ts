@@ -6,13 +6,16 @@
  * so a merged fleet change applies without a restart.
  *
  *   {
- *     "allowedRecipientDomains": ["example.test"]  // replaces MAIL_ALLOWED_RECIPIENT_DOMAINS for this tenant
+ *     "allowedRecipientDomains": ["example.test"]  // narrows MAIL_ALLOWED_RECIPIENT_DOMAINS
  *   }
  *
  * Precedence:
- *   - A loaded file that sets allowedRecipientDomains replaces the env list for that tenant.
- *     An empty array means no extra domain limit (any domain the built-in deny rules allow).
- *   - A missing file, or a loaded file that omits the key, falls back to the env list.
+ *   - A missing file, a loaded file that omits the key, or an explicitly empty array falls
+ *     back to the env list. Empty env means any domain (the pre-existing env semantics);
+ *     an empty tenant list does not lift a non-empty env list.
+ *   - A non-empty tenant list may only narrow the env list: the effective allowlist is the
+ *     subdomain-aware intersection. A tenant entry outside the env list is dropped. An empty
+ *     intersection denies every recipient domain.
  *   - No MCP_TENANT_POLICY_DIR: every tenant uses the env list (behaviour before this module).
  *   - Unreadable JSON, an unknown key, a wrong type or a non-bare domain fails closed: every
  *     send for that tenant is refused and mail_status reports the error.
@@ -33,7 +36,7 @@ const DOMAIN_RE = new RegExp(`^${LABEL}(?:\\.${LABEL})+$`);
 export const TENANT_POLICY_KEYS: readonly string[] = ['allowedRecipientDomains'];
 
 export type TenantPolicy = {
-  /** Lowercased bare domains; empty = no extra domain limit. */
+  /** Lowercased bare domains. Missing or empty = fall back to the env list. */
   allowedRecipientDomains?: string[];
 };
 
@@ -161,19 +164,54 @@ export type EffectiveMailPolicy = MailPolicy & {
   tenant: TenantPolicyStatus;
 };
 
+/** True when `domain` equals `allowed` or is a subdomain of it. */
+export function domainCoveredBy(domain: string, allowed: string): boolean {
+  return domain === allowed || domain.endsWith(`.${allowed}`);
+}
+
 /**
- * Combine the platform env policy with one tenant's file. A loaded
- * allowedRecipientDomains list replaces the env list; otherwise the env list
- * stands. Invalid files are not merged: the caller fails closed.
+ * Subdomain-aware intersection of two allowlists. Empty env means any, so the
+ * tenant list stands. Empty tenant is handled by the caller (fall back to env).
+ * A tenant domain equal to or under an env domain is kept. An env domain under
+ * a wider tenant domain is kept (the tenant cannot widen). Disjoint lists yield [].
+ */
+export function intersectRecipientDomains(env: string[], tenant: string[]): string[] {
+  if (env.length === 0) return [...tenant];
+  const out: string[] = [];
+  const add = (d: string) => {
+    if (!out.includes(d)) out.push(d);
+  };
+  for (const t of tenant) {
+    if (env.some((e) => domainCoveredBy(t, e))) {
+      add(t);
+      continue;
+    }
+    for (const e of env) {
+      if (domainCoveredBy(e, t)) add(e);
+    }
+  }
+  return out;
+}
+
+/**
+ * Combine the platform env policy with one tenant's file. Missing or empty
+ * tenant lists fall back to env. A non-empty tenant list intersects env and
+ * never widens it. Invalid files are not merged: the caller fails closed.
  */
 export function effectiveMailPolicy(
   global: MailPolicy,
   st: TenantPolicyStatus,
 ): EffectiveMailPolicy {
-  if (st.state === 'loaded' && st.policy.allowedRecipientDomains !== undefined) {
+  const tenantList = st.state === 'loaded' ? st.policy.allowedRecipientDomains : undefined;
+  if (tenantList !== undefined && tenantList.length > 0) {
+    const allowedRecipientDomains = intersectRecipientDomains(
+      global.allowedRecipientDomains,
+      tenantList,
+    );
     return {
       ...global,
-      allowedRecipientDomains: st.policy.allowedRecipientDomains,
+      allowedRecipientDomains,
+      allowedRecipientDomainsEnforced: true,
       allowedRecipientDomainsSource: `tenant allowedRecipientDomains (${st.source})`,
       tenant: st,
     };

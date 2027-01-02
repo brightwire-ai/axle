@@ -24,16 +24,18 @@ the operator enables it, start a new message. Package contract: `tools.yaml`.
   `mcp.servers.mail.tenantPolicy.<slug>` into ConfigMap `mcp-mail-tenant-policy`,
   mounted at `MCP_TENANT_POLICY_DIR` (`<slug>.json`), read per request. Key:
   `allowedRecipientDomains` (array of bare domains; exact or subdomain match,
-  same as the env list). When that key is set, it **replaces**
-  `MAIL_ALLOWED_RECIPIENT_DOMAINS` for that tenant. An empty array means no
-  extra domain limit. A missing file, a file that omits the key, or no
-  `MCP_TENANT_POLICY_DIR` falls back to the env list, so current behaviour is
-  unchanged. Built-in deny rules (the tenant's own address, agent addresses,
-  machine senders) still apply first. A malformed file, unknown key, or
-  non-bare domain fails closed: `mail_send` and `mail_send_reply` refuse
-  without calling Mailgun, and `mail_status` reports the error. Other MCP
-  servers have no `deniedRecipientDomains` key; deny patterns stay on
-  `MAIL_DENIED_RECIPIENT_PATTERNS`.
+  same as the env list). A missing file, a file that omits the key, an
+  explicitly empty array, or no `MCP_TENANT_POLICY_DIR` falls back to
+  `MAIL_ALLOWED_RECIPIENT_DOMAINS`. Empty env still means any domain; an empty
+  tenant list does not lift a non-empty env list. A non-empty tenant list may
+  only narrow the env list: the effective allowlist is the subdomain-aware
+  intersection, so a tenant entry outside the env list is dropped. An empty
+  intersection denies every recipient domain. Built-in deny rules (the
+  tenant's own address, agent addresses, machine senders) still apply first.
+  A malformed file, unknown key, or non-bare domain fails closed: `mail_send`
+  and `mail_send_reply` refuse without calling Mailgun, and `mail_status`
+  reports the error. Other MCP servers have no `deniedRecipientDomains` key;
+  deny patterns stay on `MAIL_DENIED_RECIPIENT_PATTERNS`.
 - Egress: `api.mailgun.net` / `api.eu.mailgun.net` (platform `internet:443`
   baseline). Request: `POST {MAILGUN_API_BASE}/v3/{domain}/messages`, HTTP Basic
   `api:<key>`, form fields `from`, `to` (repeatable), `cc`, `subject`, `text`,
@@ -67,7 +69,7 @@ burns quota or touches the network.
 | `MAIL_MAX_RECIPIENTS` | `5` | to + cc after de-duplication. |
 | `MAIL_MAX_BODY_CHARS` | `20000` | Cap on `text` and on `html`. |
 | `MAIL_MAX_SUBJECT_CHARS` | `255` | Cap on the final subject. |
-| `MAIL_ALLOWED_RECIPIENT_DOMAINS` | (empty = any) | CSV; exact or subdomain match. Used when the tenant has no `allowedRecipientDomains` in its policy file. |
+| `MAIL_ALLOWED_RECIPIENT_DOMAINS` | (empty = any) | CSV; exact or subdomain match. Used when the tenant file is missing, omits `allowedRecipientDomains`, or sets an empty array. A non-empty tenant list intersects this list and cannot widen it. |
 | `MCP_TENANT_POLICY_DIR` | _(unset)_ | Directory of `<slug>.json` tenant policy files (`allowedRecipientDomains`). |
 | `MAIL_DENIED_RECIPIENT_PATTERNS` | built-in | CSV of address globs; default `<localpart>@*.<suffix>` (agent-to-agent loops; plus `<localpart>+*@<override>` in soak mode), `noreply@*`, `no-reply@*`, `mailer-daemon@*`, `postmaster@*`, `bounce*@*`. The tenant's own from address is always denied. |
 | `MCP_TENANT_CREDS_DIR` | (unset) | Directory of `<slug>__FROM_ADDRESS` / `<slug>__FROM_NAME`; env fallback `MAIL__<SLUG>__<KEY>`. |
