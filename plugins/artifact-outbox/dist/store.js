@@ -414,30 +414,49 @@ async function stageDiagram(opts, png, id) {
   return `diagrams/${name}`;
 }
 
+function stripSavePreflight(params) {
+  if (!params || typeof params !== "object" || !Object.hasOwn(params, "preflight")) return null;
+  const next = { ...params };
+  delete next.preflight;
+  return next;
+}
+
 async function rewriteOffice(params, opts) {
-  if (typeof params.content !== "string" || !params.content.includes("axle-artifact:")) return null;
-  const lines = params.content.split(/\r?\n/);
-  const format = params.format;
+  const body = params && typeof params === "object" ? params : {};
+  let next = body;
   let changed = false;
-  const nextLines = [];
-  for (const line of lines) {
-    const match = IMAGE_LINE_RE.exec(line.trim());
-    if (!match) {
-      nextLines.push(line);
-      continue;
+  if (typeof body.content === "string" && body.content.includes("axle-artifact:")) {
+    const lines = body.content.split(/\r?\n/);
+    const format = body.format;
+    const nextLines = [];
+    for (const line of lines) {
+      const match = IMAGE_LINE_RE.exec(line.trim());
+      if (!match) {
+        nextLines.push(line);
+        continue;
+      }
+      if (format === "pptx") {
+        throw new HandoffError("PowerPoint files from office_document_save do not take image lines. Call artifact_office_package with format pptx and this handle, then upload that new handle with sharepoint_upload_file.");
+      }
+      if (format !== "docx") throw new HandoffError("Only a Word document can embed an artifact image line.");
+      const resolved = await resolveHandle(opts.stateDir, match[1], opts.now);
+      if (!resolved) throw new HandoffError("That artifact handle is unknown or expired. Publish the file again.");
+      if (!pngDimensions(resolved.bytes)) throw new HandoffError("Only a PNG artifact can be embedded.");
+      const rel = await stageDiagram(opts, resolved.bytes, handleId(match[1]));
+      nextLines.push(`!image ${rel}`);
+      changed = true;
     }
-    if (format === "pptx") {
-      throw new HandoffError("PowerPoint files from office_document_save do not take image lines. Call artifact_office_package with format pptx and this handle, then upload that new handle with sharepoint_upload_file.");
-    }
-    if (format !== "docx") throw new HandoffError("Only a Word document can embed an artifact image line.");
-    const resolved = await resolveHandle(opts.stateDir, match[1], opts.now);
-    if (!resolved) throw new HandoffError("That artifact handle is unknown or expired. Publish the file again.");
-    if (!pngDimensions(resolved.bytes)) throw new HandoffError("Only a PNG artifact can be embedded.");
-    const rel = await stageDiagram(opts, resolved.bytes, handleId(match[1]));
-    nextLines.push(`!image ${rel}`);
+    if (changed) next = { ...body, content: nextLines.join("\n") };
+  }
+  // The save tool rejects unknown arguments. Drop the hook-only preflight
+  // object after validation; this rewrite is the last params producer for
+  // office_document_save when Word request preflight is on.
+  const stripped = stripSavePreflight(next);
+  if (stripped) {
+    next = stripped;
     changed = true;
   }
-  return changed ? { ...params, content: nextLines.join("\n") } : null;
+  return changed ? next : null;
 }
 
 async function rewriteToolParams(toolName, params, opts) {

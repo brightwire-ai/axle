@@ -3,7 +3,7 @@ name: office-documents
 description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, redline a Word document with tracked changes, and accept tracked changes into a clean copy in the firm's SharePoint. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, tracked changes, and accepting tracked changes. Returns a SharePoint file link. Does not accept file bytes or a path."
 metadata:
   owner: axle-platform
-  version: 1.4.1
+  version: 1.4.2
   verification: fixtures/office-documents.eval.yaml
 ---
 
@@ -28,6 +28,20 @@ packaged word-docs and powerpoint-docs writers. No shell or local file is needed
    Word draft as the next version of a file that is already there, use
    `office_document_revise` instead. Maximum content: 96,000 UTF-8 bytes; generated
    file: 2 MiB.
+   When Word request preflight is enabled, a new `.docx` save call supplies a
+   `preflight` object with the required fields. Person verification and the
+   current request context come from the session. Each required field
+   (`workReference`, `reviewer`, `requester`, `purpose`, `audience`,
+   `destination`) is `{ value, checked: true, stale: false, contextId }` for
+   the current request. A missing or unchecked field blocks the save. The
+   refusal names every missing field and never repeats a field value.
+   PowerPoint saves are not checked.
+   On a shared channel or group whose audience is not verified, the send is
+   blocked and the block reason is the administrator neutral instruction to
+   continue in private chat. That instruction contains no URL. A configured
+   instruction that includes a link is replaced by the default wording. Directed
+   mentions do not verify the audience. Confirmed private chats are delivered
+   unchanged. An unknown surface is held.
 4. Check the result. On `isError`, the deliverable is not confirmed saved. If a
    request times out, inspect the destination before retrying because it may have
    succeeded. Return the actual `webUrl`, never a made-up URL or local path. If the

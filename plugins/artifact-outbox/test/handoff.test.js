@@ -174,6 +174,44 @@ test("Word stages the PNG into the caller's diagrams directory and PowerPoint us
   assert.ok(staged.equals(env.png));
   assert.equal(fs.existsSync(path.join(env.main, 'diagrams', `art-${id}.png`)), false);
 
+  const withPreflight = await store.rewriteToolParams(
+    'office_document_save',
+    {
+      format: 'docx',
+      name: 'Tile.docx',
+      content: `# Tile\n\n!image ${published.handle}\n`,
+      preflight: { fields: { reviewer: { value: 'Rowan Example', checked: true } } },
+    },
+    {
+      stateDir: env.state,
+      now: 1_700_000_000_000,
+      agentId: 'marketing',
+      workspaceDir: env.marketing,
+      workspaces: env.workspaces,
+    },
+  );
+  assert.equal(Object.hasOwn(withPreflight, 'preflight'), false);
+  assert.match(withPreflight.content, new RegExp(`!image diagrams/art-${id}\\.png`));
+
+  const strippedOnly = await store.rewriteToolParams(
+    'office_document_save',
+    {
+      format: 'docx',
+      name: 'Memo.docx',
+      content: '# Memo',
+      preflight: { fields: { reviewer: { value: 'Rowan Example', checked: true } } },
+    },
+    {
+      stateDir: env.state,
+      now: 1_700_000_000_000,
+      agentId: 'marketing',
+      workspaceDir: env.marketing,
+      workspaces: env.workspaces,
+    },
+  );
+  assert.equal(Object.hasOwn(strippedOnly, 'preflight'), false);
+  assert.equal(strippedOnly.content, '# Memo');
+
   await assert.rejects(
     () =>
       store.rewriteToolParams(
