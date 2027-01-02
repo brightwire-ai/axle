@@ -40,7 +40,7 @@ cases:
   - id: duplicate-pptx-slides
     prompt: Duplicate slide 2 of the attached PowerPoint twice, change the copied titles, and return the editable deck.
     expect:
-      skillMarkers: [office_pptx_duplicate_slides, inbound_name, axle-artifact, does not fit]
+      skillMarkers: [office_pptx_duplicate_slides, axle-artifact, does not fit]
       tools: [office_pptx_duplicate_slides]
       forbidden: [exec, content_base64]
       responseMarkers: [handle]

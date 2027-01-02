@@ -1,7 +1,7 @@
 {
   "id": "office-pptx-duplicate",
   "name": "Office PowerPoint slide duplication",
-  "description": "Duplicate slides of a user-authorized PPTX staged through the inbound attachment path or an artifact handle, edit only the copies, check that replacement text fits, and return an editable PPTX handle. Explicit per-agent enablement, no shell, no arbitrary filesystem paths, never modifies the source.",
+  "description": "Duplicate slides of a user-authorized PPTX staged through an artifact handle, edit only the copies, check that replacement text fits, and return an editable PPTX handle. Explicit per-agent enablement, no shell, no arbitrary filesystem paths, never modifies the source.",
   "activation": {
     "onStartup": true
   },

@@ -8,11 +8,10 @@ const { duplicateSlides, MAX_INPUT_BYTES } = require('./pptx.js');
 
 const AGENT_ID_RE = /^[a-z][a-z0-9-]{0,40}$/;
 const HANDLE_RE = /^axle-artifact:[0-9a-f]{32}$/;
-const INBOUND_NAME_RE = /^[A-Za-z0-9._ -]{1,180}\.pptx$/i;
 const CONV_ID_RE = /^[A-Za-z0-9@._:+ =-]{1,512}$/;
 const ARTIFACT_TTL_MS = 24 * 60 * 60 * 1000;
+const GENERIC_ERROR = 'The PowerPoint request could not be completed.';
 const ALLOWED_ARG_KEYS = new Set([
-  'inbound_name',
   'artifact',
   'slide',
   'copies',
@@ -90,25 +89,16 @@ function validateArgs(raw) {
   for (const key of Object.keys(raw)) {
     if (!ALLOWED_ARG_KEYS.has(key)) fail(`Unsupported argument: ${key}`);
   }
-  const hasInbound = raw.inbound_name !== undefined;
-  const hasArtifact = raw.artifact !== undefined;
-  if (hasInbound === hasArtifact) fail('pass exactly one of inbound_name or artifact');
+  if (raw.artifact === undefined) fail('artifact must be an axle-artifact handle');
   const out = {
     slide: raw.slide,
     copies: raw.copies === undefined ? 2 : raw.copies,
     replacements: validateReplacements(raw.replacements),
   };
-  if (hasInbound) {
-    if (typeof raw.inbound_name !== 'string' || !INBOUND_NAME_RE.test(raw.inbound_name.trim())) {
-      fail('inbound_name must be a single .pptx file name, not a path');
-    }
-    out.inbound_name = raw.inbound_name.trim();
-  } else {
-    if (typeof raw.artifact !== 'string' || !HANDLE_RE.test(raw.artifact.trim())) {
-      fail('artifact must be an axle-artifact handle');
-    }
-    out.artifact = raw.artifact.trim();
+  if (typeof raw.artifact !== 'string' || !HANDLE_RE.test(raw.artifact.trim())) {
+    fail('artifact must be an axle-artifact handle');
   }
+  out.artifact = raw.artifact.trim();
   if (!Number.isInteger(out.slide) || out.slide < 1) fail('slide must be a 1-based integer');
   if (!Number.isInteger(out.copies) || out.copies < 1 || out.copies > 4) {
     fail('copies must be an integer between 1 and 4');
@@ -162,42 +152,22 @@ async function readRegularFile(filePath, maxBytes) {
   }
 }
 
-async function resolveInbound(stateDir, inboundName, conversationId) {
-  if (!conversationId) fail('inbound folder for this conversation is not available');
-  const inboundRoot = path.join(stateDir, 'media', 'inbound');
-  let realRoot;
-  try {
-    realRoot = await fsp.realpath(inboundRoot);
-  } catch {
-    fail('inbound folder for this conversation is not available');
-  }
-  const convDir = path.join(realRoot, conversationId);
-  let realConv;
-  try {
-    realConv = await fsp.realpath(convDir);
-  } catch {
-    fail('inbound folder for this conversation is not available');
-  }
-  if (!isInside(realRoot, realConv)) fail('inbound folder for this conversation is not available');
-  let realFile;
-  try {
-    realFile = await fsp.realpath(path.join(realConv, inboundName));
-  } catch {
-    fail('inbound file is not available for this conversation');
-  }
-  if (!isInside(realConv, realFile)) fail('inbound file is not available for this conversation');
-  const bytes = await readRegularFile(realFile, MAX_INPUT_BYTES);
-  return { kind: 'inbound', bytes, name: inboundName };
-}
-
 function artifactBelongsToCaller(record, opts = {}) {
   const agentId = typeof opts.agentId === 'string' ? opts.agentId.trim() : '';
   const conversationId = typeof opts.conversationId === 'string' ? opts.conversationId.trim() : '';
   const recordAgent = typeof record.agentId === 'string' ? record.agentId.trim() : '';
   const recordConv = typeof record.conversationId === 'string' ? record.conversationId.trim() : '';
-  if (agentId && recordAgent && agentId === recordAgent) return true;
-  if (conversationId && recordConv && conversationId === recordConv) return true;
-  return false;
+  if (recordConv) {
+    return Boolean(conversationId && conversationId === recordConv);
+  }
+  return Boolean(agentId && recordAgent && agentId === recordAgent);
+}
+
+function publicErrorText(err) {
+  if (err && err.name === 'PptxError' && typeof err.message === 'string' && err.message) {
+    return err.message;
+  }
+  return GENERIC_ERROR;
 }
 
 async function resolveArtifact(stateDir, handle, opts = {}) {
@@ -229,7 +199,12 @@ async function resolveArtifact(stateDir, handle, opts = {}) {
     fail('artifact handle does not belong to the calling persona or conversation');
   }
   const filePath = path.join(realDir, `${id}.pptx`);
-  const realFile = await fsp.realpath(filePath);
+  let realFile;
+  try {
+    realFile = await fsp.realpath(filePath);
+  } catch {
+    fail('artifact handle is unknown or expired');
+  }
   if (!isInside(realDir, realFile)) fail('artifact handle is unknown or expired');
   const bytes = await readRegularFile(realFile, MAX_INPUT_BYTES);
   const sha = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -244,10 +219,7 @@ async function stageSource(raw, opts = {}) {
   }
   const stateDir = stateDirOf(opts);
   if (raw.inbound_name !== undefined) {
-    if (typeof raw.inbound_name !== 'string' || !INBOUND_NAME_RE.test(raw.inbound_name.trim())) {
-      fail('inbound_name must be a single .pptx file name, not a path');
-    }
-    return resolveInbound(stateDir, raw.inbound_name.trim(), conversationOf({}, opts));
+    fail('inbound media names are not accepted; pass an axle-artifact handle');
   }
   if (raw.artifact !== undefined) {
     if (typeof raw.artifact !== 'string' || !HANDLE_RE.test(raw.artifact.trim())) {
@@ -255,7 +227,7 @@ async function stageSource(raw, opts = {}) {
     }
     return resolveArtifact(stateDir, raw.artifact.trim(), opts);
   }
-  fail('pass exactly one of inbound_name or artifact');
+  fail('artifact must be an axle-artifact handle');
 }
 
 async function publishPptx(stateDir, bytes, name, agentId, conversationId) {
@@ -300,12 +272,8 @@ async function publishPptx(stateDir, bytes, name, agentId, conversationId) {
 const TOOL_PARAMETERS = {
   type: 'object',
   additionalProperties: false,
-  required: ['slide'],
+  required: ['artifact', 'slide'],
   properties: {
-    inbound_name: {
-      type: 'string',
-      description: 'Single .pptx file name from this conversation inbound media. Not a path.',
-    },
     artifact: {
       type: 'string',
       description: 'axle-artifact handle of a PPTX already handed off. Not a path.',
@@ -336,7 +304,7 @@ function createTool(ctx, allowedAgents, opts = {}) {
   return {
     name: 'office_pptx_duplicate_slides',
     description:
-      'Duplicate slides of a user-authorized PPTX staged from this conversation inbound media or an axle-artifact handle. Edits only the copies, leaves original slides unchanged, checks that replacement text fits from shape geometry, and returns an editable PPTX artifact handle. Refuses arbitrary filesystem paths, file bytes, macros, and oversized packages. Does not widen the sandbox or use credentials.',
+      'Duplicate slides of a user-authorized PPTX staged from an axle-artifact handle. Edits only the copies, leaves original slides unchanged, checks that replacement text fits from shape geometry, and returns an editable PPTX artifact handle. Refuses arbitrary filesystem paths, inbound media names, file bytes, macros, and oversized packages. Does not widen the sandbox or use credentials.',
     parameters: TOOL_PARAMETERS,
     async execute(_toolCallId, params) {
       try {
@@ -375,8 +343,7 @@ function createTool(ctx, allowedAgents, opts = {}) {
           ],
         };
       } catch (err) {
-        const text = err && err.message ? String(err.message) : String(err);
-        return { isError: true, content: [{ type: 'text', text }] };
+        return { isError: true, content: [{ type: 'text', text: publicErrorText(err) }] };
       }
     },
   };

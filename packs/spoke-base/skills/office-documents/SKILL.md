@@ -158,9 +158,8 @@ the document itself and saves it on that item.
 
 Use `office_pptx_duplicate_slides` when someone wants copies of a slide from a
 deck they already supplied. Stage the source through a governed handoff. Pass
-`inbound_name` as the single `.pptx` file name from this conversation's inbound
-media, or `artifact` as an `axle-artifact:` handle. Do not pass a filesystem
-path, ZIP bytes, or base64.
+`artifact` as an `axle-artifact:` handle from this conversation. Do not pass a
+filesystem path, an inbound media name, ZIP bytes, or base64.
 
 1. Name the source slide with `slide` (1 is the first slide). The default is
    two copies inserted after that slide. Original slides stay unchanged.
@@ -173,8 +172,8 @@ path, ZIP bytes, or base64.
    PPTX. Attach that handle or upload it with `sharepoint_upload_file`. On
    `isError`, nothing was saved.
 
-Macro-enabled, malformed, or oversized decks are refused. A file that is not
-in this conversation's inbound media, and any path outside that handoff, is
+Macro-enabled, malformed, or oversized decks are refused. A handle that does
+not belong to this conversation, and any path outside that handoff, is
 refused.
 
 ## Brand profile

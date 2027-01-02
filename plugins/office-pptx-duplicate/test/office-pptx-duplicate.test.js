@@ -309,28 +309,52 @@ test('only explicitly enabled agents receive the tool and paths are refused', ()
   }
   assert.throws(() => plugin.validateArgs({ path: '/tmp/deck.pptx', slide: 2 }), /path|argument/i);
   assert.throws(
-    () => plugin.validateArgs({ inbound_name: '../secret.pptx', slide: 2 }),
-    /name|path/i,
+    () => plugin.validateArgs({ inbound_name: 'deck.pptx', slide: 2 }),
+    /argument|artifact|inbound/i,
   );
+  assert.equal(tool.parameters.properties.inbound_name, undefined);
+  assert.ok(tool.parameters.properties.artifact);
 });
 
-test('stages inbound pptx for this conversation and returns an artifact handle', async () => {
+async function writeArtifact(outDir, id, record, bytes) {
+  await fsp.writeFile(path.join(outDir, `${id}.pptx`), bytes);
+  await fsp.writeFile(path.join(outDir, `${id}.json`), JSON.stringify(record));
+}
+
+test('stages an artifact handle for this conversation and returns a new artifact handle', async () => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-'));
-  const inbound = path.join(root, 'media', 'inbound', 'conv-a');
-  await fsp.mkdir(inbound, { recursive: true });
-  await fsp.writeFile(path.join(inbound, 'deck.pptx'), syntheticDeck());
-  await fsp.mkdir(path.join(root, 'media', 'outbound'), { recursive: true });
+  const inboundName = 'deck.pptx---aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pptx';
+  await fsp.mkdir(path.join(root, 'media', 'inbound'), { recursive: true });
+  await fsp.writeFile(path.join(root, 'media', 'inbound', inboundName), syntheticDeck());
+  const outDir = path.join(root, 'media', 'outbound', 'axle-artifacts');
+  await fsp.mkdir(outDir, { recursive: true });
+  const sourceId = '11111111111111111111111111111111';
+  const deck = syntheticDeck();
+  await writeArtifact(
+    outDir,
+    sourceId,
+    {
+      id: sourceId,
+      ext: '.pptx',
+      name: 'deck.pptx',
+      sha256: crypto.createHash('sha256').update(deck).digest('hex'),
+      agentId: 'main',
+      conversationId: 'conv-a',
+      createdAt: Date.now(),
+    },
+    deck,
+  );
   try {
     const staged = await plugin.stageSource(
-      { inbound_name: 'deck.pptx' },
-      { stateDir: root, conversationId: 'conv-a' },
+      { artifact: `axle-artifact:${sourceId}` },
+      { stateDir: root, agentId: 'main', conversationId: 'conv-a' },
     );
-    assert.equal(staged.kind, 'inbound');
+    assert.equal(staged.kind, 'artifact');
     const tool = plugin.createTool({ agentId: 'main', conversationId: 'conv-a' }, ['main'], {
       stateDir: root,
     });
     const result = await tool.execute('call-1', {
-      inbound_name: 'deck.pptx',
+      artifact: `axle-artifact:${sourceId}`,
       slide: 2,
       copies: 2,
       replacements: [{ find: 'Timeline', text: 'Updated plan' }],
@@ -364,35 +388,27 @@ test('channel session keys with @ and colon are accepted as conversation ids', a
   }
 });
 
-test('realistic channel session key stages inbound pptx from its own folder', async () => {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-key-'));
-  const key = 'agent:main:msteams:19:meeting_synth@thread.v2';
-  const inbound = path.join(root, 'media', 'inbound', key);
-  await fsp.mkdir(inbound, { recursive: true });
-  await fsp.writeFile(path.join(inbound, 'deck.pptx'), syntheticDeck());
-  try {
-    const staged = await plugin.stageSource(
-      { inbound_name: 'deck.pptx' },
-      { stateDir: root, conversationId: key },
-    );
-    assert.equal(staged.kind, 'inbound');
-  } finally {
-    await fsp.rm(root, { recursive: true, force: true });
-  }
-});
-
-test('missing conversation inbound folder does not fall back to the shared inbound root', async () => {
-  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-nofolder-'));
+test('runtime inbound layout is a flat media store and inbound_name is refused', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-flat-'));
+  const stored = 'deck.pptx---aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pptx';
   await fsp.mkdir(path.join(root, 'media', 'inbound'), { recursive: true });
-  await fsp.writeFile(path.join(root, 'media', 'inbound', 'deck.pptx'), syntheticDeck());
+  await fsp.writeFile(path.join(root, 'media', 'inbound', stored), syntheticDeck());
   try {
     await assert.rejects(
       () =>
         plugin.stageSource(
-          { inbound_name: 'deck.pptx' },
+          { inbound_name: stored },
           { stateDir: root, conversationId: 'agent:main:mattermost:channel:town-square' },
         ),
-      /inbound folder|conversation/i,
+      /argument|artifact|inbound/i,
+    );
+    await assert.rejects(
+      () =>
+        plugin.stageSource(
+          { inbound_name: 'deck.pptx' },
+          { stateDir: root, conversationId: 'agent:main:msteams:19:meeting_synth@thread.v2' },
+        ),
+      /argument|artifact|inbound/i,
     );
   } finally {
     await fsp.rm(root, { recursive: true, force: true });
@@ -404,41 +420,52 @@ test('artifact handle must belong to the calling persona or conversation and mus
   const outDir = path.join(root, 'media', 'outbound', 'axle-artifacts');
   await fsp.mkdir(outDir, { recursive: true });
   const deck = syntheticDeck();
-  const writeHandle = async (id, record) => {
-    await fsp.writeFile(path.join(outDir, `${id}.pptx`), deck);
-    await fsp.writeFile(path.join(outDir, `${id}.json`), JSON.stringify(record));
-  };
   const ownId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   const otherId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
   const expiredId = 'cccccccccccccccccccccccccccccccc';
   const sha = crypto.createHash('sha256').update(deck).digest('hex');
-  await writeHandle(ownId, {
-    id: ownId,
-    ext: '.pptx',
-    name: 'own.pptx',
-    sha256: sha,
-    agentId: 'main',
-    conversationId: 'agent:main:mattermost:channel:town-square',
-    createdAt: Date.now(),
-  });
-  await writeHandle(otherId, {
-    id: otherId,
-    ext: '.pptx',
-    name: 'other.pptx',
-    sha256: sha,
-    agentId: 'reviewer',
-    conversationId: 'agent:reviewer:mattermost:channel:other',
-    createdAt: Date.now(),
-  });
-  await writeHandle(expiredId, {
-    id: expiredId,
-    ext: '.pptx',
-    name: 'expired.pptx',
-    sha256: sha,
-    agentId: 'main',
-    conversationId: 'agent:main:mattermost:channel:town-square',
-    createdAt: Date.now() - 25 * 60 * 60 * 1000,
-  });
+  await writeArtifact(
+    outDir,
+    ownId,
+    {
+      id: ownId,
+      ext: '.pptx',
+      name: 'own.pptx',
+      sha256: sha,
+      agentId: 'main',
+      conversationId: 'agent:main:mattermost:channel:town-square',
+      createdAt: Date.now(),
+    },
+    deck,
+  );
+  await writeArtifact(
+    outDir,
+    otherId,
+    {
+      id: otherId,
+      ext: '.pptx',
+      name: 'other.pptx',
+      sha256: sha,
+      agentId: 'reviewer',
+      conversationId: 'agent:reviewer:mattermost:channel:other',
+      createdAt: Date.now(),
+    },
+    deck,
+  );
+  await writeArtifact(
+    outDir,
+    expiredId,
+    {
+      id: expiredId,
+      ext: '.pptx',
+      name: 'expired.pptx',
+      sha256: sha,
+      agentId: 'main',
+      conversationId: 'agent:main:mattermost:channel:town-square',
+      createdAt: Date.now() - 25 * 60 * 60 * 1000,
+    },
+    deck,
+  );
   try {
     const own = await plugin.stageSource(
       { artifact: `axle-artifact:${ownId}` },
@@ -478,11 +505,104 @@ test('artifact handle must belong to the calling persona or conversation and mus
   }
 });
 
-test('arbitrary filesystem path and other-conversation inbound files are refused', async () => {
+test('same persona cannot reuse an artifact handle from another conversation', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-xconv-'));
+  const outDir = path.join(root, 'media', 'outbound', 'axle-artifacts');
+  await fsp.mkdir(outDir, { recursive: true });
+  const deck = syntheticDeck();
+  const id = 'dddddddddddddddddddddddddddddddd';
+  await writeArtifact(
+    outDir,
+    id,
+    {
+      id,
+      ext: '.pptx',
+      name: 'cross.pptx',
+      sha256: crypto.createHash('sha256').update(deck).digest('hex'),
+      agentId: 'main',
+      conversationId: 'agent:main:mattermost:channel:other-room',
+      createdAt: Date.now(),
+    },
+    deck,
+  );
+  try {
+    await assert.rejects(
+      () =>
+        plugin.stageSource(
+          { artifact: `axle-artifact:${id}` },
+          {
+            stateDir: root,
+            agentId: 'main',
+            conversationId: 'agent:main:mattermost:channel:town-square',
+          },
+        ),
+      /persona|conversation|belong/i,
+    );
+    const same = await plugin.stageSource(
+      { artifact: `axle-artifact:${id}` },
+      {
+        stateDir: root,
+        agentId: 'main',
+        conversationId: 'agent:main:mattermost:channel:other-room',
+      },
+    );
+    assert.equal(same.kind, 'artifact');
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('legacy artifact without a conversation id falls back to persona match', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-legacy-'));
+  const outDir = path.join(root, 'media', 'outbound', 'axle-artifacts');
+  await fsp.mkdir(outDir, { recursive: true });
+  const deck = syntheticDeck();
+  const id = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+  await writeArtifact(
+    outDir,
+    id,
+    {
+      id,
+      ext: '.pptx',
+      name: 'legacy.pptx',
+      sha256: crypto.createHash('sha256').update(deck).digest('hex'),
+      agentId: 'main',
+      createdAt: Date.now(),
+    },
+    deck,
+  );
+  try {
+    const staged = await plugin.stageSource(
+      { artifact: `axle-artifact:${id}` },
+      {
+        stateDir: root,
+        agentId: 'main',
+        conversationId: 'agent:main:mattermost:channel:town-square',
+      },
+    );
+    assert.equal(staged.kind, 'artifact');
+    await assert.rejects(
+      () =>
+        plugin.stageSource(
+          { artifact: `axle-artifact:${id}` },
+          {
+            stateDir: root,
+            agentId: 'reviewer',
+            conversationId: 'agent:main:mattermost:channel:town-square',
+          },
+        ),
+      /persona|conversation|belong/i,
+    );
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('arbitrary filesystem path is refused', async () => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-deny-'));
-  await fsp.mkdir(path.join(root, 'media', 'inbound', 'conv-a'), { recursive: true });
-  await fsp.mkdir(path.join(root, 'media', 'inbound', 'conv-b'), { recursive: true });
-  await fsp.writeFile(path.join(root, 'media', 'inbound', 'conv-b', 'other.pptx'), syntheticDeck());
+  const stored = 'other.pptx---aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pptx';
+  await fsp.mkdir(path.join(root, 'media', 'inbound'), { recursive: true });
+  await fsp.writeFile(path.join(root, 'media', 'inbound', stored), syntheticDeck());
   const outside = path.join(root, 'outside.pptx');
   await fsp.writeFile(outside, syntheticDeck());
   try {
@@ -492,12 +612,52 @@ test('arbitrary filesystem path and other-conversation inbound files are refused
     );
     await assert.rejects(
       () =>
-        plugin.stageSource(
-          { inbound_name: 'other.pptx' },
-          { stateDir: root, conversationId: 'conv-a' },
-        ),
-      /inbound|conversation|not available/i,
+        plugin.stageSource({ inbound_name: stored }, { stateDir: root, conversationId: 'conv-a' }),
+      /argument|artifact|inbound/i,
     );
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('unknown filesystem errors return a generic message without a local path', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pptx-dup-err-'));
+  const outDir = path.join(root, 'media', 'outbound', 'axle-artifacts');
+  await fsp.mkdir(outDir, { recursive: true });
+  const deck = syntheticDeck();
+  const id = 'ffffffffffffffffffffffffffffffff';
+  await fsp.writeFile(
+    path.join(outDir, `${id}.json`),
+    JSON.stringify({
+      id,
+      ext: '.pptx',
+      name: 'missing.pptx',
+      sha256: crypto.createHash('sha256').update(deck).digest('hex'),
+      agentId: 'main',
+      conversationId: 'conv-a',
+      createdAt: Date.now(),
+    }),
+  );
+  try {
+    const tool = plugin.createTool({ agentId: 'main', conversationId: 'conv-a' }, ['main'], {
+      stateDir: root,
+    });
+    const result = await tool.execute('call-err', {
+      artifact: `axle-artifact:${id}`,
+      slide: 2,
+    });
+    assert.equal(result.isError, true);
+    const text = result.content[0].text;
+    assert.equal(text.includes(root), false);
+    assert.equal(text.includes(id), false);
+    assert.doesNotMatch(text, /ENOENT|realpath|no such file/i);
+    assert.match(text, /could not be completed|not available|unknown/i);
+    const known = await tool.execute('call-known', {
+      artifact: 'not-a-handle',
+      slide: 2,
+    });
+    assert.equal(known.isError, true);
+    assert.match(known.content[0].text, /artifact must be an axle-artifact handle/);
   } finally {
     await fsp.rm(root, { recursive: true, force: true });
   }

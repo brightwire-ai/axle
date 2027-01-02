@@ -1129,7 +1129,7 @@ files:
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
-    sha256: df5cc23f3f981ef9d444e86199dd3c17168329cde775c2a8b3a6c6fe8086a8f0
+    sha256: 11881055ff9e65faa3dda9122c3e789ddb215f65b5a107c3c320f52570abe038
   - path: skills/pageforge-module/SKILL.md
     sha256: 4e0260b67753b913c4f30dc976d2b49e21eb7f2800c65c61e1a4a131bb817208
   - path: skills/prd-draft/SKILL.md
