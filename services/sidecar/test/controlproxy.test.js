@@ -800,6 +800,58 @@ test('the session persona is issued before the card dispatch is forwarded', asyn
   assert.equal(refused.calls[0].url.endsWith('/dispatch-grants'), true);
 });
 
+test('malformed or incomplete x-axle-dispatch-* headers are rejected with 400 instead of dropped', async () => {
+  const { proxy, calls } = recordingProxy();
+  const cases = [
+    { 'x-axle-dispatch-acknowledged': 'maybe' },
+    { 'x-axle-dispatch-runner-id': 'bad runner id' },
+    { 'x-axle-dispatch-transport': 'timeout' },
+    { 'x-axle-dispatch-acknowledged': 'true', 'x-axle-dispatch-runner-id': 'has space' },
+    { 'x-axle-dispatch-acknowledged': 'false', 'x-axle-dispatch-transport': 'bad/transport!' },
+    { 'x-axle-dispatch-id': 'bad id' },
+  ];
+  for (const extra of cases) {
+    const out = await proxy.handle(
+      fakeReq({ method: 'POST', headers: extra }),
+      new URL('http://localhost/control-api/api/tenants/canary/runners'),
+      async () => CARD_BODY,
+    );
+    assert.equal(out.status, 400, JSON.stringify(extra));
+  }
+  assert.equal(calls.length, 0, 'no malformed reconciliation request is forwarded');
+
+  // A lone valid x-axle-dispatch-id correlation header is forwarded without fabricating acknowledged.
+  const corr = await proxy.handle(
+    fakeReq({ method: 'POST', headers: { 'x-axle-dispatch-id': 'disp-123' } }),
+    new URL('http://localhost/control-api/api/tenants/canary/runners'),
+    async () => CARD_BODY,
+  );
+  assert.equal(corr.status, 201);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers['x-axle-dispatch-id'], 'disp-123');
+  assert.equal(calls[0].headers['x-axle-dispatch-acknowledged'], undefined);
+
+  // Valid reconciliation headers are forwarded verbatim.
+  const ok = await proxy.handle(
+    fakeReq({
+      method: 'POST',
+      headers: {
+        'x-axle-dispatch-acknowledged': 'TRUE',
+        'x-axle-dispatch-runner-id': 'runner-abc',
+        'x-axle-dispatch-transport': 'response',
+        'x-axle-dispatch-id': 'disp-456',
+      },
+    }),
+    new URL('http://localhost/control-api/api/tenants/canary/runners'),
+    async () => CARD_BODY,
+  );
+  assert.equal(ok.status, 201);
+  assert.equal(calls[1].headers['x-axle-dispatch-acknowledged'], 'true');
+  assert.equal(calls[1].headers['x-axle-dispatch-runner-id'], 'runner-abc');
+  assert.equal(calls[1].headers['x-axle-dispatch-transport'], 'response');
+  assert.equal(calls[1].headers['x-axle-dispatch-id'], 'disp-456');
+});
+
 test('a card dispatch forwards a plugin turn binding and drops a malformed one', async () => {
   const turn =
     'v1;via=channel;persona=main;turn=t1;msg=m1;exp=1800000000000;session=agent:main:msteams:thread-1';

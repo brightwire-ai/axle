@@ -220,3 +220,19 @@ cases:
     - session-only watch ends when
     responseMarkers:
     - subscription
+- id: lost-submission-timeout
+  prompt: The runner POST timed out on the client with no runner id. Should I resubmit immediately?
+  expect:
+    skillMarkers:
+    - submission transport timeout
+    - HOLD
+    - original dispatch identity
+    - distinct authoritative
+    - attempt count
+    - retry budget
+    - unknown
+    - adopt
+    - confirmed terminal failure
+    - resubmit once
+    responseMarkers:
+    - HOLD

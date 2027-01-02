@@ -1108,7 +1108,7 @@ test('a retry carries no brief, rebuilds the card sections plus the previous err
   // is the next generation, not a second active runner.
   pool.tables.runners.find((r) => r.id === first.id).status = 'timed-out';
   const previous = {
-    id: 'r-failed',
+    id: first.id,
     status: 'timed-out',
     errorClass: 'coder timed out',
     spendUsd: 1.25,
@@ -1161,6 +1161,20 @@ test('a sub-agent retry appends the previous run and a further create of the sam
     timeoutSeconds: 900,
   });
   const { runners, kube } = setup({ text: description({ runner: 'subagent' }), directives });
+  pool.directives.push({
+    id: 'sub-1',
+    slug: 'hub',
+    type: 'run-subagent',
+    lane: 'serial',
+    reason: 'dispatched from card 15',
+    ticket: '',
+    params: { runId: 'sub-run-1', agent: 'researcher', cardId: '15', rootCardId: '15' },
+    requester: 'hub-agent:engineering',
+    status: 'timed-out',
+    result: { status: 'timed-out', error: 'Reached max turns' },
+    createdAt: new Date(),
+    seq: 0,
+  });
   const previous = {
     id: 'sub-1',
     status: 'timed-out',
@@ -1695,14 +1709,28 @@ test('a card id with no URL reads that card and records the id', async () => {
   assert.equal(rig.pool.tables.runners.length, 1);
   rig.pool.tables.runners.find((r) => r.id === created.id).status = 'succeeded';
 
-  const loose = await rig.runners.dispatchCard(
-    { card: `https://boards.example.test/boards/99/cards/${SNOWFLAKE}/` },
-    SPOKE,
-    { slug: SLUG, route: 'tenant' },
-  );
-  assert.equal(loose.card, `https://boards.example.test/cards/${SNOWFLAKE}`);
-  assert.equal(loose.cardId, SNOWFLAKE);
-  assert.equal(calls[1].args.cardId, SNOWFLAKE);
+  const loose = await rig.runners
+    .dispatchCard(
+      {
+        card: `https://boards.example.test/boards/99/cards/${SNOWFLAKE}/`,
+        submission: { acknowledged: true, runnerId: created.id, transport: 'response' },
+      },
+      SPOKE,
+      { slug: SLUG, route: 'tenant' },
+    )
+    .catch(async (err) => {
+      // Late success on the same card holds; test loose URL parsing with a fresh card id.
+      assert.equal(err.status, 409);
+      const otherId = '9000000000000001073';
+      return rig.runners.dispatchCard(
+        { card: `https://boards.example.test/boards/99/cards/${otherId}/` },
+        SPOKE,
+        { slug: SLUG, route: 'tenant' },
+      );
+    });
+  assert.equal(loose.card, 'https://boards.example.test/cards/9000000000000001073');
+  assert.equal(loose.cardId, '9000000000000001073');
+  assert.equal(calls.at(-1).args.cardId, '9000000000000001073');
 });
 
 test('operator and hub dispatches still refuse a cardless preview body', async () => {
@@ -2228,7 +2256,15 @@ test('resume false starts a fresh branch; a checkpoint progress keeps the run ru
       `^card/15-write-the-release-note-for-the-card-${first.id.replace(/-/g, '').slice(0, 8)}$`,
     ),
   );
-  const second = await runners.dispatchCard({ card: CARD }, AGENT);
+  // Mark first terminal and acknowledge it before starting a fresh branch with resume: false.
+  pool.tables.runners.find((r) => r.id === first.id).status = 'timed-out';
+  const second = await runners.dispatchCard(
+    {
+      card: CARD,
+      submission: { acknowledged: true, runnerId: first.id, transport: 'response' },
+    },
+    AGENT,
+  );
   assert.notEqual(second.branch, first.branch);
   await pool.query(`UPDATE runners SET status = $2 WHERE id = $1`, [second.id, 'running']);
   const progress = await runners.progress(
@@ -2256,7 +2292,7 @@ test('resume false starts a fresh branch; a checkpoint progress keeps the run ru
   const report = await runners.metrics({ slug: 'hub' });
   assert.equal(report.total, 2);
   assert.equal(report.running, 1);
-  assert.equal(report.queued, 1);
+  assert.equal(report.timedOut, 1);
 });
 
 test('codingPolicyUnbound is an llm pull request whose paths are not a policy list', () => {

@@ -3,9 +3,9 @@ name: coder-dispatch
 description: "Turn a `lane:coder` work card into a Control API runner request through the sidecar proxy (`control_api_request POST /api/tenants/<slug>/runners`) with body `{\"cardId\": \"<id>\"}` only; the card description holds BRIEF / SCOPE / VERIFY / BUDGET in the one card shape; one branch per card, except an ordinary website dev edit, which calls site_preview_push (pullRequest false on site-preview/<slug> when publish-preview exists; that tool cannot open a review); when the task must update an existing pull request or branch, write `pr:` (preferred) or `branch:` in the card SCOPE so the runner updates that pull request (no second pull request, no force-push); a protected or default branch, or a fork, needs a human; mirror runner state and the PR or push link to the card as `coding-agent` reports; resubmit once on failure with the log folded into a forked card; the PR-is-not-Done rule. Use when you own a project board and a `lane:coder` card's dependencies are Done, or a runner you dispatched changed state. Do NOT use for persona cards (card-execute), to review the PR (critical-review), to push, commit or merge anything yourself, or to request a runner for a card you do not own. An unnamed platform file is read with control_api_request GET /api/tenants/<slug>/hub-repo/{tree,file,search}. The /source allowlist is not widened."
 metadata:
   owner: axle-platform
-  version: 1.6.3
+  version: 1.6.4
   verification: fixtures/coder-dispatch.eval.yaml
-  origin: "new (spoke project workflow PRD v0.2 6.1 C1 to C8, 5.4, 5.5; plan C03); replaces acp-router; 1.3.0 brief checklist (named files, 600s, path policy) and a failure sent the moment it happens; 1.4.0 existing head in SCOPE (pr: preferred, else branch:), no second pull request, no force-push; 1.4.1 the status a person reads uses red, yellow, or green; 1.5.0 playbook, proof, sequencing, report, retry, and babysit gates; 1.6.0 card-only dispatch {\"cardId\"} and the one card shape (BRIEF / SCOPE / VERIFY / BUDGET), with the 1.5.0 gates folded into it; 1.6.1 timeout_seconds 1200 for a run that reads several sources or rewrites several files, because the runner stops a run with no changed file at 60% of its coding time; 1.6.2 an unnamed platform file is read with control_api_request GET /hub-repo, and GET /source is not widened; 1.6.3 /hub-issue takes no issue number, and /hub-issue/<number> returns 404"
+  origin: "new (spoke project workflow PRD v0.2 6.1 C1 to C8, 5.4, 5.5; plan C03); replaces acp-router; 1.3.0 brief checklist (named files, 600s, path policy) and a failure sent the moment it happens; 1.4.0 existing head in SCOPE (pr: preferred, else branch:), no second pull request, no force-push; 1.4.1 the status a person reads uses red, yellow, or green; 1.5.0 playbook, proof, sequencing, report, retry, and babysit gates; 1.6.0 card-only dispatch {\"cardId\"} and the one card shape (BRIEF / SCOPE / VERIFY / BUDGET), with the 1.5.0 gates folded into it; 1.6.1 timeout_seconds 1200 for a run that reads several sources or rewrites several files, because the runner stops a run with no changed file at 60% of its coding time; 1.6.2 an unnamed platform file is read with control_api_request GET /hub-repo, and GET /source is not widened; 1.6.3 /hub-issue takes no issue number, and /hub-issue/<number> returns 404; 1.6.4 distinguish submission transport timeout from terminal timed-out runner and HOLD until reconciled by original dispatch identity"
 ---
 
 # coder-dispatch (lane:coder cards)
@@ -201,6 +201,38 @@ and retries durably.
 - Do not poll in a loop waiting for completion. Confirm the subscription once if needed, then end
   the turn cleanly and act when the terminal wake arrives.
 
+### Submission transport timeout vs. terminal `timed-out` runner
+
+A **submission transport timeout** (lost submission response — no acknowledgement and no `runnerId`)
+is **not** a terminal `timed-out` runner. The job may or may not have been accepted on the server,
+so its outcome is **unknown**.
+
+- **HOLD** after any lost submission response. Do not resubmit or fork the card until the original
+  dispatch is reconciled by its **original dispatch identity** (`cardId` and, once known, original
+  `runnerId`) against the authoritative runner inventory
+  (`GET /api/tenants/<slug>/runners`, `GET /api/tenants/<slug>/runners/<id>`).
+- Count only **distinct authoritative runner IDs** as attempts; duplicate notices for the same
+  runner id count once.
+- Report **attempt count** and **retry budget** as **unknown** until verified against a complete
+  authoritative inventory. A single known submission, a partial/stale read, or an empty unverified
+  inventory is never evidence of acceptance, terminal status, or retries left.
+- If reconciliation finds a late-accepted active runner (`queued`, `running`, or `partial`), **adopt**
+  it and wait — never start another runner. If it finds `succeeded`, treat the run as done. If the
+  inventory is partial, stale, unreadable, or ambiguous, continue to **HOLD**.
+- A **confirmed terminal failure** (`failed` or `timed-out`) with an acknowledged original `runnerId`,
+  a complete inventory, no sibling active or unrecognized runner, an unused retry budget, and passing
+  ownership and policy checks is the only case allowed to retry once.
+- When retrying a confirmed terminal failure (including via a forked card), pass the original
+  reconciliation metadata in `submission`
+  (`{"cardId": "<id>", "submission": {"acknowledged": true, "runnerId": "<original-runner-id>", "transport": "response"}}`)
+  or via `X-Axle-Dispatch-Acknowledged` / `X-Axle-Dispatch-Runner-Id` / `X-Axle-Dispatch-Transport`
+  headers (optional `X-Axle-Dispatch-Id` correlates the dispatch). Omitting reconciliation metadata
+  still triggers server-side enforcement: active runs across all branches and unacknowledged
+  `failed` or `timed-out` rows hold with HTTP `409`. The hold follows the latest relevant
+  run for that card and brief: a plain re-dispatch after `succeeded`, `cancelled`, or
+  `needs-input` starts the next generation, including when an earlier run failed or timed
+  out. Lost-response `submission` metadata still holds a late completion.
+
 On a later turn (an event wakes you, or the sweep's turn): `control_api_request GET
 /api/tenants/<slug>/runners/<id>`. The runner's `status` is one of **queued**, **running**,
 **succeeded** (with `pr.url`, `pr.number`), **failed** (with a log excerpt), **timed-out**. For
@@ -210,10 +242,15 @@ where the platform supports it; until then you post it and name the runner id as
 - `succeeded`: `## REPORT qa` with `outcome:` the `pr.url`, `acceptance:` per criterion from the
   runner's result, `spend:` from the runner record; move the card to **QA**; the reviewer runs
   `critical-review` in **code mode** and decides through the Control API review.
-- `failed` or `timed-out`: **resubmit once** with the **log excerpt** folded into the brief of a
+- `failed` or `timed-out` (confirmed terminal failure only — never a submission transport timeout):
+  **resubmit once** with the **log excerpt** folded into the brief of a
   **forked card** `<cardId>.1` (`fork_reason: fix`, `fix_cycle` +1, same branch, parent's report
-  in `## INPUTS`) and dispatch that card; a second failure is `## REPORT blocked` and
-  **Blockers** with the two log excerpts; there is no third attempt. In that same turn,
+  in `## INPUTS`) and dispatch that card with the original `submission` metadata (`acknowledged: true`,
+  original `runnerId`, `transport: "response"`) or matching `X-Axle-Dispatch-*` headers only after
+  verifying the original dispatch identity, complete inventory, unused retry budget, and passing
+  ownership and policy checks. The server resolves the fork's parent card server-side and reconciles
+  against the parent's runner ledger and single-retry budget (unresolved forks hold with HTTP `409`).
+  A second failure is `## REPORT blocked` and **Blockers** with the two log excerpts; there is no third attempt. In that same turn,
   `sessions_send` the fronted seat (`main` on the hub) the plain status: what failed, the
   retry already under way or that the card is Blocked, the color and who merges (red,
   yellow, or green; no class name), and the card link. On the hub, a red pull request or

@@ -909,40 +909,48 @@ export class Directives {
         lane,
       ],
     );
-    await this.audit.append({
-      slug,
-      event: 'directive.created',
-      actor: requester,
-      subject: id,
-      data: {
-        type: input.type,
-        reason: input.reason,
-        ticket: input.ticket,
-        ...(input.params?.cardAccess
-          ? {
-              cardAccess: input.params.cardAccess,
-              persona: input.params.cardAccessPersona,
-            }
-          : {}),
-        ...onBehalfOf,
-      },
-    });
-    await this.modelAuthAudit(
-      {
-        id,
+    try {
+      await this.audit.append({
         slug,
-        type: input.type,
-        params: input.params,
+        event: 'directive.created',
+        actor: requester,
+        subject: id,
+        data: {
+          type: input.type,
+          reason: input.reason,
+          ticket: input.ticket,
+          ...(input.params?.cardAccess
+            ? {
+                cardAccess: input.params.cardAccess,
+                persona: input.params.cardAccessPersona,
+              }
+            : {}),
+          ...onBehalfOf,
+        },
+      });
+      await this.modelAuthAudit(
+        {
+          id,
+          slug,
+          type: input.type,
+          params: input.params,
+          requester,
+          reason: input.reason,
+          ticket: input.ticket,
+        },
+        'requested',
         requester,
-        reason: input.reason,
-        ticket: input.ticket,
-      },
-      'requested',
-      requester,
-      onBehalfOf,
-    );
-    await this.dispatchNext(slug, lane);
-    return this.get(slug, id);
+        onBehalfOf,
+      );
+      await this.dispatchNext(slug, lane);
+      return this.get(slug, id);
+    } catch (err) {
+      if (err && typeof err === 'object') {
+        err.directiveStored = true;
+        err.directiveId = id;
+      }
+      throw err;
+    }
   }
 
   /** One directive (a model-auth one without its device code once terminal or expired). */
@@ -974,6 +982,44 @@ export class Directives {
       if (params.agent === persona) return { id: row.id, status: row.status, params };
     }
     return null;
+  }
+
+  /**
+   * List `run-subagent` directives for a tenant (and optionally lookup one by directive id across
+   * tenants so cross-tenant mismatches are surfaced to `classifyDispatchOutcome`).
+   */
+  async listSubagents({
+    slug,
+    runnerId = null,
+    cardId = null,
+    rootCardId = null,
+    limit = 201,
+  } = {}) {
+    const slugStr = String(slug || '');
+    const cardStr = cardId == null ? '' : String(cardId);
+    const rootStr = rootCardId == null || rootCardId === '' ? cardStr : String(rootCardId);
+    const cap = Number.isInteger(limit) && limit > 0 ? limit : 201;
+    const { rows } = cardStr
+      ? await this.pool.query(
+          `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent' AND (params->>'cardId' = $2 OR params->>'rootCardId' = $2 OR params->>'cardId' = $3 OR params->>'rootCardId' = $3) ORDER BY created_at DESC LIMIT $4`,
+          [slugStr, cardStr, rootStr, cap],
+        )
+      : await this.pool.query(
+          `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent' ORDER BY created_at DESC LIMIT $2`,
+          [slugStr, cap],
+        );
+    const out = Array.isArray(rows) ? [...rows] : [];
+    const targetId = typeof runnerId === 'string' && runnerId.trim() ? runnerId.trim() : null;
+    if (targetId && !targetId.startsWith('subagent:')) {
+      const byId = await this.pool.query(
+        `SELECT id, slug, params, requester, status, result FROM directives WHERE id = $1 AND type = 'run-subagent'`,
+        [targetId],
+      );
+      for (const r of byId?.rows || []) {
+        if (!out.some((existing) => existing.id === r.id)) out.push(r);
+      }
+    }
+    return out;
   }
 
   /** Run-turns already issued for one ticket, oldest first. The blocker resume cap, its idempotency key, and the ticket-wake coalesce read this. */

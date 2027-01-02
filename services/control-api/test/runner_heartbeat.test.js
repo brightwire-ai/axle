@@ -315,7 +315,7 @@ test('S602 flag ON: stale running row is reclaimed, lease freed, Job deleted, au
 
   // Lease is freed: a new generation on the same (slug, card_id, branch) can now be dispatched!
   const replacement = await runners.create(
-    makeInput({ body: 'Updated brief after lease reclaim' }),
+    { ...makeInput({ body: 'Updated brief after lease reclaim' }), cardHash: 'reclaimed-v2' },
     AGENT,
   );
   assert.notEqual(replacement.id, stale.id);

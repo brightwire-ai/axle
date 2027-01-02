@@ -816,6 +816,22 @@ test('#2575: sweep recovery retry enforces issue ownership under spoke identity 
     name: `Retry ${ISSUE_KEY}`,
     description: cardDesc(ISSUE_KEY, 'maint-a'),
   });
+  h.pool.tables.runners.push({
+    id: 'run-old',
+    slug: 'maint-a',
+    requester: 'tenant:maint-a/engineering',
+    repo: REPO,
+    base: 'main',
+    branch: 'card/2002-retry',
+    title: 'Retry',
+    body: '',
+    task: { kind: 'llm' },
+    reason: 'retry',
+    status: 'failed',
+    card_id: '2002',
+    created_at: new Date(h.getNowMs()),
+    _seq: 0,
+  });
   const sweepPrincipal = { kind: 'hub-agent', slug: 'maint-a', persona: 'control-api' };
   const retried = await h.runners.dispatchCard(
     { card: 'https://boards.example.test/cards/2002' },

@@ -595,6 +595,9 @@ export class FakePool {
     if (
       s.startsWith(
         "SELECT id, params, requester, status FROM directives WHERE slug = $1 AND type = 'run-subagent'",
+      ) ||
+      s.startsWith(
+        "SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent'",
       )
     ) {
       return {
@@ -602,9 +605,29 @@ export class FakePool {
           .filter((d) => d.slug === args[0] && d.type === 'run-subagent')
           .map((d) => ({
             id: d.id,
+            slug: d.slug,
             params: d.params,
             requester: d.requester,
             status: d.status,
+            result: d.result ?? null,
+          })),
+      };
+    }
+    if (
+      s.startsWith(
+        "SELECT id, slug, params, requester, status, result FROM directives WHERE id = $1 AND type = 'run-subagent'",
+      )
+    ) {
+      return {
+        rows: this.directives
+          .filter((d) => d.id === args[0] && d.type === 'run-subagent')
+          .map((d) => ({
+            id: d.id,
+            slug: d.slug,
+            params: d.params,
+            requester: d.requester,
+            status: d.status,
+            result: d.result ?? null,
           })),
       };
     }
@@ -1053,6 +1076,43 @@ export class MemPool {
       throw new Error('audit_events is append-only');
     }
     let m;
+    // Atomic upsert for runner_recovery single-retry reservation (Postgres ON CONFLICT ... DO UPDATE ... WHERE).
+    if (
+      /^INSERT INTO runner_recovery \(slug, card_id, card_hash, attempts, error_class, runner_id, handed_off, updated_at\) VALUES \(\$1,\s*\$2,\s*\$3,\s*\$4,\s*\$5,\s*\$6,\s*\$7,\s*now\(\)\) ON CONFLICT \(slug, card_id, card_hash\) DO UPDATE SET attempts = runner_recovery\.attempts \+ 1, error_class = EXCLUDED\.error_class, runner_id = EXCLUDED\.runner_id, updated_at = now\(\) WHERE runner_recovery\.attempts < 1 AND runner_recovery\.handed_off = false RETURNING attempts$/i.test(
+        s,
+      )
+    ) {
+      // biome-ignore lint/suspicious/noAssignInExpressions: assignment expression is intentional
+      const table = (this.tables.runner_recovery ||= []);
+      const [slug, card_id, card_hash, attempts, error_class, runner_id, handed_off] = args;
+      const existing = table.find(
+        (r) => r.slug === slug && r.card_id === card_id && r.card_hash === card_hash,
+      );
+      if (!existing) {
+        const row = {
+          created_at: this.nowDate(),
+          _seq: this.seq++,
+          slug,
+          card_id,
+          card_hash,
+          attempts: Number(attempts),
+          error_class,
+          runner_id,
+          handed_off: Boolean(handed_off),
+          updated_at: this.nowDate(),
+        };
+        table.push(row);
+        return { rows: [{ attempts: row.attempts }], rowCount: 1 };
+      }
+      if (Number(existing.attempts || 0) < 1 && existing.handed_off !== true) {
+        existing.attempts = Number(existing.attempts || 0) + 1;
+        existing.error_class = error_class;
+        existing.runner_id = runner_id;
+        existing.updated_at = this.nowDate();
+        return { rows: [{ attempts: existing.attempts }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }
     // biome-ignore lint/suspicious/noAssignInExpressions: assignment expression is intentional
     if ((m = /^INSERT INTO (\w+) \(([^)]+)\) VALUES \((.+)\)(?: RETURNING (.+))?$/i.exec(s))) {
       // biome-ignore lint/suspicious/noAssignInExpressions: assignment expression is intentional

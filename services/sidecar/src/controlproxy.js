@@ -454,6 +454,67 @@ export class ControlApiProxy {
     if (resource === 'runners') {
       const turn = String(req.headers['x-axle-turn'] || '');
       if (/^v1;[A-Za-z0-9._:@=;-]{1,560}$/.test(turn)) headers['x-axle-turn'] = turn;
+      const hasAck = req.headers['x-axle-dispatch-acknowledged'] !== undefined;
+      const hasRunId = req.headers['x-axle-dispatch-runner-id'] !== undefined;
+      const hasTransport = req.headers['x-axle-dispatch-transport'] !== undefined;
+      const hasDispatchId = req.headers['x-axle-dispatch-id'] !== undefined;
+      if (hasDispatchId) {
+        const raw = req.headers['x-axle-dispatch-id'];
+        const dispatchId = typeof raw === 'string' ? raw.trim() : '';
+        if (!/^\S{1,128}$/.test(dispatchId)) {
+          this.stats.refused++;
+          return {
+            status: 400,
+            body: { error: 'malformed x-axle-dispatch-id header', path },
+          };
+        }
+        headers['x-axle-dispatch-id'] = dispatchId;
+      }
+      if (hasAck || hasRunId || hasTransport) {
+        if (!hasAck || typeof req.headers['x-axle-dispatch-acknowledged'] !== 'string') {
+          this.stats.refused++;
+          return {
+            status: 400,
+            body: {
+              error: 'x-axle-dispatch-acknowledged is required when reconciliation headers are set',
+              path,
+            },
+          };
+        }
+        const ack = req.headers['x-axle-dispatch-acknowledged'].trim().toLowerCase();
+        if (ack !== 'true' && ack !== 'false') {
+          this.stats.refused++;
+          return {
+            status: 400,
+            body: { error: 'malformed x-axle-dispatch-acknowledged header', path },
+          };
+        }
+        headers['x-axle-dispatch-acknowledged'] = ack;
+        if (hasRunId) {
+          const raw = req.headers['x-axle-dispatch-runner-id'];
+          const runId = typeof raw === 'string' ? raw.trim() : '';
+          if (!/^\S{1,128}$/.test(runId)) {
+            this.stats.refused++;
+            return {
+              status: 400,
+              body: { error: 'malformed x-axle-dispatch-runner-id header', path },
+            };
+          }
+          headers['x-axle-dispatch-runner-id'] = runId;
+        }
+        if (hasTransport) {
+          const raw = req.headers['x-axle-dispatch-transport'];
+          const transport = typeof raw === 'string' ? raw.trim() : '';
+          if (!/^[A-Za-z0-9._:-]{1,64}$/.test(transport)) {
+            this.stats.refused++;
+            return {
+              status: 400,
+              body: { error: 'malformed x-axle-dispatch-transport header', path },
+            };
+          }
+          headers['x-axle-dispatch-transport'] = transport;
+        }
+      }
     }
     const actor = String(req.headers['x-axle-actor'] || '')
       .trim()
