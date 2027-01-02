@@ -112,6 +112,8 @@ assert kc_eg["spec"]["egress"] == [{
     }],
     "ports": [{"port": 8080, "protocol": "TCP"}],
 }], kc_eg["spec"]["egress"]
+ing = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-ingress-keycloak")
+assert ing["spec"]["policyTypes"] == ["Ingress"], ing["spec"]["policyTypes"]
 
 # Realm bootstrap ConfigMap: realms.json has hub-chat-admins + hub-chat with door audience & includeAmr
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
@@ -383,5 +385,34 @@ if render "${BASE[@]}" -f "$tmp/dup-personas.yaml" >/dev/null 2>"$tmp/dup.err"; 
   fail "duplicate hubAgents persona ids must fail render"
 fi
 grep -q 'duplicates persona main' "$tmp/dup.err" || fail "expected duplicate persona error, got: $(cat "$tmp/dup.err")"
+
+# Keycloak hub-chat egress is additive: platform default-deny still selects every
+# platform pod for DNS and extraCidrs, so enabling the door does not isolate Keycloak.
+PLATFORM_CHART="$(cd "$(dirname "$0")/../../axle-platform" && pwd)"
+"${HELM}" template platform "${PLATFORM_CHART}" \
+  --set 'platformNetwork.egress.extraCidrs[0].cidr=10.9.8.7/32' \
+  --set 'platformNetwork.egress.extraCidrs[0].ports={5432}' \
+  > "$tmp/platform.yaml"
+python3 - "$tmp/on.yaml" "$tmp/platform.yaml" <<'PY' || fail "Keycloak must keep platform DNS and database egress when the hub-chat door is on"
+import sys, yaml
+
+def docs(path):
+    return [d for d in yaml.safe_load_all(open(path)) if d]
+
+hub = docs(sys.argv[1])
+platform = docs(sys.argv[2])
+kc = next(d for d in hub if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat")
+assert kc["spec"]["podSelector"]["matchLabels"], kc["spec"]["podSelector"]
+deny = next(d for d in platform if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-default-deny"))
+assert deny["spec"]["podSelector"] == {}, deny["spec"]["podSelector"]
+assert "Egress" in deny["spec"]["policyTypes"], deny["spec"]["policyTypes"]
+dns = next(d for d in platform if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-egress-dns"))
+assert dns["spec"]["podSelector"] == {}, dns["spec"]["podSelector"]
+assert any(p.get("port") == 53 for rule in dns["spec"]["egress"] for p in rule.get("ports", [])), dns
+db = next(d for d in platform if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-egress-cidr-0"))
+assert db["spec"]["podSelector"] == {}, db["spec"]["podSelector"]
+assert db["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] == "10.9.8.7/32", db
+print("keycloak hub-chat egress stays additive with platform DNS and extraCidrs")
+PY
 
 pass
