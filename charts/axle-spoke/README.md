@@ -172,12 +172,10 @@ Channel plugins: `@openclaw/mattermost` and `@openclaw/msteams` are baked into t
 gateway image inside OpenClaw's bundled root
 (`/opt/openclaw/lib/node_modules/openclaw/dist/extensions/<id>`), so the loader
 finds them with origin `bundled` and the chart adds no `plugins.load.paths` entry
-for them. On OpenClaw 2026.10.35, `openChannelIngressQueue` is available to every
-loaded plugin, including a path-loaded copy (`openclaw@2026.10.35`
-`docs/plugins/sdk-runtime/state-and-system.md`). Channel admission still requires
-bundled origin or a trusted official install, so the chart keeps the plugins in the
-bundled root. The older queue refusal recorded in `docs/runbooks/channels.md` was
-for OpenClaw 2026.9.5. The `plugins.allow`
+for them (a path-loaded copy is origin `config`; see `docs/runbooks/channels.md`
+for the dated 2026.9.5 finding). Whether that refusal still holds on OpenClaw
+2026.10.35 is unverified here. The chart still bakes the channel plugins into the
+bundled root. The `plugins.allow`
 id, the `plugins.entries.<id>.enabled` flag, the `channels.<id>` block (`baseUrl`,
 `botToken: "${MATTERMOST_BOT_TOKEN}"`, `requireMention`, `implicitMentions`, private-network
 allowance) and the Secret key sync are rendered only while

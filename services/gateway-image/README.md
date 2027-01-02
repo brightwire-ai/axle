@@ -101,12 +101,10 @@ runners (PRD 9.3). Channel plugins (`@openclaw/mattermost`,
 here from npm at the gateway's own version (peer dependency `openclaw >=2026.10.35`)
 into OpenClaw's bundled root `dist/extensions/<id>`, and the chart adds the plugin
 entry (no load path) only while `gateway.channels.<id>.enabled` is true. The
-bundled root is still the supported path. On 2026.10.35, `openChannelIngressQueue`
-is available to every loaded plugin, including a path-loaded copy, but channel
-admission still requires origin `bundled` or a registry-recorded official npm
-install. A copy under `/axle/plugins-builtin` loaded through `plugins.load.paths`
-is origin `config` and is not the supported receive path
-(`docs/runbooks/channels.md`). The `patches/` directory
+bundled root is the supported path. The dated 2026.9.5 finding is that a copy
+loaded through `plugins.load.paths` is origin `config` and the channel connects
+and then exits (`docs/runbooks/channels.md`). Whether that refusal still holds
+on 2026.10.35 is unverified here. The `patches/` directory
 records why each legacy dist patch is off (see `patches/README.md`).
 
 ## Node major

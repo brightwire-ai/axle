@@ -1,6 +1,6 @@
 # RAG platform PRD: tenant document memory, connectors and retrieval quality
 
-- **Status:** Accepted v0.2, 2026-09-27.
+- **Status:** v0.2, 2026-09-27. The body records that the recommendations were accepted that day.
 
 > Current acceptance: [October 1 fleet and connector audit](../status/2026-10-01-rag-platform.md).
 > The dated implementation and pending lists below are historical; use the latest audit for live state.
