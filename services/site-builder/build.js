@@ -18,10 +18,10 @@
 //      BRAND_BUCKET/BRAND_OBJECT (optional brand.json), FORCE_BUILD, WORK_DIR (/work), KIT_DIR (/app/kit),
 //      GCS_ACCESS_TOKEN (tests only), SITE_LOCAL_SOURCE / SITE_LOCAL_OUT (local mode: no GCS at all),
 //      SITE_BUILD_NOW (ISO clock override for tests: scheduling, builtAt, kit date filter),
+//      SITE_MDX_POLICY (off|audit|require; default audit: log disallowed MDX constructs, do not fail the build),
 //      SITE_PUBLISH_MARKER (object written last by content CI; generation is the cheap change signal),
 //      SITE_WATCH_SECONDS / SITE_DEBOUNCE_SECONDS / SITE_FULL_CHECK_SECONDS (watch loop; unset or 0 runs once),
 //      SITE_BUILD_LOCK (off skips the bucket lock), SITE_BUILD_LOCK_SECONDS (steal a stale lock after this),
-//      SITE_MDX_POLICY (off|audit|require; default audit: log disallowed MDX constructs, do not fail the build),
 //      AZURE_BLOB_ENDPOINT (Blob endpoint template with {account}; default https://{account}.blob.core.windows.net).
 // Manifest (WR02): source {sha, ref, publishedAt} from <sourcePrefix>.source.json, nextScheduledAt (earliest future
 // pubDate/issueDate; the full check rebuilds once it passes even when sourceHash is unchanged), publishGeneration

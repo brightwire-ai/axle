@@ -14,8 +14,8 @@
 //      SITE_TITLE, SITE_URL, SITE_VISIBILITY (private|public), BRAND_BUCKET/BRAND_OBJECT (optional
 //      brand.json for colours/title), FORCE_BUILD (true rebuilds even when the source is unchanged),
 //      BUILDER_IMAGE (chart pin; folded into source hash so image rolls rebuild — F3),
-//      WORK_DIR (/work), SITE_DIR (/app/site), GCS_ACCESS_TOKEN (tests only),
 //      DOCS_MDX_POLICY (off|audit|require; default audit: log disallowed MDX constructs, do not fail the build),
+//      WORK_DIR (/work), SITE_DIR (/app/site), GCS_ACCESS_TOKEN (tests only),
 //      AZURE_BLOB_ENDPOINT (Blob endpoint template with {account}; default https://{account}.blob.core.windows.net).
 const fs = require('node:fs');
 const path = require('node:path');
