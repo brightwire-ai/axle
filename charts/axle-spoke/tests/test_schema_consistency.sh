@@ -55,6 +55,20 @@ for bad in ({"profile": "gold"}, {"tenant": {"hostname": "x", "slug": "Bad"}}, {
         jsonschema.validate(s, fleet); raise SystemExit(f"fleet schema accepted {bad}")
     except jsonschema.ValidationError:
         pass
+spoke_timeout = json.loads(json.dumps(merged))
+spoke_timeout["pulse"] = {"enabled": True, "profile": "spoke", "config": {"sessionIdleSeconds": 3600}}
+try:
+    jsonschema.validate(spoke_timeout, chart)
+    raise SystemExit("chart schema accepted spoke sessionIdleSeconds")
+except jsonschema.ValidationError:
+    pass
+hub_timeout = json.loads(json.dumps(merged))
+hub_timeout["pulse"] = {
+    "enabled": True,
+    "profile": "hub",
+    "config": {"sessionIdleSeconds": 3600, "sessionMaxSeconds": 14400},
+}
+jsonschema.validate(hub_timeout, chart)
 print("sample fleet values validate; negatives rejected")
 PY
 else

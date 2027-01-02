@@ -294,13 +294,13 @@
           "type": "integer",
           "minimum": 300,
           "maximum": 86400,
-          "description": "Hub Pulse session idle timeout in seconds (aligned with Keycloak ssoSessionIdleTimeout; default 43200 = 12h). Spoke profiles reject this field."
+          "description": "Hub Pulse session idle timeout in seconds (aligned with Keycloak ssoSessionIdleTimeout; default 43200 = 12h). Allowed only when pulse.profile is hub. Helm render and Pulse startup reject sessionMaxSeconds < sessionIdleSeconds; JSON Schema checks the range only."
         },
         "sessionMaxSeconds": {
           "type": "integer",
           "minimum": 300,
           "maximum": 86400,
-          "description": "Hub Pulse absolute session max lifespan in seconds (must be >= sessionIdleSeconds, aligned with Keycloak ssoSessionMaxLifespan; default 86400 = 24h). Spoke profiles reject this field."
+          "description": "Hub Pulse absolute session max lifespan in seconds (aligned with Keycloak ssoSessionMaxLifespan; default 86400 = 24h). Allowed only when pulse.profile is hub. Helm render and Pulse startup reject sessionMaxSeconds < sessionIdleSeconds; JSON Schema checks the range only."
         },
         "featureFlags": {
           "type": "object",
@@ -2752,7 +2752,27 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "profile": { "const": "hub" } },
+            "required": ["profile"]
+          },
+          "else": {
+            "properties": {
+              "config": {
+                "not": {
+                  "anyOf": [
+                    { "required": ["sessionIdleSeconds"] },
+                    { "required": ["sessionMaxSeconds"] }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "slug": {
       "$ref": "#/$defs/slug",
