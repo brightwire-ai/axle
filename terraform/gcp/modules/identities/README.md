@@ -2,6 +2,18 @@
 
 Creates Google service accounts, Workload Identity bindings, and scoped IAM grants for the Axle control plane, tenants, runners, and CI pipelines (enforcing ADR-001 least-privilege guardrails at plan time).
 
+## Per-tenant content publishers (opt-in)
+
+`content_publisher_isolation` (default `shared`) can split the shared `content-publisher@` account into one
+`cp-<slug>@` per tenant, federated only to `<owner>/<slug>-content` and granted only on that tenant's dashboards
+and docs buckets, plus `docs-publisher@` for `content_publisher_extra_repositories` and
+`content_publisher_extra_buckets`. `dual` runs both layouts side by side while repositories move; `per_tenant`
+removes the shared account's bindings and keeps the account itself. GCP installation roots live outside this
+repository: declare the same variable on the root (default `shared`) and pass it to this module. Outputs
+`content_publisher_tenant_emails` and `content_docs_publisher_email` list the new accounts. Migration, rollback
+and repository settings:
+[`docs/runbooks/content-publisher-identities.md`](../../../../docs/runbooks/content-publisher-identities.md).
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
@@ -72,7 +84,9 @@ Creates Google service accounts, Workload Identity bindings, and scoped IAM gran
 | [google_secret_manager_secret_iam_member.terraform_runner_secrets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/secret_manager_secret_iam_member) | resource |
 | [google_service_account.argocd_registry_refresher](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
 | [google_service_account.cloud_build](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
+| [google_service_account.content_docs_publisher](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
 | [google_service_account.content_publisher](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
+| [google_service_account.content_publisher_tenant](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
 | [google_service_account.control_api](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
 | [google_service_account.delegation](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
 | [google_service_account.external_secrets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
@@ -90,15 +104,19 @@ Creates Google service accounts, Workload Identity bindings, and scoped IAM gran
 | [google_service_account.terraform_plan](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account) | resource |
 | [google_service_account_iam_member.cloud_build_uses_terraform](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_service_account_iam_member.delegation_token_creator](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
+| [google_service_account_iam_member.github_content_docs_publisher](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_service_account_iam_member.github_content_publisher](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_service_account_iam_member.github_content_publisher_extra](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
+| [google_service_account_iam_member.github_content_publisher_tenant](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_service_account_iam_member.github_image_publisher](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_service_account_iam_member.github_terraform_plan](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_service_account_iam_member.github_terraform_runner](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_service_account_iam_member.terraform_impersonators](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
 | [google_service_account_iam_member.workload_identity](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/service_account_iam_member) | resource |
+| [google_storage_bucket_iam_member.content_docs_publisher_buckets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket_iam_member) | resource |
 | [google_storage_bucket_iam_member.content_publisher_buckets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket_iam_member) | resource |
 | [google_storage_bucket_iam_member.content_publisher_extra_buckets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket_iam_member) | resource |
+| [google_storage_bucket_iam_member.content_publisher_tenant_buckets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket_iam_member) | resource |
 | [google_storage_bucket_iam_member.control_api_tenant_website_objects](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket_iam_member) | resource |
 | [google_storage_bucket_iam_member.hub_chat_backup_buckets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket_iam_member) | resource |
 | [google_storage_bucket_iam_member.hub_gateway_buckets](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/storage_bucket_iam_member) | resource |
@@ -120,6 +138,7 @@ Creates Google service accounts, Workload Identity bindings, and scoped IAM gran
 | attestation\_note\_name | Container Analysis note name the attestor uses (gke module). Null skips the grant. | `string` | `null` | no |
 | content\_publisher\_extra\_buckets | Buckets beyond the tenant dashboards/docs buckets that content-publisher@ may write (objectAdmin): the hub docs bucket for the product wiki. | `list(string)` | `[]` | no |
 | content\_publisher\_extra\_repositories | Additional <owner>/<repo> repositories (beyond <slug>-content) whose GitHub Actions may federate into content-publisher@: the product-wiki repo (axle-docs) publishes wiki/** into documents/product-wiki/ of the listed buckets. Names without the owner prefix (the owner is github\_repository\_owner). | `list(string)` | `[]` | no |
+| content\_publisher\_isolation | Content publisher identity layout (docs/runbooks/content-publisher-identities.md): shared (default) keeps the single content-publisher@ account; dual adds one cp-<slug>@ per tenant and docs-publisher@ for the extra repositories/buckets beside it; per\_tenant keeps those and removes every binding of the shared account. Changing it is an apply by the installation owner. | `string` | `"shared"` | no |
 | control\_api\_billing\_export\_datasets | Opt-in BigQuery billing export datasets for read-only cloud cost reporting (GET /api/fleet/cloud-cost). Each entry grants control-api@ dataset-scoped roles/bigquery.dataViewer, and any non-empty list grants roles/bigquery.jobUser on var.project\_id. Empty list grants nothing. | ```list(object({ project_id = string dataset_id = string }))``` | `[]` | no |
 | control\_api\_power\_reader\_enabled | Opt-in read-only grant for control-api (GET /api/fleet/cloud-power). When true, creates a custom role (axleControlApiPowerReader) granting only get/list on Cloud SQL instances, Compute Engine instances, and GKE clusters. Default false. No update, stop, start, patch, restart, or delete. | `bool` | `false` | no |
 | delegation\_accounts | Per-tenant delegation service accounts, MCP server name => tenant slugs. Each pair creates <server>-<slug>@ (no key) and grants mcp-<server>@ roles/iam.serviceAccountTokenCreator on it; the e-mail is that tenant's int--<server>--<slug>--DWD\_GSA\_EMAIL. Every server must be in mcp\_servers and every slug in tenant\_slugs. | `map(list(string))` | `{}` | no |
@@ -156,7 +175,9 @@ Creates Google service accounts, Workload Identity bindings, and scoped IAM gran
 | ---- | ----------- |
 | argocd\_registry\_refresher\_email | Argo CD registry refresher GSA email. |
 | cloud\_build\_email | Cloud Build GSA email. |
+| content\_docs\_publisher\_email | docs-publisher@ email (hub and docs repositories in content\_publisher\_extra\_repositories); null unless content\_publisher\_isolation is dual or per\_tenant and extra repositories or buckets are set. |
 | content\_publisher\_email | Tenant content publisher GSA email (GitHub Actions of <owner>/<slug>-content via WIF); null when github\_repository\_owner is unset. |
+| content\_publisher\_tenant\_emails | Tenant slug -> cp-<slug>@ email (the identity <owner>/<slug>-content publishes with once content\_publisher\_isolation is dual or per\_tenant); empty in shared mode. |
 | control\_api\_email | Control API GSA email. |
 | custom\_role\_ids | Custom role IDs created. |
 | delegation\_account\_emails | Map "<server>/<slug>" => delegation account e-mail (the tenant's int--<server>--<slug>--DWD\_GSA\_EMAIL value). |

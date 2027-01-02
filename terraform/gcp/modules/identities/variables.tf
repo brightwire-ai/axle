@@ -194,6 +194,17 @@ variable "github_repository_owner" {
   default     = null
 }
 
+variable "content_publisher_isolation" {
+  description = "Content publisher identity layout (docs/runbooks/content-publisher-identities.md): shared (default) keeps the single content-publisher@ account; dual adds one cp-<slug>@ per tenant and docs-publisher@ for the extra repositories/buckets beside it; per_tenant keeps those and removes every binding of the shared account. Changing it is an apply by the installation owner."
+  type        = string
+  default     = "shared"
+
+  validation {
+    condition     = contains(["shared", "dual", "per_tenant"], var.content_publisher_isolation)
+    error_message = "content_publisher_isolation must be shared, dual or per_tenant."
+  }
+}
+
 variable "content_publisher_extra_repositories" {
   description = "Additional <owner>/<repo> repositories (beyond <slug>-content) whose GitHub Actions may federate into content-publisher@: the product-wiki repo (axle-docs) publishes wiki/** into documents/product-wiki/ of the listed buckets. Names without the owner prefix (the owner is github_repository_owner)."
   type        = list(string)

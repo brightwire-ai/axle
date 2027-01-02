@@ -219,6 +219,8 @@ repo's publish workflow signs in with `azure/login` from the repository variable
 `AZURE_CONTENT_PUBLISHER_CLIENT_ID` (`identity_client_ids["content-publisher"]`), `AZURE_TENANT_ID` and
 `AZURE_SUBSCRIPTION_ID`; the Control API writes them at site opt-in when the hub chart carries
 `cloud.azure.clientIds.contentPublisher` and `cloud.azure.subscriptionId`, otherwise a repo admin sets them.
+Per-tenant publisher identities (opt-in, `content_publisher_isolation`) are described in
+[`content-publisher-identities.md`](content-publisher-identities.md).
 
 An existing customer's apps are imported into that customer's env with `import` blocks
 (`module.entra.azuread_application.app["<key>"]` and the matching service principal), never recreated.

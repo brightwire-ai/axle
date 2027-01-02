@@ -92,6 +92,21 @@ output "github_federated_subjects" {
   value       = module.identities.github_subjects
 }
 
+output "content_publisher_client_ids" {
+  description = "Tenant slug -> client id of id-<prefix>-cp-<slug>, plus hub -> id-<prefix>-docs-publisher when content_publisher_isolation is dual or per_tenant (repository variable AZURE_CONTENT_PUBLISHER_CLIENT_ID of each content repository); empty in shared mode."
+  value       = module.identities.content_publisher_client_ids
+}
+
+output "content_publisher_principal_ids" {
+  description = "Tenant slug (and hub) -> principal id of the per-tenant content publisher identities; empty in shared mode."
+  value       = module.identities.content_publisher_principal_ids
+}
+
+output "content_publisher_tenant_subjects" {
+  description = "Federated credential key (cp-<slug>/<repo> or docs-publisher/<repo>) -> subject of the per-tenant content publisher credentials; empty in shared mode."
+  value       = module.identities.content_publisher_tenant_subjects
+}
+
 # --- Secrets --------------------------------------------------------------------
 
 output "platform_key_vault_name" {

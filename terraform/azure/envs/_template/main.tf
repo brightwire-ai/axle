@@ -576,6 +576,7 @@ module "identities" {
   image_publisher_workflows      = var.image_publisher_workflows
   terraform_runner_workflows     = var.terraform_runner_workflows
   content_publisher_repositories = var.content_publisher_repositories
+  content_publisher_isolation    = var.content_publisher_isolation
   terraform_state_container_id   = var.terraform_state_container_id
 
   fleet_repository = var.fleet_repository

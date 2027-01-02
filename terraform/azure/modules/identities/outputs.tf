@@ -34,6 +34,30 @@ output "github_subjects" {
   value       = { for k, c in local.github_credentials : k => c.subject }
 }
 
+output "content_publisher_client_ids" {
+  description = "Tenant slug -> client id of id-<prefix>-cp-<slug>, plus hub -> id-<prefix>-docs-publisher when it exists (repository variable AZURE_CONTENT_PUBLISHER_CLIENT_ID of each content repository once content_publisher_isolation is dual or per_tenant); empty in shared mode."
+  value = merge(
+    { for slug, i in azurerm_user_assigned_identity.content_publisher_tenant : slug => i.client_id },
+    { for i in azurerm_user_assigned_identity.content_docs_publisher : "hub" => i.client_id },
+  )
+}
+
+output "content_publisher_principal_ids" {
+  description = "Tenant slug (and hub) -> principal id of the per-tenant content publisher identities; empty in shared mode."
+  value = merge(
+    { for slug, i in azurerm_user_assigned_identity.content_publisher_tenant : slug => i.principal_id },
+    { for i in azurerm_user_assigned_identity.content_docs_publisher : "hub" => i.principal_id },
+  )
+}
+
+output "content_publisher_tenant_subjects" {
+  description = "Federated credential key (cp-<slug>/<repo> or docs-publisher/<repo>) -> subject of the per-tenant content publisher credentials; empty in shared mode."
+  value = merge(
+    { for k, c in local.content_publisher_tenant_credentials : k => c.subject },
+    { for k, c in local.content_docs_publisher_credentials : k => c.subject },
+  )
+}
+
 output "content_publisher_scopes" {
   description = "<slug>/<purpose> (and hub/<purpose>) -> container id content-publisher writes (empty without GitHub identities)."
   value       = local.content_publisher_blob_grants

@@ -403,6 +403,11 @@ run "standard_profile" {
   }
 
   assert {
+    condition     = length(output.content_publisher_client_ids) == 0 && length(module.identities.content_publisher_client_ids) == 0
+    error_message = "content_publisher_isolation defaults to shared: no per-tenant publisher client ids."
+  }
+
+  assert {
     condition     = toset(keys(module.identities.content_publisher_scopes)) == toset(["example-tenant/dashboards", "example-tenant/docs", "second/dashboards", "second/docs", "hub/dashboards", "hub/docs"])
     error_message = "content-publisher writes exactly the tenant dashboards/docs containers and the hub's."
   }
@@ -2158,4 +2163,27 @@ run "cost_profile_small_on_ci_ephemeral_is_rejected" {
   }
 
   expect_failures = [var.cost_profile]
+}
+
+run "content_publisher_isolation_dual_is_passed_through" {
+  command = plan
+
+  variables {
+    content_publisher_isolation = "dual"
+  }
+
+  assert {
+    condition     = contains(keys(output.identity_client_ids), "content-publisher") && toset(keys(output.content_publisher_client_ids)) == toset(["example-tenant", "second", "hub"])
+    error_message = "dual: the root passes content_publisher_isolation through; shared content-publisher stays and per-tenant client ids appear."
+  }
+}
+
+run "content_publisher_isolation_rejects_unknown_mode" {
+  command = plan
+
+  variables {
+    content_publisher_isolation = "split"
+  }
+
+  expect_failures = [var.content_publisher_isolation]
 }

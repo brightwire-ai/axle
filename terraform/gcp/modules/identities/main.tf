@@ -1006,6 +1006,27 @@ locals {
   }
 }
 
+# Per-tenant publisher identities (docs/runbooks/content-publisher-identities.md). content_publisher_isolation:
+#   shared     (default) only the shared content-publisher@ account, exactly as before.
+#   dual       adds cp-<slug>@ per tenant and docs-publisher@ for the extra repositories/buckets, beside the shared
+#              account, so each content repository can move to its own identity without a publishing outage.
+#   per_tenant keeps the per-tenant identities and removes every binding of the shared account (the account itself
+#              stays, so a rollback to dual restores its bindings without recreating it).
+locals {
+  content_publisher_shared_bound = var.github_repository_owner != null && var.content_publisher_isolation != "per_tenant"
+  content_publisher_split        = var.github_repository_owner != null && var.content_publisher_isolation != "shared"
+  content_publisher_tenant_slugs = local.content_publisher_split ? toset(var.tenant_slugs) : toset([])
+  content_publisher_tenant_bucket_grants = local.content_publisher_split ? {
+    for key, bucket in local.content_publisher_bucket_grants : key => {
+      slug   = split("/", key)[0]
+      bucket = bucket
+    }
+  } : {}
+  content_docs_publisher_enabled = local.content_publisher_split && (
+    length(var.content_publisher_extra_repositories) > 0 || length(var.content_publisher_extra_buckets) > 0
+  )
+}
+
 resource "google_service_account" "content_publisher" {
   count = var.github_repository_owner == null ? 0 : 1
 
@@ -1016,7 +1037,7 @@ resource "google_service_account" "content_publisher" {
 }
 
 resource "google_service_account_iam_member" "github_content_publisher" {
-  for_each = var.github_repository_owner == null ? toset([]) : toset(var.tenant_slugs)
+  for_each = local.content_publisher_shared_bound ? toset(var.tenant_slugs) : toset([])
 
   service_account_id = google_service_account.content_publisher[0].name
   role               = "roles/iam.workloadIdentityUser"
@@ -1024,7 +1045,7 @@ resource "google_service_account_iam_member" "github_content_publisher" {
 }
 
 resource "google_storage_bucket_iam_member" "content_publisher_buckets" {
-  for_each = local.content_publisher_bucket_grants
+  for_each = local.content_publisher_shared_bound ? local.content_publisher_bucket_grants : {}
 
   bucket = each.value
   role   = "roles/storage.objectAdmin"
@@ -1035,7 +1056,7 @@ resource "google_storage_bucket_iam_member" "content_publisher_buckets" {
 # publish wiki/** into documents/product-wiki/ of the Brightwire (internal tenant) docs bucket and the
 # hub docs bucket with the same identity and the same per-repository binding shape.
 resource "google_service_account_iam_member" "github_content_publisher_extra" {
-  for_each = var.github_repository_owner == null ? toset([]) : toset(var.content_publisher_extra_repositories)
+  for_each = local.content_publisher_shared_bound ? toset(var.content_publisher_extra_repositories) : toset([])
 
   service_account_id = google_service_account.content_publisher[0].name
   role               = "roles/iam.workloadIdentityUser"
@@ -1043,11 +1064,72 @@ resource "google_service_account_iam_member" "github_content_publisher_extra" {
 }
 
 resource "google_storage_bucket_iam_member" "content_publisher_extra_buckets" {
-  for_each = var.github_repository_owner == null ? toset([]) : toset(var.content_publisher_extra_buckets)
+  for_each = local.content_publisher_shared_bound ? toset(var.content_publisher_extra_buckets) : toset([])
 
   bucket = each.value
   role   = "roles/storage.objectAdmin"
   member = google_service_account.content_publisher[0].member
+}
+
+# Per-tenant content publishers: cp-<slug>@ is federated only to <owner>/<slug>-content and holds objectAdmin
+# only on that tenant's dashboards and docs buckets.
+resource "google_service_account" "content_publisher_tenant" {
+  for_each = local.content_publisher_tenant_slugs
+
+  project      = var.project_id
+  account_id   = "cp-${each.value}"
+  display_name = "Axle content publisher (${each.value})"
+  description  = "GitHub Actions of <owner>/${each.value}-content (Workload Identity Federation). Object admin on that tenant's dashboards and docs buckets only; no project-level roles."
+
+  lifecycle {
+    precondition {
+      condition     = can(regex("[a-z0-9]$", each.value))
+      error_message = "Per-tenant publisher account ids are cp-<slug>; the slug must not end with a hyphen."
+    }
+  }
+}
+
+resource "google_service_account_iam_member" "github_content_publisher_tenant" {
+  for_each = local.content_publisher_tenant_slugs
+
+  service_account_id = google_service_account.content_publisher_tenant[each.value].name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/attribute.repository/${var.github_repository_owner}/${each.value}-content"
+}
+
+resource "google_storage_bucket_iam_member" "content_publisher_tenant_buckets" {
+  for_each = local.content_publisher_tenant_bucket_grants
+
+  bucket = each.value.bucket
+  role   = "roles/storage.objectAdmin"
+  member = google_service_account.content_publisher_tenant[each.value.slug].member
+}
+
+# Hub and docs repositories (content_publisher_extra_repositories) publish with docs-publisher@, which holds
+# objectAdmin only on content_publisher_extra_buckets.
+resource "google_service_account" "content_docs_publisher" {
+  count = local.content_docs_publisher_enabled ? 1 : 0
+
+  project      = var.project_id
+  account_id   = "docs-publisher"
+  display_name = "Axle hub and docs content publisher"
+  description  = "GitHub Actions of the repositories in content_publisher_extra_repositories (Workload Identity Federation). Object admin on content_publisher_extra_buckets only; no project-level roles."
+}
+
+resource "google_service_account_iam_member" "github_content_docs_publisher" {
+  for_each = local.content_docs_publisher_enabled ? toset(var.content_publisher_extra_repositories) : toset([])
+
+  service_account_id = google_service_account.content_docs_publisher[0].name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/attribute.repository/${var.github_repository_owner}/${each.value}"
+}
+
+resource "google_storage_bucket_iam_member" "content_docs_publisher_buckets" {
+  for_each = local.content_docs_publisher_enabled ? toset(var.content_publisher_extra_buckets) : toset([])
+
+  bucket = each.value
+  role   = "roles/storage.objectAdmin"
+  member = google_service_account.content_docs_publisher[0].member
 }
 
 # ---------------------------------------------------------------------------

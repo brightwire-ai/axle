@@ -70,7 +70,11 @@ names every missing output or identity binding it needs.
 | `foundry_api_key_secret_name` | `hub/values.yaml` `platformSecrets` adds `FOUNDRY_API_KEY` to Secret `llm-proxy-keys` when a deployment uses the Key Vault fallback |
 
 Every other output is known and ignored (operator outputs such as `get_credentials_command`, `dns_name_servers`,
-`entra_admin_consent_urls`, `m365_post_consent_inputs`); the install workflow reads some of them itself.
+`entra_admin_consent_urls`, `m365_post_consent_inputs`, `github_federated_subjects`,
+`content_publisher_client_ids`, `content_publisher_principal_ids`, `content_publisher_tenant_subjects`); the
+install workflow reads some of them itself. Per-tenant publisher client ids stay an operator step
+(`docs/runbooks/content-publisher-identities.md`); the generator still writes hub
+`cloud.azure.clientIds.contentPublisher` from `identity_client_ids["content-publisher"]`.
 
 ### `install.yaml` (answers, `schemas/fleet-install-answers.v1.json`)
 

@@ -92,6 +92,16 @@ output "content_publisher_email" {
   value       = var.github_repository_owner == null ? null : google_service_account.content_publisher[0].email
 }
 
+output "content_publisher_tenant_emails" {
+  description = "Tenant slug -> cp-<slug>@ email (the identity <owner>/<slug>-content publishes with once content_publisher_isolation is dual or per_tenant); empty in shared mode."
+  value       = { for slug, sa in google_service_account.content_publisher_tenant : slug => sa.email }
+}
+
+output "content_docs_publisher_email" {
+  description = "docs-publisher@ email (hub and docs repositories in content_publisher_extra_repositories); null unless content_publisher_isolation is dual or per_tenant and extra repositories or buckets are set."
+  value       = length(google_service_account.content_docs_publisher) == 0 ? null : google_service_account.content_docs_publisher[0].email
+}
+
 output "image_publisher_email" {
   description = "image-publisher@ email (repository variable AXLE_PUBLISHER_SA), null while disabled."
   value       = length(google_service_account.image_publisher) == 0 ? null : google_service_account.image_publisher[0].email
