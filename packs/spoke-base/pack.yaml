@@ -554,7 +554,7 @@ skills:
     owner: axle-platform
     description: Escalate to main before a support request. Main triages, searches open requests, and files one only when the platform must act. Anyone else files only if main is unavailable or the outage is red, and sets owner to main. Not for project status or a fix main can make.
     verification: fixtures/hub-ticket.eval.yaml
-    origin: "new (Casey 2026-10-26: one escalation path for every seat)"
+    origin: "new (the hub admin 2026-10-26: one escalation path for every seat)"
   - name: spoke-fleet-comms
     owner: axle-platform
     description: Spoke to hub communication in Axle; Control API request kinds and payloads, hub posts answered in-thread, spoke-to-spoke never. Who files a support request is hub-ticket. When blockerLoop.enabled is true, blockers follow blocker-playbook.
