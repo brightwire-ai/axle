@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   user: null as null | { id: string; roles: string[] },
   admin: false,
   humanToken: null as string | null,
+  humanState: 'none' as 'active' | 'reauth' | 'retry' | 'none',
   loads: [] as Record<string, unknown>[],
   modules: [] as string[],
   serviceUrls: {} as Record<string, string>,
@@ -37,9 +38,14 @@ vi.mock('@/lib/hub/human-token', () => ({
   hubCaller: async () => ({
     viewer: true,
     admin: state.admin,
-    humanState: state.humanToken ? 'active' : 'none',
+    humanState: state.humanState,
     humanToken: state.humanToken,
   }),
+  hubReadOptions: async () => {
+    if (state.humanToken) return { humanToken: state.humanToken };
+    if (state.admin && state.humanState === 'reauth') return { allowServiceFallback: false };
+    return {};
+  },
 }));
 vi.mock('@/lib/hub/today', async (orig) => {
   const real = await orig<typeof import('@/lib/hub/today')>();
@@ -85,6 +91,7 @@ afterEach(() => {
   state.user = null;
   state.admin = false;
   state.humanToken = null;
+  state.humanState = 'none';
   state.loads = [];
   state.modules = [];
   state.serviceUrls = {};
@@ -107,10 +114,12 @@ describe('/ on the hub', () => {
     state.user = { id: 'c', roles: ['pulse-admin'] };
     state.admin = true;
     state.humanToken = 'eyJ.human';
+    state.humanState = 'active';
     await render();
     state.user = { id: 'v', roles: ['pulse-viewer'] };
     state.admin = false;
     state.humanToken = null;
+    state.humanState = 'none';
     await render();
     expect(state.loads).toEqual([{ humanToken: 'eyJ.human', admin: true }, { admin: false }]);
   });
@@ -127,6 +136,15 @@ describe('/ on the hub', () => {
     expect(html).toContain('data-tile="spend"');
     expect(html).not.toContain('data-tile="waiting"');
     expect(html).not.toContain('data-tile="projects"');
+  });
+
+  it('redirects an admin whose hub sign-in expired and does not load Today', async () => {
+    state.user = { id: 'c', roles: ['pulse-admin'] };
+    state.admin = true;
+    state.humanToken = null;
+    state.humanState = 'reauth';
+    await expect(render()).rejects.toThrow('REDIRECT /auth/signin?callbackUrl=%2F');
+    expect(state.loads).toEqual([]);
   });
 
   it('needs a viewer role and a sign-in', async () => {

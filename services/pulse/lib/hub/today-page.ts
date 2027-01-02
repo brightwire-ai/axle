@@ -1,6 +1,6 @@
 import 'server-only';
 import { getConfig } from '@/lib/config';
-import { hubCaller } from '@/lib/hub/human-token';
+import { hubCaller, hubReadOptions } from '@/lib/hub/human-token';
 import { loadToday } from '@/lib/hub/today';
 import type { TodayModel } from '@/lib/hub/today-model';
 
@@ -10,10 +10,11 @@ export async function loadTodayPageModel(): Promise<{
   enabledModules?: string[];
 }> {
   const caller = await hubCaller();
+  const read = await hubReadOptions();
   const { modules } = getConfig();
   const enabledModules = modules.length > 0 ? modules : undefined;
   const model = await loadToday({
-    ...(caller.humanToken ? { humanToken: caller.humanToken } : {}),
+    ...read,
     admin: caller.admin,
     ...(enabledModules ? { enabledModules } : {}),
   });

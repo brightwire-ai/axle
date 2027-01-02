@@ -1,5 +1,6 @@
 import { TodayLive } from '@/components/hub/today-live';
-import { hubViewer, VIEWER_REQUIRED } from '@/lib/hub/gate';
+import { hubViewer, redirectExpiredHubSession, VIEWER_REQUIRED } from '@/lib/hub/gate';
+import { hubCaller } from '@/lib/hub/human-token';
 import { loadTodayPageModel } from '@/lib/hub/today-page';
 
 /**
@@ -8,6 +9,10 @@ import { loadTodayPageModel } from '@/lib/hub/today-page';
  */
 export async function HubToday() {
   if (!(await hubViewer('/'))) return <p role="alert">{VIEWER_REQUIRED}</p>;
+  const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession('/');
+  }
   const { model, enabledModules } = await loadTodayPageModel();
   return <TodayLive key={model.now} model={model} enabledModules={enabledModules} />;
 }
