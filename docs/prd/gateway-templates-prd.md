@@ -4,18 +4,20 @@
 |---|---|
 | Product | The standard agent roster and OpenClaw configuration of an Axle gateway: a hub template and a spoke template, the delegation tiers every persona follows, governed activation of specialist seats, and the rebuild of the hub from the template |
 | Status | draft v0.1 for review (reviewer seat; `docs/prd/**` is merge class A per `docs/plan/merge-classes-plan.md`); decisions on the Planka board "Gateway templates" |
-| Author | your-org-agent (Claude Fable 5.1), operator seat, from a read-only pass over `axle`, `your-org-fleet`, `agent-packs` at `origin/main` on 2026-09-24, the OpenClaw 2026.3 docs, and the legacy plans under Casey's documents |
-| Critic | Gabriela (reviewer seat, second model family) |
+| Author | your-org-agent (Claude Fable 5.1), operator seat, from a read-only pass over `axle`, `your-org-fleet`, `agent-packs` at `origin/main` on 2026-09-24, the OpenClaw 2026.3 docs, and the legacy plans under the owner's documents |
+| Critic | Reviewer seat (second model family) |
 | Plan | `docs/plan/gateway-templates-plan.md` (after P0) |
-| Date | 2026-09-24; EC-COS amendment 2026-11-04 (section 14); specialist scaling amendment 2026-12-04 (section 15) |
-| Ask (Casey, 2026-09-24) | "One chief of staff agent wired into Mattermost or Teams and everything else is delegated. Provide guidance to the chief of staff and all the agents on when to spawn a harnessed ephemeral agent and when to spawn multiple bare workers; there should be really no limit to the number of bare workers within reason. I'm fine with a hub ticket to create persistent specialist agents because it requires a gateway change; that decision could be part of the planning process. Archive the memory and start the hub gateway from scratch following the hub agent template; make it the template for Axle or other hub deployments, with all the OpenClaw config files written as well. You'll need something similar for brand new spokes." |
+| Date | 2026-09-24; chief-of-staff completion amendment 2026-11-04 (section 14); specialist scaling amendment 2026-12-04 (section 15) |
+| Ask (owner, 2026-09-24) | "One chief of staff agent wired into Mattermost or Teams and everything else is delegated. Provide guidance to the chief of staff and all the agents on when to spawn a harnessed ephemeral agent and when to spawn multiple bare workers; there should be really no limit to the number of bare workers within reason. I'm fine with a hub ticket to create persistent specialist agents because it requires a gateway change; that decision could be part of the planning process. Archive the memory and start the hub gateway from scratch following the hub agent template; make it the template for Axle or other hub deployments, with all the OpenClaw config files written as well. You'll need something similar for brand new spokes." |
 | Parent | ADR-009 (gateway agent shape); ADR-006 (operating model); `docs/prd/reviewer-seat-prd.md` D1, D3, D4, D6; `docs/prd/axle-platform-prd.md` 9.2, 11, 14.1 |
 | Companion | `docs/operations/fleet-operations-guide.md` section 2; `docs/runbooks/agent-memory.md` 5, 9; `docs/runbooks/pack-authoring.md`; `docs/plan/msteams-bots-plan.md`; `docs/plan/spoke-project-workflow-plan.md`; `docs/plan/hub-agent-capabilities-plan.md` |
-| Cost estimate | dev: ~350 USD LLM + ~6 runner hours + ~2 Casey hours · run: 0 USD/month added, bootstrap tokens per turn expected to fall (section 9) |
+| Cost estimate | dev: ~350 USD LLM + ~6 runner hours + ~2 human hours · run: 0 USD/month added, bootstrap tokens per turn expected to fall (section 9) |
+
+Historical decision records are marked; current canary decision: ADR-017.
 
 ---
 
-> **2026-11-04 amendment:** [Section 14](#14-ec-chief-of-staff-completion-and-gateway-conformance-ec-cos) adds the EC chief-of-staff review/recovery contract, current version/configuration evidence, gateway conformance gates and Casey decisions D1–D9. Earlier current-state tables retain their September date.
+> **2026-11-04 amendment:** [Section 14](#14-chief-of-staff-completion-and-gateway-conformance) adds the spoke chief-of-staff review/recovery contract, current version/configuration evidence, gateway conformance gates and owner decisions D1–D9. Earlier current-state tables retain their September date.
 
 ## Executive summary
 
@@ -175,14 +177,14 @@ plan_ok, with O1-O4 decided on the board before P2. Q8 (leaf model) blocks nothi
 
 | Phase | Content | Proves | Approver (ADR-006 (4)) |
 |---|---|---|---|
-| P0 | This PRD, ADR-009, the plan; decisions O1-O4 on the board | Design agreed | Reviewer seat reviews; Casey decides on the card |
-| P1 | agent-packs: schema fields (`skills`, `delegation.spawnTargets`), validator budgets (F6), `delegation-tiers` skill (F7). axle: `compose-config` rendering (F3, F4), profile sub-agent values (F5), `archive-personas` directive (F8), overlay contract change, chart and sidecar tests | Enforcement exists and is tested | Reviewer seat + CI; Casey merges core paths (sidecar, control-api) |
-| P2 | Hub pack 0.3.0 (F1), hub fleet values (F2), the hub rebuild (F9) | The hub runs from the template | Casey: `hub/**` human-review gate and the rebuild go-ahead on the card |
-| P3 | spoke-base 0.4.0 (F10) composed into the canary tenant pack; specialist-channel opt-in test on the canary; Brightwire marketing repair (F13) | The spoke template and the first department | Reviewer seat; pin-and-rollout merge class; canary soak |
-| P4 | Seat activation (F11): request kind, `prd-draft` seat plan, Diego's procedure, audit | A specialist is a ticket measured in minutes | Reviewer seat; Casey merges `policies/delegation.yaml` |
+| P0 | This PRD, ADR-009, the plan; decisions O1-O4 on the board | Design agreed | Reviewer seat reviews; hub admin decides on the card |
+| P1 | agent-packs: schema fields (`skills`, `delegation.spawnTargets`), validator budgets (F6), `delegation-tiers` skill (F7). axle: `compose-config` rendering (F3, F4), profile sub-agent values (F5), `archive-personas` directive (F8), overlay contract change, chart and sidecar tests | Enforcement exists and is tested | Reviewer seat + CI; hub admin merges core paths (sidecar, control-api) |
+| P2 | Hub pack 0.3.0 (F1), hub fleet values (F2), the hub rebuild (F9) | The hub runs from the template | Hub admin: `hub/**` human-review gate and the rebuild go-ahead on the card |
+| P3 | spoke-base 0.4.0 (F10) composed into the canary tenant pack; specialist-channel opt-in test on the canary; exemplar marketing department repair (F13) | The spoke template and the first department | Reviewer seat; pin-and-rollout merge class; canary soak |
+| P4 | Seat activation (F11): request kind, `prd-draft` seat plan, deployment seat's procedure, audit | A specialist is a ticket measured in minutes | Reviewer seat; hub admin merges `policies/delegation.yaml` |
 | P5 | Nightly harness review (F12); guide section 2 and runbooks updated; ADR-009 accepted | The loop runs | Reviewer seat |
 
-Verification per phase is the acceptance column of section 5. The canary soak is the roster's window (ADR-007).
+Verification per phase is the acceptance column of section 5. The canary soak is the roster's window (ADR-017).
 
 ## 9. Cost estimate
 
@@ -214,7 +216,7 @@ Verification per phase is the acceptance column of section 5. The canary soak is
 - `brightwire-ai/axle:docs/prd/reviewer-seat-prd.md` — D1-D7; `docs/prd/spoke-project-workflow-prd.md` — section 4 lessons; `docs/prd/axle-platform-prd.md` — 9.2, 11, out of scope
 - `brightwire-ai/axle:docs/plan/msteams-bots-plan.md` — single Teams app, legacy per-channel routing; `docs/plan/platform-improvement-backlog.md` — C8
 - `brightwire-ai/axle:docs/operations/fleet-operations-guide.md` section 2; `docs/runbooks/agent-memory.md` 5, 9.2, 9.3
-- `ADR-006` — operating model and 2026-09-24 amendment; `ADR-007` — the canary; `ADR-009` — this design
+- `ADR-006` — operating model and 2026-09-24 amendment; `ADR-007` — the canary (historical; superseded by ADR-017); `ADR-017` — current canary decision; `ADR-009` — this design
 - OpenClaw 2026.3 docs: `tools/subagents`, `tools/subagents/nesting`, `concepts/multi-agent`, `concepts/session-tool`, `channels/msteams`, `gateway/configuration-reference`
 - Anthropic engineering, "Effective context engineering for AI agents"; "How we built our multi-agent research system"; Princeton NLP, single-agent vs multi-agent (2026)
 
@@ -236,14 +238,14 @@ Verification per phase is the acceptance column of section 5. The canary soak is
 | P3 spoke template, canary, marketing repair | 2026-09-30 | agent-packs #139 #140 #141 #143 #144 #147; an earlier change #557; an earlier change #606 #607 #611 |
 | P4 seat activation | 2026-09-30 | an earlier change #581; agent-packs #150 #153 #155; an earlier change #633 #639 #647 #649 #650 |
 
-GT18 (canary end to end, request `3d2b7b7e`): 71 minutes from request to verified seats against the one-hour target.
+GT18 (canary end to end, request `<request-id>`): 71 minutes from request to verified seats against the one-hour target.
 Approval took two minutes; the gaps were the pack PR (llm runner tasks were off, then three runner passes copied the
-department skills instead of composing; the operator wrote #153), Diego's token minted before `releases:build`
+department skills instead of composing; the operator wrote #153), the deployment seat's token minted before `releases:build`
 (operator build; re-mint pending), `/applied` hub-only (fixed in #581), overlapping fleet PRs (skill now orders pin,
 then roster), and no persona filter for composed packs (open). P5 (GT19 nightly harness review, GT20 docs, GT21
 closeout) follows.
 
-## 14. EC chief-of-staff completion and gateway conformance (EC-COS)
+## 14. Chief-of-staff completion and gateway conformance
 
 | Field | Value |
 |---|---|

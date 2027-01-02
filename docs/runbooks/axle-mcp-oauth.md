@@ -183,7 +183,7 @@ client id must not be added to them. Audit of an exchanged call shows
 The claims that carry the person and the role, all read from the exchanged
 token: `iss` picks the realm (the hub realm is binding `hub`), `aud` must
 contain `control-api`, `sub` and a verified `email` name the person, and
-`groups` must contain `hub-admins` (or the legacy `operators`) for the
+`groups` must contain `hub-admins` for the
 `hub-admin` role (`controlApi.operator.groupRoles`). The edge copies that
 group onto its session principal so it can advertise `requests_preview`,
 `requests_approve`, `requests_reject`, `requests_close`, and `requests_applied` only for that person. The Control

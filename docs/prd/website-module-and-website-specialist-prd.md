@@ -8,8 +8,10 @@
 | Critic | reviewer persona on `docs/**` |
 | Parent | [spoke-project-workflow-prd.md](spoke-project-workflow-prd.md) (workflow boards, D8); [pulse-website-review-prd.md](pulse-website-review-prd.md) (dev review and production approval in Pulse); [workspace-agent-capabilities-prd.md](workspace-agent-capabilities-prd.md) (SharePoint and identity) |
 | Companion | `docs/runbooks/site-module.md` (the module as built); `docs/plan/runtime-specialists-plan.md` (the specialist registry, D1 to D15); agent-packs `spoke-base/skills/website-module` 1.4.1 (1.5.0 specified in P5), `runtime-specialists` 1.1.0 (1.2.0 specified in section 5.5), `workflow-board` 1.2.0, `board-conventions` 1.5.0; an earlier change (bound specialist channel, open) |
-| Hub card | `9000000000000001089` (Local agent orchestration, `seat:claude-code`) |
+| Hub card | `<hub-card-id>` (Local agent orchestration, `seat:claude-code`) |
 | Cost | dev: skill, template and docs edits are class a; the platform code this PRD depends on is in open axle pull requests (section 5.4); the identity passthrough (P10) is one control-api, sidecar and connector change. run: no new service. One website seat per spoke on the `plan` lane, metered by the existing specialist spend cap |
+
+Historical decision records are marked; current canary decision: ADR-017.
 
 Every spoke with the site module has one website specialist, one standing Website board in its own Planka, and one loop: a whole round of the person's feedback becomes one preview push, one wait for a verified build, one self-review at desktop and mobile width, and one dev link back to the person with a short change list. Main delegates website work straight to that seat, or the person talks to it on its bound channel. The seat is created from a shipped template, not from fields main must remember, and it is capable on day one: the skills, tools, memory, spawn rights and document access main itself has for the same sources. Production publish stays the spoke admin's decision and is not changed by this PRD.
 
@@ -206,7 +208,7 @@ person answers
 
 ## 7. Rollout and verification
 
-Order follows the `your-org-fleet:roster.yaml` canary and order: the roster canary is `tenant-a-energy` today (ADR-007), and becomes `fleet-canary` only when ADR-012's role-switch PR merges; then customer spokes. except that EC is the spoke with the pain and already carries the merged pack text, so EC is first for the pack pins once the canary pass is green on the same day.
+Order follows the `your-org-fleet:roster.yaml` canary and order (ADR-017); then customer spokes. The dated statement that the roster canary is `tenant-a-energy` today (ADR-007), and becomes `fleet-canary` only when ADR-012's role-switch PR merges, is historical; superseded by ADR-017. except that the affected customer spoke is the spoke with the pain and already carries the merged pack text, so the affected customer spoke is first for the pack pins once the canary pass is green on the same day.
 
 | Step | What | Who | Done when |
 |---|---|---|---|
