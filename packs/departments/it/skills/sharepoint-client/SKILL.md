@@ -3,7 +3,7 @@ name: sharepoint-client
 description: Read/write customer SharePoint via hub-served mcp-sharepoint (Microsoft Graph). Use when a spoke agent needs sites, drives, folders, or files in the tenant's existing SharePoint. Requires MCP server "sharepoint" wired; no Graph secrets in the spoke.
 metadata:
   owner: tomas-it
-  version: 2.2.0
+  version: 2.3.0
   verification: fixtures/sharepoint-client.eval.yaml
   origin: "seed spoke tier; triage KEEP"
 ---
@@ -57,6 +57,8 @@ Tenant C pilot (2026-07-22): wired + verified (R/W PASS 2026-08-18).
 | `sharepoint_discard_checkout` | `site_id`, `drive_id`, `item_id` | Discard only this operation's checkout and only when the write failed; then verify unlocked |
 | `sharepoint_search` | `site_id`, `query` | Site-scoped search |
 | `sharepoint_download_file` | `site_id`, `drive_id`, `item_id` | Small files only |
+| `sharepoint_download_version` | `site_id`, `drive_id`, `item_id`, `version_id` | Read-only historical version bytes; optional `expected_sha256` |
+| `sharepoint_word_review_preflight` | `site_id`, `drive_id`, `item_id`, `version_id` | Read-only review of current Word file against a pinned version |
 | `sharepoint_create_folder` | `site_id`, `drive_id`, `name` | optional `parent_item_id` |
 | `sharepoint_upload_file` | `site_id`, `drive_id`, `name` | `content_text` **or** `content_base64`; optional `parent_item_id`, `conflict` |
 | `sharepoint_delete_item` | `site_id`, `drive_id`, `item_id`, `confirm_name` | Moves the file or folder to the site **recycle bin** (a person restores it there for about 93 days); `confirm_name` must be its exact current name; never a permanent purge |
@@ -65,7 +67,7 @@ Tenant C pilot (2026-07-22): wired + verified (R/W PASS 2026-08-18).
 | `sharepoint_rename_item` | `site_id`, `drive_id`, `item_id`, `new_name` | In-place rename |
 | `sharepoint_get_doc` | `site_id`, `drive_id`, `item_id` | The **text** of a Word, PowerPoint, Excel or PDF file (download_file returns bytes you cannot read) |
 | `sharepoint_word_accept_tracked_changes` | `site_id`, `drive_id`, `item_id` | optional `name`; accepts tracked changes into a new sibling `.docx` (`conflict=fail`), leaves source unchanged and preserves untouched package parts |
-| `sharepoint_list_versions` / `sharepoint_restore_version` | `site_id`, `drive_id`, `item_id` | Version history; restore an earlier version |
+| `sharepoint_list_versions` / `sharepoint_restore_version` | `site_id`, `drive_id`, `item_id` | Version history; restore an earlier version. To read a version without restoring it, use `sharepoint_download_version` |
 | `sharepoint_excel_list_sheets` | `site_id`, `drive_id`, `item_id` | Worksheets of an `.xlsx` |
 | `sharepoint_excel_read_range` | + `sheet`, optional `address` (default used range), `formulas` | Cell values, capped (`truncated`) |
 | `sharepoint_excel_write_range` | + `sheet`, `address`, `values` | Rows of cells; `"=SUM(B2:B9)"` is a formula; shape must match the address |

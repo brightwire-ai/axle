@@ -938,6 +938,45 @@ export async function restoreItemVersion(
   );
 }
 
+/**
+ * Read-only download of one historical drive item version.
+ * Uses the same drive gate as listItemVersions. Returns bytes to the caller only;
+ * redirect targets and signed download URLs are never copied into errors.
+ */
+export async function downloadItemVersion(
+  creds: TenantCreds,
+  siteId: string,
+  driveId: string,
+  itemId: string,
+  versionId: string,
+  maxBytes: number,
+): Promise<DownloadResult> {
+  await gateDrive(creds, siteId, driveId);
+  const meta = await getItem(creds, siteId, driveId, itemId);
+  if (meta.folder) {
+    throw new SafetyError('Cannot download a folder version; use sharepoint_list_folder');
+  }
+  const id = assertVersionId(versionId);
+  const res = await graphFetch(
+    creds,
+    itemActionPath(driveId, itemId, `versions/${encodeURIComponent(id)}/content`),
+    { redirect: 'follow' },
+  );
+  if (!res.ok) {
+    await res.arrayBuffer().catch(() => undefined);
+    throw new Error(`Graph version download → HTTP ${res.status}`);
+  }
+
+  const contentType = res.headers.get('content-type') ?? 'application/octet-stream';
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > maxBytes) {
+    throw new SafetyError(
+      `Downloaded size ${buf.byteLength} exceeds MAX_DOWNLOAD_BYTES (${maxBytes})`,
+    );
+  }
+  return { buffer: buf, contentType, size: buf.byteLength };
+}
+
 /** Exclusive lock: others cannot edit until check-in or discard. Application permission can lock a file. */
 export async function checkoutItem(
   creds: TenantCreds,
