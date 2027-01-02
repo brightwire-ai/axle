@@ -94,6 +94,15 @@ function checkedField(value) {
   return { value, checked: true, stale: false, contextId: CHANNEL_SESSION };
 }
 
+function assertNeutralBlock(result) {
+  assert.ok(result && result.block === true, 'unverified reply is blocked');
+  assert.equal(result.blockReason, DEFAULT_NEUTRAL);
+  const serialized = JSON.stringify(result);
+  assert.equal(serialized.includes(SUPPLIER), false);
+  assert.equal(serialized.includes(PERCENTAGE), false);
+  assert.equal(serialized.includes(CANDIDATE), false);
+}
+
 describe('word request preflight hook', () => {
   beforeEach(() => {
     toolCap.resetAll();
@@ -112,18 +121,16 @@ describe('word request preflight hook', () => {
     assert.equal(save.params.preflight.fields.workReference.value, 'WR-0042 secret reference');
   });
 
-  it('unverified channel reply is replaced by the neutral instruction', () => {
+  it('unverified channel reply is blocked with the neutral instruction', () => {
     const h = handlerFor(enabledPolicy());
     const result = h.run(messageEvent(CANDIDATE), {
       sessionKey: CHANNEL_SESSION,
       agentId: 'main',
     });
-    assert.ok(result?.params, 'reply params rewritten');
-    assert.equal(result.params.message, DEFAULT_NEUTRAL);
+    assertNeutralBlock(result);
     for (const part of [SUPPLIER, PERCENTAGE, 'Halvern', '12', 'Draft']) {
-      assert.equal(String(result.params.message).includes(part), false);
+      assert.equal(String(result.blockReason).includes(part), false);
     }
-    assert.equal(JSON.stringify(result).includes(SUPPLIER), false);
   });
 
   it('directed mention in a channel still gets the neutral instruction', () => {
@@ -133,8 +140,7 @@ describe('word request preflight hook', () => {
       agentId: 'main',
       directedMention: true,
     });
-    assert.ok(result?.params);
-    assert.equal(result.params.message, DEFAULT_NEUTRAL);
+    assertNeutralBlock(result);
   });
 
   it('confirmed private request is delivered unchanged', () => {
@@ -156,14 +162,13 @@ describe('word request preflight hook', () => {
     assert.equal(String(result.blockReason || '').includes(CANDIDATE), false);
   });
 
-  it('unverified group reply is replaced by the neutral instruction', () => {
+  it('unverified group reply is blocked with the neutral instruction', () => {
     const h = handlerFor(enabledPolicy());
     const result = h.run(messageEvent(CANDIDATE), {
       sessionKey: GROUP_SESSION,
       agentId: 'main',
     });
-    assert.ok(result?.params);
-    assert.equal(result.params.message, DEFAULT_NEUTRAL);
+    assertNeutralBlock(result);
   });
 
   it('save missing work reference and reviewer is blocked with names only', () => {
@@ -320,13 +325,12 @@ describe('word request preflight hook', () => {
       sessionKey: CHANNEL_SESSION,
       agentId: 'main',
     });
-    assert.ok(result?.params);
-    assert.equal(result.params.message, DEFAULT_NEUTRAL);
-    assert.equal(String(result.params.message).includes('http'), false);
-    assert.equal(String(result.params.message).includes('example'), false);
+    assertNeutralBlock(result);
+    assert.equal(String(result.blockReason).includes('http'), false);
+    assert.equal(String(result.blockReason).includes('example'), false);
   });
 
-  it('channel delivery actions are rewritten or held', () => {
+  it('channel delivery actions are blocked or held', () => {
     const h = handlerFor(enabledPolicy());
     const actions = ['broadcast', 'sendAttachment', 'sendWithEffect', 'edit', 'upload-file'];
     for (const action of actions) {
@@ -337,23 +341,9 @@ describe('word request preflight hook', () => {
         },
         { sessionKey: CHANNEL_SESSION, agentId: 'main' },
       );
-      assert.ok(result, `${action} should be rewritten or held`);
-      if (result.block === true) {
-        assert.equal(String(result.blockReason || '').includes(SUPPLIER), false);
-        assert.equal(String(result.blockReason || '').includes(CANDIDATE), false);
-        continue;
-      }
-      assert.ok(result.params, `${action} rewrite returns params`);
-      const serialized = JSON.stringify(result.params);
-      assert.equal(serialized.includes(SUPPLIER), false);
-      assert.equal(serialized.includes(PERCENTAGE), false);
-      assert.equal(serialized.includes('Draft'), false);
-      assert.equal(
-        result.params.message === DEFAULT_NEUTRAL ||
-          result.params.text === DEFAULT_NEUTRAL ||
-          result.params.content === DEFAULT_NEUTRAL,
-        true,
-      );
+      assert.ok(result && result.block === true, `${action} should be blocked or held`);
+      assert.equal(String(result.blockReason || '').includes(SUPPLIER), false);
+      assert.equal(String(result.blockReason || '').includes(CANDIDATE), false);
     }
   });
 
@@ -379,7 +369,7 @@ describe('word request preflight hook', () => {
     assert.equal(h.run(event, { sessionKey: CHANNEL_SESSION, agentId: 'main' }), undefined);
   });
 
-  it('caption and presentation do not survive a channel rewrite', () => {
+  it('caption and presentation do not leave the blocked channel reply', () => {
     const h = handlerFor(enabledPolicy());
     const result = h.run(
       messageEvent(CANDIDATE, {
@@ -389,18 +379,11 @@ describe('word request preflight hook', () => {
       }),
       { sessionKey: CHANNEL_SESSION, agentId: 'main' },
     );
-    assert.ok(result?.params, 'reply params rewritten');
-    const serialized = JSON.stringify(result.params);
-    assert.equal(serialized.includes(SUPPLIER), false);
-    assert.equal(serialized.includes(PERCENTAGE), false);
-    assert.equal(serialized.includes(CANDIDATE), false);
-    assert.equal(Object.hasOwn(result.params, 'caption'), false);
-    assert.equal(Object.hasOwn(result.params, 'presentation'), false);
-    assert.equal(Object.hasOwn(result.params, 'interactive'), false);
-    assert.equal(result.params.message, DEFAULT_NEUTRAL);
+    assertNeutralBlock(result);
+    assert.equal(Object.hasOwn(result, 'params'), false);
   });
 
-  it('private session sending to a channel destination is rewritten', () => {
+  it('private session sending to a channel destination is blocked', () => {
     const h = handlerFor(enabledPolicy());
     const destinations = [
       { target: 'conversation:19:room@thread.tacv2' },
@@ -412,9 +395,7 @@ describe('word request preflight hook', () => {
         sessionKey: DIRECT_SESSION,
         agentId: 'main',
       });
-      assert.ok(result?.params, `destination ${JSON.stringify(dest)} rewritten`);
-      assert.equal(result.params.message, DEFAULT_NEUTRAL);
-      assert.equal(JSON.stringify(result.params).includes(SUPPLIER), false);
+      assertNeutralBlock(result);
     }
   });
 
@@ -429,8 +410,7 @@ describe('word request preflight hook', () => {
       sessionKey: CHANNEL_SESSION,
       agentId: 'main',
     });
-    assert.ok(result?.params, 'string enabled still rewrites');
-    assert.equal(result.params.message, DEFAULT_NEUTRAL);
+    assertNeutralBlock(result);
   });
 
   it('enabled policy with no known save fields refuses saves', () => {

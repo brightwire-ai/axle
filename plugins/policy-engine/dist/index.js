@@ -818,9 +818,9 @@ function register(pluginApi) {
       pluginApi.on(
         "before_tool_call",
         createWordPreflightHandler(() => STATE.wordRequestPreflight),
-        { priority: 40 }
+        { priority: 60 }
       );
-      console.log(`${LOG_PREFIX} word-request-preflight hook attached (priority 40)`);
+      console.log(`${LOG_PREFIX} word-request-preflight hook attached (priority 60)`);
     } else {
       console.warn(
         `${LOG_PREFIX} api.on missing; before_tool_call hook not attached (non-fatal)`

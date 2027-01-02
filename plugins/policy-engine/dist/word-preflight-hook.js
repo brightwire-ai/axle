@@ -29,27 +29,6 @@ const DEST_KEYS = [
   "targets",
   "recipients",
 ];
-const ROUTE_KEYS = [
-  "action",
-  "channel",
-  "target",
-  "to",
-  "channelId",
-  "channel_id",
-  "conversationId",
-  "conversation_id",
-  "chatId",
-  "chat_id",
-  "destination",
-  "targets",
-  "recipients",
-  "accountId",
-  "replyTo",
-  "threadId",
-  "thread_id",
-  "messageId",
-  "newRoot",
-];
 const READ_ONLY_ACTIONS = new Set([
   "read",
   "search",
@@ -256,25 +235,6 @@ function candidateReply(params) {
   return "";
 }
 
-function rewriteNeutral(params, text) {
-  const p = isPlainObject(params) ? params : {};
-  const next = {};
-  for (const key of ROUTE_KEYS) {
-    if (!Object.hasOwn(p, key)) continue;
-    const value = p[key];
-    if (typeof value === "string" || typeof value === "boolean" || typeof value === "number") {
-      next[key] = value;
-    } else if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
-      next[key] = value.slice();
-    }
-  }
-  next.message = text;
-  for (const key of ["message", "text", "content"]) {
-    if (Object.hasOwn(p, key) || key === "message") next[key] = text;
-  }
-  return next;
-}
-
 function stripPreflight(params) {
   if (!isPlainObject(params) || !Object.hasOwn(params, "preflight")) return null;
   const next = { ...params };
@@ -376,8 +336,11 @@ function createWordPreflightHandler(getPolicy) {
         console.warn(`${LOG_PREFIX} HOLD word-reply reason=${decision.reason}`);
         return { block: true, blockReason: HOLD_REASON };
       }
-      console.warn(`${LOG_PREFIX} REWRITE word-reply reason=${decision.reason}`);
-      return { params: rewriteNeutral(params, decision.text) };
+      // Block rather than rewrite params. OpenClaw 2026.10.35 gives each
+      // before_tool_call handler the original event and keeps the last params,
+      // so a later artifact-outbox rewrite would restore the candidate reply.
+      console.warn(`${LOG_PREFIX} BLOCK word-reply reason=${decision.reason}`);
+      return { block: true, blockReason: decision.text };
     }
 
     if (tool === "office_document_save") {
@@ -394,6 +357,8 @@ function createWordPreflightHandler(getPolicy) {
         console.warn(`${LOG_PREFIX} REFUSE word-save reason=no-required-fields`);
         return { block: true, blockReason: "word document save refused: no-required-fields" };
       }
+      // Strip the hook-only field from the original params. This hook runs
+      // before artifact-outbox, so a later image rewrite still wins the merge.
       const stripped = stripPreflight(params);
       return stripped ? { params: stripped } : undefined;
     }
