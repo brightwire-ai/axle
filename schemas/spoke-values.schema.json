@@ -669,6 +669,15 @@
               "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}$" }
             }
           }
+        },
+        "sessionIsolation": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Opt-in gateway session isolation. Default off. Enable on a testbed first. extraEnv must not set AXLE_SESSION_TOOL_ISOLATION or AXLE_MEMORY_SESSION_ISOLATION.",
+          "properties": {
+            "sessionTools": { "type": "boolean" },
+            "memorySessions": { "type": "boolean" }
+          }
         }
       }
     },

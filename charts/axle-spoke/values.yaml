@@ -802,6 +802,15 @@ gateway:
   # Extra base-owned config merged last into openclaw.json (fleet operator use).
   baseConfigOverrides: {}
   extraEnv: []
+  # Opt-in session isolation for the gateway. Default off: neither flag is
+  # rendered, so the default manifests stay unchanged. Turn a flag on only
+  # after a testbed check of peer and specialist handoffs and persona routing.
+  # Non-session memory files have no person identity, so that boundary stays
+  # unproven. Do not also set AXLE_SESSION_TOOL_ISOLATION or
+  # AXLE_MEMORY_SESSION_ISOLATION in extraEnv.
+  sessionIsolation:
+    sessionTools: false
+    memorySessions: false
   # Gateway container HTTP probes. The startup probe window is startupPeriodSeconds * startupFailureThreshold
   # (default 5s * 60 = 300s). Give a gateway with many agents or large state a window that covers its slowest
   # cold start (for example about 15 minutes for a hub: startupFailureThreshold: 180).

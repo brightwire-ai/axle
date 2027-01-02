@@ -38,6 +38,14 @@ OPENCLAW_DIST="$OPENCLAW_DIST" \
 
 The report line is `SESSION_TOOL_ISOLATION_REPORT` followed by one JSON object.
 
+The spoke chart keeps both runtime flags off. `gateway.sessionIsolation.sessionTools`
+and `gateway.sessionIsolation.memorySessions` default to `false`, and the default
+render does not set `AXLE_SESSION_TOOL_ISOLATION` or `AXLE_MEMORY_SESSION_ISOLATION`.
+Set a flag to `true` to render that variable as `1`. Check peer and specialist
+handoffs and persona routing on a testbed before enabling either flag on a spoke.
+Non-session memory files have no person identity, so that boundary stays unproven.
+Do not also set the same names in `gateway.extraEnv`.
+
 ## User profiles
 
 `five-user-profile.mjs` imports a copy of the pristine OpenClaw 2026.9.5 dist. Set `OPENCLAW_PRISTINE` to the pinned package dist. The runner copies it and deletes only that temp copy. It calls native `users.prefs.get`, `users.prefs.set`, `users.setDisplayName`, `recordShortTermRecalls`, `rankShortTermPromotionCandidates`, `applyShortTermPromotions`, and `readAgentMemoryFile`. Preference reads are bound to `authenticatedUserProfile.profileId`. A direct identity-row change is reported as privileged database corruption. Workspace `memory_get` stays unproven. The whole gate stays NO-GO.

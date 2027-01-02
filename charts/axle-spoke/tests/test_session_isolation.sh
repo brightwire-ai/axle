@@ -137,7 +137,7 @@ assert "sessionIsolation" in fleet_gateway, "fleet schema must admit gateway.ses
 jsonschema.validate(
     {
         "profile": "standard",
-        "tenant": {},
+        "tenant": {"hostname": "example.spokes.example.com"},
         "pack": {
             "name": "spoke-base",
             "version": "1.2.3",

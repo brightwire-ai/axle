@@ -1529,6 +1529,21 @@
             ]
           }
         },
+        "sessionIsolation": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Opt-in gateway session isolation. Default off. When a flag is true the chart sets the matching AXLE_* env var to 1. extraEnv must not set those names.",
+          "properties": {
+            "sessionTools": {
+              "type": "boolean",
+              "description": "When true, render AXLE_SESSION_TOOL_ISOLATION=1 on the gateway. Default false."
+            },
+            "memorySessions": {
+              "type": "boolean",
+              "description": "When true, render AXLE_MEMORY_SESSION_ISOLATION=1 on the gateway. Default false."
+            }
+          }
+        },
         "probes": {
           "type": "object",
           "additionalProperties": false,

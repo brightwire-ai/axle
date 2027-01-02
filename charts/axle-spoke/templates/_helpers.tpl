@@ -595,3 +595,33 @@ def _sweep_orphaned_sqlite_readonly_v2(runtime_tmp_dir, label):
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+Refuse extraEnv names that the sessionIsolation setting owns, so the two
+cannot disagree. Call once per render.
+*/}}
+{{- define "axle-spoke.sessionIsolationValidate" -}}
+{{- range (.Values.gateway.extraEnv | default list) -}}
+{{- $envName := "" -}}
+{{- if kindIs "map" . -}}{{- $envName = .name | default "" | toString -}}{{- end -}}
+{{- if or (eq $envName "AXLE_SESSION_TOOL_ISOLATION") (eq $envName "AXLE_MEMORY_SESSION_ISOLATION") -}}
+{{- fail (printf "gateway.extraEnv must not set %s; use gateway.sessionIsolation instead" $envName) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Opt-in session isolation env. Empty when both flags are false, so the default
+render stays unchanged.
+*/}}
+{{- define "axle-spoke.sessionIsolationEnv" -}}
+{{- $iso := .Values.gateway.sessionIsolation | default dict -}}
+{{- if dig "sessionTools" false $iso }}
+- name: AXLE_SESSION_TOOL_ISOLATION
+  value: "1"
+{{- end }}
+{{- if dig "memorySessions" false $iso }}
+- name: AXLE_MEMORY_SESSION_ISOLATION
+  value: "1"
+{{- end }}
+{{- end -}}
