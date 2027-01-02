@@ -376,7 +376,17 @@ def settings_paths(state):
     ]
 
 def run_snippet(snippet, state, personas):
-    preamble = f"import json, os\nstate = {state!r}\npersonas = {personas!r}\n"
+    preamble = (
+        "import json, os, sys\n"
+        f"state = {state!r}\n"
+        f"personas = {personas!r}\n"
+        "def pack_isdir(path):\n"
+        "    return os.path.isdir(path) and not os.path.islink(path)\n"
+        "def pack_listdir(path):\n"
+        "    if not pack_isdir(path):\n"
+        "        return []\n"
+        "    return sorted(os.listdir(path))\n"
+    )
     r = subprocess.run([sys.executable, "-c", preamble + "\n" + snippet], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit(f"snippet failed:\n{r.stderr or r.stdout}")
