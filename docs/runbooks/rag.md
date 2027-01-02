@@ -20,7 +20,7 @@ Documents telemetry verified through sidecar, Control API and Pulse.
 | Rerank | fleet `bootstrap/values/llm-proxy.yaml` `semantic-ranker` → `vertex_ai/semantic-ranker-default@latest`. Terraform: `discoveryengine.googleapis.com` and `roles/discoveryengine.viewer` on `llm-proxy@` | Tenant keys need `semantic-ranker` in their model list (`policies/model-allowlist.yaml`, then the key sync). |
 
 Collections: `docs` (the bucket), `drive`, `sharepoint`, `meetings` (Fireflies), and
-`conversations`. `conversations` is opt-in and only searched when a request names it.
+`conversations`. `conversations` is opt-in: search, list, and fetch return it only when a request names it.
 
 ## 2. Turning features on for a spoke (fleet `spokes/<slug>/modules.yaml`, rag-api `values`)
 

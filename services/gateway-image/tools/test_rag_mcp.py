@@ -268,6 +268,19 @@ class RagMcpTest(unittest.TestCase):
         )
         self.assertFalse(err)
         self.assertEqual(Fake.requests[-1][1], "/documents/d1?chunks=2-3")
+        err, out = self.call(
+            "rag_fetch_document",
+            {
+                "document_id": "d1",
+                "chunk_range": "2-3",
+                "collection": "conversations",
+            },
+        )
+        self.assertFalse(err)
+        self.assertEqual(
+            Fake.requests[-1][1],
+            "/documents/d1?chunks=2-3&collection=conversations",
+        )
         self.assertEqual(out["title"], "A")
         self.assertEqual([c["index"] for c in out["chunks"]], [2, 3])
         err, text = self.call(

@@ -44,8 +44,9 @@ class SearchParams:
     pool_vector: int = 20
     pool_lexical: int = 10
     pool_max: int = 40
-    # Access scope (2026-10-01): rows whose acl.visibility is "restricted" (SharePoint files) are returned only when
-    # access_all is set or their acl.site_id / acl.site_url is in access_sites. Default: restricted rows hidden.
+    # Access scope (2026-10-01): rows whose acl.visibility is not the canonical tenant label
+    # (after trim and lower case) are returned only when access_all is set or their
+    # acl.site_id / acl.site_url is in access_sites. Default: those rows stay hidden.
     # This is site membership, not an item ACL. RAG_ITEM_ACL=enforce adds that check before rerank
     # (app/item_acl.py). RAG_ITEM_ACL_SOURCE=graph is the opt-in Microsoft Graph checker.
     access_all: bool = False
@@ -135,13 +136,10 @@ def _filters(p: SearchParams) -> tuple[str, list[Any]]:
     """WHERE fragment over chunks c JOIN documents d. Always excludes unembedded chunks."""
     sql = ["c.embedding IS NOT NULL"]
     args: list[Any] = []
-    if p.collection:
-        sql.append("d.metadata->>'collection' = %s")
-        args.append(p.collection)
-    elif p.opt_in_collections:
-        # Opt-in collections (e.g. conversations) are searched only when asked for by name.
-        sql.append("coalesce(d.metadata->>'collection', '') <> ALL(%s)")
-        args.append(list(p.opt_in_collections))
+    col_sql, col_args = collection_clause(p.collection, p.opt_in_collections)
+    if col_sql:
+        sql.append(col_sql)
+        args += col_args
     if p.source_prefix:
         sql.append("d.source LIKE %s")
         args.append(_escape_like(p.source_prefix) + "%")
@@ -167,13 +165,34 @@ def normalize_site(s: str) -> str:
     return s.rstrip("/")
 
 
+def collection_clause(
+    collection: str | None,
+    opt_in_collections: tuple = (),
+    *,
+    include_opt_in: bool = False,
+) -> tuple[str, list[Any]]:
+    """WHERE fragment for collection scoping. Unnamed requests hide opt-in collections."""
+    if collection:
+        return "d.metadata->>'collection' = %s", [collection]
+    if include_opt_in or not opt_in_collections:
+        return "", []
+    # Opt-in collections (e.g. conversations) are listed or searched only when named.
+    return "coalesce(d.metadata->>'collection', '') <> ALL(%s)", [
+        list(opt_in_collections)
+    ]
+
+
 def access_clause(access_all: bool, sites) -> tuple[str, list[Any]]:
-    """SQL over documents d: hide restricted rows outside the caller's sites. Empty string = no restriction."""
+    """SQL over documents d: hide restricted rows outside the caller's sites. Empty string = no restriction.
+
+    visibility is trimmed and lower-cased before the check. After that normalisation only the
+    canonical tenant label is unrestricted; any other value is treated as restricted (fail closed).
+    """
     if access_all:
         return "", []
     keys = sorted({normalize_site(x) for x in (sites or ()) if normalize_site(x)})
     return (
-        "(coalesce(d.acl->>'visibility', 'tenant') <> 'restricted'"
+        "(lower(btrim(coalesce(d.acl->>'visibility', 'tenant'))) = 'tenant'"
         " OR lower(coalesce(d.acl->>'site_id', '')) = ANY(%s)"
         " OR rtrim(regexp_replace(lower(coalesce(d.acl->>'site_url', '')), '^https?://', ''), '/') = ANY(%s))",
         [keys, keys],

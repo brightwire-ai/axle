@@ -19,7 +19,7 @@ Endpoints:
                                    modified_at?, acl?, sync_run_id?, chunks: [str | {text, section_path?, page?, token_count?}]}
   POST   /search                  {query, top_k=5, min_score=0, mode?, filters?, rerank?, per_document?, candidates?}
   GET    /documents               ?collection= &include_unembedded=false &limit= &offset=
-  GET    /documents/{id}          ?chunks=a-b   full text by chunk
+  GET    /documents/{id}          ?chunks=a-b &collection=   full text by chunk
   DELETE /documents/{id}
   GET    /status                  collections, sources (sync_state), last eval runs, search config
   GET    /sync                    sync_state rows;  POST /sync/{source}  upsert one
@@ -792,9 +792,16 @@ def list_documents(
         )
     _check_reader_scope(_, access_all, access_site)
     where, args = [], []
-    if collection:
-        where.append("d.metadata->>'collection' = %s")
-        args.append(collection)
+    # Indexer reconcile lists every row, including opt-in collections.
+    indexer_listing = bool(access_all and include_unembedded)
+    col_sql, col_args = rag_search.collection_clause(
+        collection,
+        config.OPT_IN_COLLECTIONS,
+        include_opt_in=indexer_listing,
+    )
+    if col_sql:
+        where.append(col_sql)
+        args += col_args
     acl_sql, acl_args = rag_search.access_clause(access_all, access_site)
     if acl_sql:
         where.append(acl_sql)
@@ -841,6 +848,7 @@ def get_document(
     doc_id: str,
     request: Request,
     chunks: str | None = None,
+    collection: str | None = None,
     access_all: bool = False,
     access_site: list[str] = Query(default=[]),
     conn=Depends(get_db),
@@ -862,6 +870,22 @@ def get_document(
     )
     doc = cur.fetchone()
     if not doc:
+        cur.close()
+        raise HTTPException(status_code=404, detail="Document not found")
+    doc_collection = ""
+    metadata = doc.get("metadata") or {}
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = {}
+    if isinstance(metadata, dict):
+        doc_collection = str(metadata.get("collection") or "")
+    if collection:
+        if doc_collection != collection:
+            cur.close()
+            raise HTTPException(status_code=404, detail="Document not found")
+    elif doc_collection in config.OPT_IN_COLLECTIONS:
         cur.close()
         raise HTTPException(status_code=404, detail="Document not found")
     keep = item_acl.keep_for(request.headers)
