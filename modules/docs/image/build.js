@@ -14,12 +14,14 @@
 //      SITE_TITLE, SITE_URL, SITE_VISIBILITY (private|public), BRAND_BUCKET/BRAND_OBJECT (optional
 //      brand.json for colours/title), FORCE_BUILD (true rebuilds even when the source is unchanged),
 //      BUILDER_IMAGE (chart pin; folded into source hash so image rolls rebuild — F3),
+//      DOCS_MDX_POLICY (off|audit|require; default audit: log disallowed MDX constructs, do not fail the build),
 //      WORK_DIR (/work), SITE_DIR (/app/site), GCS_ACCESS_TOKEN (tests only),
 //      AZURE_BLOB_ENDPOINT (Blob endpoint template with {account}; default https://{account}.blob.core.windows.net).
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { checkMdxTree, readMdxPolicy } = require('./mdx-check.js');
 
 const METADATA_TOKEN_URL =
   'http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token';
@@ -1231,6 +1233,12 @@ async function main() {
   }
   log(`copied ${copied} document(s); building (${visibility})`);
 
+  await checkDocsMdx(docsDir, {
+    policy: readMdxPolicy(env.DOCS_MDX_POLICY),
+    parserRoot: siteSrc,
+    log,
+  });
+
   const outDir = path.join(workDir, 'build');
   fs.rmSync(outDir, { recursive: true, force: true });
   const r = spawnSync(
@@ -1244,13 +1252,7 @@ async function main() {
     {
       cwd: site,
       stdio: 'inherit',
-      env: {
-        ...env,
-        SITE_VISIBILITY: visibility,
-        HOME: env.HOME || '/tmp',
-        NODE_OPTIONS: env.NODE_OPTIONS || '--max-old-space-size=1536',
-        DOCUSAURUS_GENERATED_FILES_DIR_NAME: '.docusaurus',
-      },
+      env: docusaurusChildEnv(env, { visibility, siteDir: siteSrc, workDir }),
     },
   );
   if (r.status !== 0) throw new Error(`docusaurus build exited ${r.status}`);
@@ -1358,4 +1360,52 @@ module.exports = {
   hasRootDocument,
   sectionSummary,
   builderIdentity,
+  checkDocsMdx,
+  docusaurusChildEnv,
 };
+
+const DOCUSAURUS_CHILD_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'NODE_OPTIONS',
+  'NODE_ENV',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'SITE_TITLE',
+  'SITE_URL',
+  'SITE_BASE_URL',
+  'SITE_VISIBILITY',
+  'SITE_TAGLINE',
+  'DOCUSAURUS_GENERATED_FILES_DIR_NAME',
+  'SITE_DIR',
+  'WORK_DIR',
+];
+
+function pickAllowlistedEnv(env, keys) {
+  const out = {};
+  for (const key of keys) {
+    const value = env[key] !== undefined && env[key] !== '' ? env[key] : process.env[key];
+    if (value !== undefined && value !== '') out[key] = String(value);
+  }
+  return out;
+}
+
+/** Environment passed to the Docusaurus child: allowlisted keys only. */
+function docusaurusChildEnv(env = {}, { visibility, siteDir, workDir } = {}) {
+  const child = pickAllowlistedEnv(env, DOCUSAURUS_CHILD_ENV_KEYS);
+  child.HOME = env.HOME || child.HOME || '/tmp';
+  child.NODE_OPTIONS = env.NODE_OPTIONS || child.NODE_OPTIONS || '--max-old-space-size=1536';
+  child.SITE_VISIBILITY = visibility === 'public' ? 'public' : 'private';
+  child.DOCUSAURUS_GENERATED_FILES_DIR_NAME = '.docusaurus';
+  if (siteDir) child.SITE_DIR = siteDir;
+  if (workDir) child.WORK_DIR = workDir;
+  return child;
+}
+
+async function checkDocsMdx(docsDir, { policy, parserRoot, log } = {}) {
+  return checkMdxTree(docsDir, { policy, parserRoot, log });
+}

@@ -9,7 +9,7 @@ and a `.manifest.json` (same contract as `modules/docs/image`).
 | Overlay path (tenant content repo `site/`) | Lands in | Notes |
 |---|---|---|
 | `site.yaml` | `src/site.json` | title, tagline, description, logo, favicon, nav[], footer.columns[], blog{title, description, pageSize, authors}, newsletter{title, description, fromName, address}, sitemap{exclude[]} (paths served but not listed) |
-| `pages/*.mdx` | pages collection | `home.mdx` is `/`; frontmatter `title, description, draft, hero{}, features{}, chrome` |
+| `pages/*.mdx` | pages collection | `home.mdx` is `/`; frontmatter `title, description, draft, hero{}, features{}, chrome`. MDX is content without code: imports, exports, expressions and JSX are reported by the content-safety check (`SITE_MDX_POLICY`, default `audit`). Components belong in reviewed `.astro` overrides. |
 | `blog/*.mdx` | blog collection | `title, description, pubDate, updatedDate, draft, tags[], author, heroImage, canonical`; routes `/blog/`, `/blog/page/N/`, `/blog/<slug>/`, `/blog/tag/<tag>/`, `/blog/author/<id>/`, `/rss.xml`, `/blog/rss.xml` |
 | `pages/blog/index.astro` | reviewed blog landing override | Optional; replaces only the kit's `/blog/` archive. Import `publishedPosts()` from `@kit/lib/blog` to retain draft and scheduled-post filtering. Post, tag, author, pagination and feed routes remain kit-owned. |
 | `newsletter/*.mdx` | newsletter collection | `title, description, issueDate, issueNumber, draft, preheader`; web archive `/newsletter/<id>/`; email render `website/email/<id>.html` + `.txt` (dev serves `/email/<id>/` as a preview; prod does not) |
@@ -86,5 +86,7 @@ Standalone for content CI: `node build.js --validate <repo or site dir>` (exit 1
 problem; needs only `js-yaml`, from the kit or the caller's `node_modules`). The CI step text is in `docs/runbooks/site-module.md` section 3.
 
 Local run (no GCS): `KIT_DIR=$PWD/kit SITE_LOCAL_SOURCE=test/sample SITE_LOCAL_OUT=/tmp/out SITE_URL=https://www.example.test NOINDEX=off SITE_TARGET=prod node build.js`.
+MDX content-safety check: `SITE_MDX_POLICY=off|audit|require` (default `audit`). `audit` logs file and line and still builds. `require` fails the build and names file and line; the previous tree keeps serving. `off` skips the check. Chart value: `builder.mdxPolicy`.
+
 Tests: `KIT_DIR=$PWD/kit node --test test/*.test.js` (also run in the Dockerfile test stage together with a prod and a dev sample build).
 Build and sign: `cloudbuild.yaml` (same service account and KMS key as the other platform images; the fleet pins the digest in `modules/site/chart/values.yaml` `builder.image`).

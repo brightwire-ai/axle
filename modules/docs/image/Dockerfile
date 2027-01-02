@@ -13,7 +13,7 @@ FROM ${NODE_IMAGE} AS test
 WORKDIR /app
 COPY --from=deps /app/site/node_modules /app/site/node_modules
 COPY site ./site
-COPY build.js ./
+COPY build.js mdx-check.js ./
 COPY test ./test
 # Unit tests, then one static build that carries the search fixtures and the
 # freshness fixtures together. The search homepage is copied first. The
@@ -35,7 +35,7 @@ WORKDIR /app
 ENV NODE_ENV=production HOME=/tmp WORK_DIR=/work SITE_DIR=/app/site
 COPY --from=deps /app/site/node_modules /app/site/node_modules
 COPY site ./site
-COPY build.js ./
+COPY build.js mdx-check.js ./
 RUN rm -rf /app/site/docs /app/site/node_modules/.cache && mkdir -p /app/site/node_modules/.cache /work \
  && chown -R root:root /app && chmod -R a-w /app && chown 1000:1000 /app/site/node_modules/.cache /work
 USER 1000:1000

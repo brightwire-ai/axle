@@ -15,6 +15,7 @@
 
 import { posix } from 'node:path';
 import { HttpError } from './http.js';
+import { findMdxConstructs } from './mdx-check.js';
 
 const CONTENT_DIRS = ['pages/', 'blog/', 'newsletter/', 'authors/'];
 const CONTENT_EXT = /\.(md|mdx|ya?ml|json)$/i;
@@ -142,6 +143,24 @@ export function sitePushProblems(ops) {
     }
   }
   return problems;
+}
+
+/**
+ * Report-only MDX content check for a preview push. Does not refuse the push:
+ * findings are for logs while the builder default stays audit.
+ */
+export async function sitePushMdxReports(ops) {
+  const reports = [];
+  for (const op of Array.isArray(ops) ? ops : []) {
+    const path = typeof op?.path === 'string' ? op.path : '';
+    if (!path.startsWith('site/') || !/\.mdx$/i.test(path)) continue;
+    if (op.op === 'delete') continue;
+    const text = addedText(op);
+    if (!text) continue;
+    const hits = await findMdxConstructs(text, { file: path });
+    for (const hit of hits) reports.push({ path, line: hit.line, kind: hit.kind });
+  }
+  return reports;
 }
 
 /** 400 with every problem when the pushed files would break the dev build. */

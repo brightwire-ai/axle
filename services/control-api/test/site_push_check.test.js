@@ -12,6 +12,7 @@ import {
   assertSitePushBuilds,
   builderCopies,
   importSpecifiers,
+  sitePushMdxReports,
   sitePushProblems,
 } from '../src/site-push-check.js';
 
@@ -137,6 +138,31 @@ test('reserved or dynamic routes and package files under site/ are refused', () 
     write('site/pages/blog/post.astro', ''),
   ]).map((p) => p.message);
   assert.equal(msgs.length, 3, msgs.join('\n'));
+});
+
+test('preview push reports disallowed MDX constructs without refusing the push', async () => {
+  const ops = [
+    write(
+      'site/pages/home.mdx',
+      '---\ntitle: Home\nhero: { title: Hello }\n---\n\nPlain text.\n\nexport const probe = 1\n',
+    ),
+  ];
+  const reports = await sitePushMdxReports(ops);
+  assert.ok(reports.length >= 1, JSON.stringify(reports));
+  assert.equal(reports[0].path, 'site/pages/home.mdx');
+  assert.ok(reports[0].line >= 1);
+  assert.deepEqual(sitePushProblems(ops), []);
+  assert.doesNotThrow(() => assertSitePushBuilds(ops));
+});
+
+test('preview push does not report frontmatter braces or fenced MDX examples', async () => {
+  const ops = [
+    write(
+      'site/pages/about.mdx',
+      '---\ntitle: About\nhero: { title: Hello }\n---\n\nUse `{x}` in text.\n\n```\nexport const x = 1\n```\n',
+    ),
+  ];
+  assert.deepEqual(await sitePushMdxReports(ops), []);
 });
 
 test('a delete of a file the builder does not copy is not a problem (that is the cleanup)', () => {

@@ -32,6 +32,10 @@ Customers & pipeline · `marketing.md` Marketing & brand · `product.md` Product
 (functional, the spoke's own modules) · `what-changed.md` What changed (dated, newest first, 90 days).
 
 Every page carries Docusaurus front matter (`title`, `sidebar_position`) and ends with `Sources`.
+Wiki pages should stay Markdown or MDX content without code. The docs builder parses each `.mdx`
+file and, in the default `audit` policy (`builder.mdxPolicy`), logs imports, exports, expressions
+and JSX with file and line while still building. Set `builder.mdxPolicy: require` to fail that
+build; the previous site keeps serving.
 `_category_.json` makes `wiki/` one sidebar section on the Docs site. Seed a new tenant's pages from
 what exists and cite it: the personas' `MEMORY.md` and relabelled legacy notes (business facts only),
 Threads team/channel names and purposes (never content), Boards project names, CRM counts.

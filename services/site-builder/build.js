@@ -18,6 +18,7 @@
 //      BRAND_BUCKET/BRAND_OBJECT (optional brand.json), FORCE_BUILD, WORK_DIR (/work), KIT_DIR (/app/kit),
 //      GCS_ACCESS_TOKEN (tests only), SITE_LOCAL_SOURCE / SITE_LOCAL_OUT (local mode: no GCS at all),
 //      SITE_BUILD_NOW (ISO clock override for tests: scheduling, builtAt, kit date filter),
+//      SITE_MDX_POLICY (off|audit|require; default audit: log disallowed MDX constructs, do not fail the build),
 //      SITE_PUBLISH_MARKER (object written last by content CI; generation is the cheap change signal),
 //      SITE_WATCH_SECONDS / SITE_DEBOUNCE_SECONDS / SITE_FULL_CHECK_SECONDS (watch loop; unset or 0 runs once),
 //      SITE_BUILD_LOCK (off skips the bucket lock), SITE_BUILD_LOCK_SECONDS (steal a stale lock after this),
@@ -31,6 +32,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { checkMdxTree, readMdxPolicy } = require('./mdx-check.js');
 
 const METADATA_TOKEN_URL =
   'http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token';
@@ -1964,6 +1966,12 @@ async function stage({ files, workDir, kitDir, env, title, brand, now = new Date
       path.join(site, 'src/pages/index.astro'),
     );
   }
+  await checkMdxTree(path.join(site, 'src/content'), {
+    policy: readMdxPolicy(env.SITE_MDX_POLICY),
+    parserRoot: kitDir,
+    log,
+    filePrefix: '',
+  });
   const outDir = path.join(workDir, 'dist');
   fs.rmSync(outDir, { recursive: true, force: true });
   const r = spawnSync(
@@ -1973,16 +1981,7 @@ async function stage({ files, workDir, kitDir, env, title, brand, now = new Date
       cwd: site,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...env,
-        HOME: env.HOME || '/tmp',
-        NODE_OPTIONS: env.NODE_OPTIONS || '--max-old-space-size=1536',
-        SITE_URL: env.SITE_URL || '',
-        NOINDEX: env.NOINDEX || 'on',
-        SITE_TARGET: env.SITE_TARGET === 'prod' ? 'prod' : 'dev',
-        SITE_BUILD_NOW: now.toISOString(),
-        ASTRO_TELEMETRY_DISABLED: '1',
-      },
+      env: astroChildEnv(env, { now, kitDir, workDir }),
     },
   );
   const logged = `${r.stdout || ''}${r.stderr || ''}`;
@@ -2711,4 +2710,49 @@ module.exports = {
   validateRedirectsYaml,
   validateSiteDir,
   ConfigError,
+  astroChildEnv,
 };
+
+const ASTRO_CHILD_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'NODE_OPTIONS',
+  'NODE_ENV',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'SITE_URL',
+  'NOINDEX',
+  'SITE_TARGET',
+  'SITE_BUILD_NOW',
+  'ASTRO_TELEMETRY_DISABLED',
+  'KIT_DIR',
+  'WORK_DIR',
+];
+
+function pickAllowlistedEnv(env, keys) {
+  const out = {};
+  for (const key of keys) {
+    const value = env[key] !== undefined && env[key] !== '' ? env[key] : process.env[key];
+    if (value !== undefined && value !== '') out[key] = String(value);
+  }
+  return out;
+}
+
+/** Environment passed to the Astro child: allowlisted keys only. */
+function astroChildEnv(env = {}, { now = new Date(), kitDir, workDir } = {}) {
+  const child = pickAllowlistedEnv(env, ASTRO_CHILD_ENV_KEYS);
+  child.HOME = env.HOME || child.HOME || '/tmp';
+  child.NODE_OPTIONS = env.NODE_OPTIONS || child.NODE_OPTIONS || '--max-old-space-size=1536';
+  child.SITE_URL = env.SITE_URL || child.SITE_URL || '';
+  child.NOINDEX = env.NOINDEX || child.NOINDEX || 'on';
+  child.SITE_TARGET = env.SITE_TARGET === 'prod' ? 'prod' : 'dev';
+  child.SITE_BUILD_NOW = (now instanceof Date ? now : new Date(now)).toISOString();
+  child.ASTRO_TELEMETRY_DISABLED = '1';
+  if (kitDir) child.KIT_DIR = kitDir;
+  if (workDir) child.WORK_DIR = workDir;
+  return child;
+}

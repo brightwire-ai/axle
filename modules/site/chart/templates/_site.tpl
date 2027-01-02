@@ -131,6 +131,8 @@ Site helpers and pod templates for module-site. Two targets share one pod shape:
 {{- end }}
 - name: FORCE_BUILD
   value: {{ $s.forceBuild | quote }}
+- name: SITE_MDX_POLICY
+  value: {{ $r.Values.builder.mdxPolicy | default "audit" | quote }}
 - name: NODE_OPTIONS
   value: {{ $r.Values.builder.nodeOptions | quote }}
 - name: SITE_PUBLISH_MARKER

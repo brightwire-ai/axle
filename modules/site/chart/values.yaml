@@ -112,6 +112,9 @@ builder:
   # The registry host is a placeholder; the fleet sets builder.image to its own registry (same digest).
   image: registry.example.com/axle/site-builder@sha256:c1afb2ae29f208cc8f6052d9bb86a6dd04bea9cc1167e79f3a28971023e5703f
   nodeOptions: --max-old-space-size=1536
+  # MDX content-safety check. audit logs file and line and still builds; require fails the
+  # build and keeps the previous tree; off skips the check. Default audit.
+  mdxPolicy: audit
   resources:
     requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 1Gi }
     limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 3Gi }

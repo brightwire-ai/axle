@@ -5,6 +5,8 @@ on 2026-09-22). Skeleton: `modules/docs` (bucket -> in-cluster build Job -> read
 only when `sso.enabled: true`, rebuild when the publish marker changes, 15-minute full check as a backstop,
 verify hook). Two targets per tenant, one human gate between them.
 
+MDX pages are content without code. The builder parses each `.mdx` file and, in the default `audit` policy, logs imports, exports, expressions and JSX with file and line while still building. Set `builder.mdxPolicy: require` to fail that build; the previous tree keeps serving. Components belong in reviewed `.astro` overrides.
+
 ## 1. Shape as built
 
 ```
@@ -19,7 +21,7 @@ verify hook). Two targets per tenant, one human gate between them.
 | Piece | Where | Notes |
 |---|---|---|
 | Builder image | `services/site-builder` (`us-central1-docker.pkg.dev/<project>/axle-images/site-builder@sha256:...`, cosign `axle/cosign`) | Node 24, Astro 7.3.3 kit derived from `your-org/agent-first-site-platform`; collections `pages`, `blog`, `newsletter`, `authors`; blog index, pagination, tags, authors, `/rss.xml`; sitemap; `robots.txt` per target; email render of newsletter issues (HTML + text files only); redirects from `redirects.yaml` (Astro static redirects + `_redirects.json`); brand palette from `brand/brand.json`. README in the directory has the content contract |
-| Chart | `modules/site/chart` (`module-site`) | values follow the axle-spoke contract; `site.bucket` (tenant docs bucket), `site.prefix: website/`, `site.dev.*`, `site.prod.*`, `serviceAccount.*`, `sso.clientId: site`, cookie secret `tenant--<slug>--SITE_OAUTH2_COOKIE_SECRET` |
+| Chart | `modules/site/chart` (`module-site`) | values follow the axle-spoke contract; `site.bucket` (tenant docs bucket), `site.prefix: website/`, `site.dev.*`, `site.prod.*`, `builder.mdxPolicy` (`off`/`audit`/`require`, default `audit`), `serviceAccount.*`, `sso.clientId: site`, cookie secret `tenant--<slug>--SITE_OAUTH2_COOKIE_SECRET` |
 | Bucket | the tenant **docs** bucket, prefix family `website/` | no new bucket for the MVP (no Terraform): `content-publisher@` and the tenant GSA already hold the rights. `documents/` and `site/` stay the docs module's. A dedicated `site` bucket purpose (plan 3.1) is a later needs-apply |
 | Identity | `ServiceAccount/module-site` once Terraform `tenant_module_names` includes `site` (needs-apply PR: `terraform.example.tfvars`; Casey mirrors it into the gitignored `terraform.tfvars` and applies; the plan must show only `google_service_account_iam_member` additions `tenant-<slug>/module-site` per tenant) | stopgap in the fleet: `serviceAccount.create=false`, `serviceAccount.name=<bound KSA>` (`module-docs` where the docs module runs, else `pulse`) |
 | Gate | oauth2-proxy on realm `client-<slug>`, client `site`, redirect `https://site-dev.<slug>.<domain>/oauth2/callback` | optional: rendered by the module only when `sso.enabled: true` (default false, dev public and noindex). When used: declared in fleet `hub/values.yaml` `tenantRealms`; the hub realm bootstrap hands the secret off as `tenant--<slug>--keycloak-client-site` |
