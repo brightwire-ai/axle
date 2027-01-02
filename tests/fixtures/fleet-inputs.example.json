@@ -284,6 +284,30 @@
       "installer/example-fleet/install.yml": "repo:example-org/example-fleet:ref:refs/heads/main:job_workflow_ref:example-org/example-fleet/.github/workflows/install.yml@refs/heads/main"
     }
   },
+  "content_publisher_client_ids": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {}
+  },
+  "content_publisher_principal_ids": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {}
+  },
+  "content_publisher_tenant_subjects": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {}
+  },
   "hub_container_names": {
     "sensitive": false,
     "type": [

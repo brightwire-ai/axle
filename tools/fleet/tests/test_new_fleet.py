@@ -216,6 +216,52 @@ class InputsTest(unittest.TestCase):
         )
         self.assertLessEqual(inputs.REQUIRED_OUTPUTS, inputs.KNOWN_OUTPUTS)
 
+    def test_per_tenant_content_publisher_outputs_are_known_and_not_required(self):
+        # Same treatment as github_federated_subjects: known operator outputs, not read by the generator.
+        # Hub cloud.azure.clientIds.contentPublisher still comes from identity_client_ids.
+        for name in (
+            "content_publisher_client_ids",
+            "content_publisher_principal_ids",
+            "content_publisher_tenant_subjects",
+        ):
+            self.assertIn(name, inputs.KNOWN_OUTPUTS)
+            self.assertNotIn(name, inputs.REQUIRED_OUTPUTS)
+
+        def mutate(d):
+            d["content_publisher_client_ids"] = {
+                "sensitive": False,
+                "type": ["object", {}],
+                "value": {
+                    "example-tenant": "00000210-0000-4000-8000-000000000210",
+                    "hub": "00000211-0000-4000-8000-000000000211",
+                },
+            }
+            d["content_publisher_principal_ids"] = {
+                "sensitive": False,
+                "type": ["object", {}],
+                "value": {
+                    "example-tenant": "00000210-0000-4000-8000-000000000210",
+                    "hub": "00000211-0000-4000-8000-000000000211",
+                },
+            }
+            d["content_publisher_tenant_subjects"] = {
+                "sensitive": False,
+                "type": ["object", {}],
+                "value": {
+                    "cp-example-tenant/example-tenant-content": "repo:example-org/example-tenant-content"
+                },
+            }
+
+        out = inputs.load_outputs(str(self.edited(mutate)))
+        self.assertEqual(
+            out["content_publisher_client_ids"]["example-tenant"],
+            "00000210-0000-4000-8000-000000000210",
+        )
+        self.assertEqual(
+            out["identity_client_ids"]["content-publisher"],
+            "00000200-0000-4000-8000-000000000200",
+        )
+
     def test_argo_cd_pin_equals_the_bootstrap_chart_annotation(self):
         chart = (ROOT / "charts/axle-argocd-bootstrap/Chart.yaml").read_text()
         want = re.search(r'axle.dev/argocd-chart-version: "([^"]+)"', chart)[1]
