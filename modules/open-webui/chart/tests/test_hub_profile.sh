@@ -7,6 +7,18 @@ source "$(dirname "$0")/lib.sh"
 skip_without_helm
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
+# Chart values have no JSON Schema; Helm must accept the nullable autoRedirect
+# default and the hub.pulsePublicUrl / hub.signOutRedirectUrl keys.
+[ ! -f "${CHART_DIR}/values.schema.json" ] || fail "module-open-webui unexpectedly gained values.schema.json"
+python3 - "${CHART_DIR}/values.yaml" <<'PY' || fail "nullable SSO defaults missing from values.yaml"
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+assert values["sso"]["autoRedirect"] is None, values["sso"]
+assert values["hub"]["pulsePublicUrl"] == "", values["hub"]
+assert values["hub"]["signOutRedirectUrl"] == "", values["hub"]
+print("nullable sso.autoRedirect and hub sign-out keys present")
+PY
+
 # 1. Spoke default: tenant realm, LiteLLM on, no control-api egress, no hub OAuth role management.
 # shellcheck disable=SC2119
 render > "$tmp/spoke.yaml"

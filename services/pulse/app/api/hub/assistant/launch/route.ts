@@ -47,7 +47,13 @@ export async function GET(req: Request) {
     );
   }
   const caller = await hubCaller();
-  if (caller.humanState === 'reauth') {
+  if (caller.humanState === 'retry') {
+    return NextResponse.json(
+      { error: 'Hub sign-in could not be refreshed just now; try again' },
+      { status: 503, headers: NO_STORE },
+    );
+  }
+  if (caller.humanState !== 'active' || !caller.humanToken) {
     return signInRedirect(req);
   }
   const target = assistantChatSsoUrl(resolveAssistantChatUrl(getServiceUrls()));

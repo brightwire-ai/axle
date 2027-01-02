@@ -76,6 +76,25 @@ describe('GET /api/hub/assistant/launch', () => {
       'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fapi%2Fhub%2Fassistant%2Flaunch',
     );
     expect(expired.cookies.get('__Secure-authjs.session-token')?.maxAge).toBe(0);
+
+    state.humanState = 'none';
+    state.humanToken = null;
+    const missing = await GET(
+      new Request('https://hub-pulse.example.test/api/hub/assistant/launch'),
+    );
+    expect(missing.status).toBe(302);
+    expect(missing.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fapi%2Fhub%2Fassistant%2Flaunch',
+    );
+    expect(missing.cookies.get('__Secure-authjs.session-token')?.maxAge).toBe(0);
+  });
+
+  it('refuses launch while the hub sign-in refresh is retrying', async () => {
+    state.humanState = 'retry';
+    state.humanToken = null;
+    const res = await GET(new Request('https://hub-pulse.example.test/api/hub/assistant/launch'));
+    expect(res.status).toBe(503);
+    expect(res.headers.get('location')).toBeNull();
   });
 
   it('returns 403 for viewers and operator sessions', async () => {
