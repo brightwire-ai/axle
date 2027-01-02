@@ -11,9 +11,9 @@ description: >-
   is GET /hub-repo/issues/:number. /hub-issue/<number> returns 404.
 metadata:
   owner: axle-platform
-  version: 1.1.0
+  version: 1.1.1
   verification: fixtures/hub-ticket.eval.yaml
-  origin: "Casey 2026-10-26: one escalation path. Sub agents tell the spoke main agent first; main files, after a dedupe; a red outage or an unavailable main is the only direct file, tagged to main. 1.0.1 a platform repository read or issue uses /hub-repo and /hub-issue; a /source 403 is not a ticket to widen that allowlist. 1.0.2 /hub-issue takes no issue number, and /hub-issue/<number> returns 404. 1.1.0 (hub ticket loop) the owning spoke comments on and follows its own ticket; hub-repo comment and label writes; re-verify a capability before saying it is missing."
+  origin: "the hub admin 2026-10-26: one escalation path. Sub agents tell the spoke main agent first; main files, after a dedupe; a red outage or an unavailable main is the only direct file, tagged to main. 1.0.1 a platform repository read or issue uses /hub-repo and /hub-issue; a /source 403 is not a ticket to widen that allowlist. 1.0.2 /hub-issue takes no issue number, and /hub-issue/<number> returns 404. 1.1.0 (hub ticket loop) the owning spoke comments on and follows its own ticket; hub-repo comment and label writes; re-verify a capability before saying it is missing. 1.1.1 control_api_request JSON is in the text content; details is metadata only."
 ---
 
 # Hub ticket
@@ -92,7 +92,9 @@ or an irreversible change.
 ## 3. Search before you file
 
 `GET /api/tenants/<slug>/requests` (`<slug>` is `TENANT_SLUG` in `ENVIRONMENT.md`).
-Keep rows with status `open` or `needs-human`.
+Keep rows with status `open` or `needs-human`. Read request id and status from
+the tool text content. The `details` object is metadata only and does not
+include the JSON body.
 
 The same thing means the same error text, the same route and missing field, or
 the same card. That row is the ticket. Do not file a near-duplicate.

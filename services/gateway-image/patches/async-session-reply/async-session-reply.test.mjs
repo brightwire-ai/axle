@@ -7,6 +7,7 @@ import {
   processHandoff,
   requesterRoute,
   requesterSessionEntry,
+  resolveRequesterEntry,
   targetBudgetMs,
   visible,
 } from './async-session-reply.mjs';
@@ -143,7 +144,10 @@ test('admission refuses a missing external destination before work starts', () =
     () => makeHandoff({ requesterSessionId: 'existing', route: { channel: 'msteams' } }),
     /no original requester/,
   );
-  assert.throws(() => makeHandoff({}), /existing requester/);
+  assert.throws(
+    () => makeHandoff({}),
+    /existing requester session \(no session entry for the requester canonical key\)/,
+  );
 });
 
 test('requesterSessionEntry reads OpenClaw 2026.10.35 store shape and fails closed when missing', () => {
@@ -171,6 +175,83 @@ test('requesterSessionEntry reads OpenClaw 2026.10.35 store shape and fails clos
   assert.equal(requesterSessionEntry({ canonicalKey: '__proto__', store: {} }), undefined);
   assert.equal(requesterSessionEntry(null), undefined);
   assert.equal(requesterSessionEntry({}), undefined);
+});
+
+// Confirmed on the pinned runtime: a persisted channel session is stored under
+// the agent-prefixed canonical key, and the worker reader returns that same
+// key with a sessionId. Admission still fail-closes when the snapshot store
+// omits the canonical key; the re-read is what recovers that live session.
+function channelSessionFixture() {
+  const canonicalKey = 'agent:main:msteams:channel:19:example@thread.tacv2';
+  const entry = {
+    sessionId: 'channel-session',
+    chatType: 'channel',
+    delivery: {
+      kind: 'external',
+      context: { channel: 'msteams', to: '19:example@thread.tacv2', threadId: 'thread-1' },
+    },
+  };
+  return {
+    canonicalKey,
+    persisted: { canonicalKey, store: { [canonicalKey]: entry }, entry },
+    admissionSnapshot: { canonicalKey, store: {} },
+    entry,
+  };
+}
+
+test('channel session fixture keeps the canonical store key and sessionId', () => {
+  const fixture = channelSessionFixture();
+  assert.equal(requesterSessionEntry(fixture.persisted), fixture.entry);
+  assert.equal(requesterSessionEntry(fixture.admissionSnapshot), undefined);
+  assert.equal(
+    requesterSessionEntry({
+      canonicalKey: fixture.canonicalKey,
+      store: { 'msteams:channel:19:example@thread.tacv2': fixture.entry },
+    }),
+    undefined,
+    'a non-canonical channel key must not be substituted',
+  );
+});
+
+test('resolveRequesterEntry re-reads only the canonical key and requires a sessionId', () => {
+  const fixture = channelSessionFixture();
+  assert.equal(
+    resolveRequesterEntry(
+      fixture.entry,
+      { canonicalKey: fixture.canonicalKey, entry: fixture.entry },
+      fixture.canonicalKey,
+    ),
+    fixture.entry,
+  );
+  assert.equal(
+    resolveRequesterEntry(
+      undefined,
+      { canonicalKey: fixture.canonicalKey, entry: fixture.entry },
+      fixture.canonicalKey,
+    ),
+    fixture.entry,
+  );
+  assert.equal(
+    resolveRequesterEntry(
+      undefined,
+      { canonicalKey: 'agent:main:other', entry: { sessionId: 'other-session' } },
+      fixture.canonicalKey,
+    ),
+    undefined,
+    'a reader result for another key is ignored',
+  );
+  assert.equal(
+    resolveRequesterEntry(
+      undefined,
+      { canonicalKey: fixture.canonicalKey, entry: { chatType: 'channel' } },
+      fixture.canonicalKey,
+    ),
+    undefined,
+  );
+  assert.equal(
+    resolveRequesterEntry({ sessionId: '' }, { entry: fixture.entry }, fixture.canonicalKey),
+    fixture.entry,
+  );
 });
 
 test('requester turn can end: target result causes a new main turn and original threaded delivery', async () => {
