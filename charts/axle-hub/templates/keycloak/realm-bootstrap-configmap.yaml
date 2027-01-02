@@ -8,7 +8,7 @@
 {{- if and (.Values.assistantQueue).enabled $owDoor.enabled }}
 {{- $cid := $owDoor.clientId | default "hub-chat" }}
 {{- $aud := $owDoor.audience | default "hub-chat-door" }}
-{{- $defaultBackchannelUrl := printf "http://open-webui.%s.svc.cluster.local:8080/oauth/backchannel-logout" .Values.chat.namespace }}
+{{- $defaultBackchannelUrl := printf "http://open-webui.%s.svc.cluster.local:%v/oauth/backchannel-logout" .Values.chat.namespace (include "axle-hub.hubChatPort" .) }}
 {{- if eq $aud "control-api" }}
 {{- fail "assistantQueue.doors.openwebui.audience must be its own audience, not control-api (PRD N13)" }}
 {{- end }}

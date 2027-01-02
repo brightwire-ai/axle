@@ -147,6 +147,21 @@ assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:80
 print("implicit hub-chat realm injection ok")
 PY
 
+# 3a. A non-default Hub Chat port reaches both the Keycloak egress policy and the default back-channel URL.
+render "${BASE[@]}" --set assistantQueue.enabled=true \
+  --set-json 'assistantQueue.doors={"openwebui":{"enabled":true,"clientId":"hub-chat","audience":"assistant-openwebui","port":18080,"responders":[{"name":"poller","priority":1,"route":"queue","kinds":["turn"]}]}}' \
+  > "$tmp/on-port.yaml" || fail "non-default hub chat port must pass schema"
+python3 - "$tmp/on-port.yaml" <<'PY' || fail "non-default hub chat port render"
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+kc_eg = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat")
+assert kc_eg["spec"]["egress"][0]["ports"] == [{"port": 18080, "protocol": "TCP"}], kc_eg["spec"]["egress"]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+hc = next(c for c in json.loads(cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert hc["backchannelLogoutUrl"] == "http://open-webui.hub.svc.cluster.local:18080/oauth/backchannel-logout", hc
+print("non-default hub chat port ok")
+PY
+
 # 3b. Explicit backchannelLogoutUrl passes JSON Schema validation, is preserved, and rejects whitespace.
 cat > "$tmp/explicit-backchannel.yaml" <<'YAML'
 assistantQueue:

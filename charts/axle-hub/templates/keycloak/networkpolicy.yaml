@@ -53,7 +53,7 @@ spec:
 # Rendered only when assistantQueue.enabled and assistantQueue.doors.openwebui.enabled are true.
 # Additive under the platform default-deny: axle-platform still selects every platform
 # pod for DNS, same-namespace, internet:443 and extraCidrs (Cloud SQL). This rule only
-# adds Hub Chat :8080, the same pattern as axle-egress-keycloak-mail.
+# adds Hub Chat on axle-hub.hubChatPort, the same pattern as axle-egress-keycloak-mail.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -79,6 +79,6 @@ spec:
               axle.dev/module: open-webui
               axle.dev/component: open-webui
       ports:
-        - port: 8080
+        - port: {{ include "axle-hub.hubChatPort" . }}
           protocol: TCP
 {{- end }}

@@ -5571,6 +5571,12 @@
                 "type": "string",
                 "pattern": "^$|^[A-Za-z0-9._:-]{1,64}$"
               },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": "Hub Chat Service port for Keycloak back-channel logout. Defaults to 8080, matching modules/open-webui openWebui.port."
+              },
               "hubAgents": {
                 "type": "object",
                 "additionalProperties": false,

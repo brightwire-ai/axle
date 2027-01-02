@@ -28,12 +28,3 @@ export function fetchBackground(input: RequestInfo | URL, init?: RequestInit): P
     credentials: init?.credentials ?? 'same-origin',
   });
 }
-
-/**
- * Run a timer-driven refresh loader. The loader must issue its own
- * `fetchBackground` calls (or otherwise attach the background header to each
- * request). Interactive navigations stay unmarked and still slide the session.
- */
-export async function runBackgroundRefresh(refresh: () => void | Promise<void>): Promise<void> {
-  await refresh();
-}

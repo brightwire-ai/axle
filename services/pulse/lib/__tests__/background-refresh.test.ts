@@ -3,7 +3,6 @@ import {
   fetchBackground,
   isBackgroundRefresh,
   PULSE_BACKGROUND_HEADER,
-  runBackgroundRefresh,
 } from '../background-refresh';
 
 type FetchCall = { input: RequestInfo | URL; init?: RequestInit };
@@ -49,11 +48,9 @@ describe('fetchBackground', () => {
   });
 
   it('marks every sequential request from one refresh run', async () => {
-    await runBackgroundRefresh(async () => {
-      await fetchBackground('/api/hub/today');
-      await fetchBackground('/api/hub/queue');
-      await fetchBackground('/api/hub/fleet');
-    });
+    await fetchBackground('/api/hub/today');
+    await fetchBackground('/api/hub/queue');
+    await fetchBackground('/api/hub/fleet');
     expect(calls).toHaveLength(3);
     for (const call of calls) {
       expect(headerOf(call, PULSE_BACKGROUND_HEADER)).toBe('1');
@@ -72,12 +69,8 @@ describe('fetchBackground', () => {
     }) as unknown as typeof fetch;
     vi.stubGlobal('fetch', originalFetch);
 
-    const older = runBackgroundRefresh(async () => {
-      await fetchBackground('/api/hub/today');
-    });
-    const newer = runBackgroundRefresh(async () => {
-      await fetchBackground('/api/hub/today');
-    });
+    const older = fetchBackground('/api/hub/today');
+    const newer = fetchBackground('/api/hub/today');
     expect(calls).toHaveLength(2);
     expect(headerOf(calls[0], PULSE_BACKGROUND_HEADER)).toBe('1');
     expect(headerOf(calls[1], PULSE_BACKGROUND_HEADER)).toBe('1');
@@ -100,9 +93,7 @@ describe('fetchBackground', () => {
     }) as unknown as typeof fetch;
     vi.stubGlobal('fetch', originalFetch);
 
-    const refresh = runBackgroundRefresh(async () => {
-      await fetchBackground('/api/hub/today');
-    });
+    const refresh = fetchBackground('/api/hub/today');
     await fetch('/queue', { headers: { rsc: '1', 'next-router-state-tree': '%5B%5D' } });
     expect(headerOf(calls[1], PULSE_BACKGROUND_HEADER)).toBeNull();
     release?.(new Response(null, { status: 200 }));

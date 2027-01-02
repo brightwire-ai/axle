@@ -2642,6 +2642,8 @@ assistantQueue:
   # Optional hubAgents: {enabled: false, personas: [{id, name?, description?}], limits?: {...}}
   # lets Hub Chat (openwebui door) broker direct SSE turns to allowlisted in-cluster
   # hub personas via the hub sidecar (:9090); off by default.
+  # doors.openwebui.port defaults to 8080 (modules/open-webui openWebui.port) and
+  # sets the Keycloak back-channel URL and egress NetworkPolicy port.
   doors: {}
   # Accounts that may not start a turn, as human:<email>. List the hub's own
   # assistant account here: it is a hub admin, and only a person starts a turn.
