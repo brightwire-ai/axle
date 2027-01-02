@@ -63,7 +63,10 @@ export function AutoRefresh({
     () =>
       startAutoRefresh(
         document,
-        () => void Promise.resolve(onRefresh(true)).catch(() => undefined),
+        () =>
+          void Promise.resolve()
+            .then(() => onRefresh(true))
+            .catch(() => undefined),
         intervalMs,
       ),
     [onRefresh, intervalMs],
@@ -71,7 +74,11 @@ export function AutoRefresh({
   return (
     <button
       type="button"
-      onClick={() => void Promise.resolve(onRefresh(false)).catch(() => undefined)}
+      onClick={() =>
+        void Promise.resolve()
+          .then(() => onRefresh(false))
+          .catch(() => undefined)
+      }
       className="touch-target inline-flex items-center gap-1 rounded-full border border-brand-border px-3 py-1 text-sm font-semibold text-brand-purple hover:bg-brand-surface-soft"
     >
       <span className="material-symbol text-base" aria-hidden>

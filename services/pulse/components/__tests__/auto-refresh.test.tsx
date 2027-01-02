@@ -36,6 +36,21 @@ function FailingCaller() {
   );
 }
 
+function SyncThrowCaller() {
+  const [label] = useState('stale-model');
+  return createElement(
+    'div',
+    null,
+    createElement('p', { 'data-model': true }, label),
+    createElement(AutoRefresh, {
+      defaultIntervalSecs: 30,
+      onRefresh: () => {
+        throw new Error('sync refresh failed');
+      },
+    }),
+  );
+}
+
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
@@ -92,5 +107,19 @@ describe('AutoRefresh caller refresh', () => {
     } finally {
       window.removeEventListener('unhandledrejection', onReject);
     }
+  });
+
+  it('clears refreshing when the callback throws before returning a promise', async () => {
+    await act(async () => {
+      root?.render(createElement(SyncThrowCaller));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(container?.textContent).toContain('stale-model');
+    expect(container?.querySelector('.animate-spin')).toBeNull();
   });
 });

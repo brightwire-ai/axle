@@ -34,7 +34,8 @@ export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0, onRefresh }: A
     if (interval <= 0) return;
     const id = setInterval(() => {
       setRefreshing(true);
-      void Promise.resolve(onRefresh(true))
+      void Promise.resolve()
+        .then(() => onRefresh(true))
         .catch(() => undefined)
         .finally(() => {
           setLastTick(new Date());
@@ -93,7 +94,8 @@ export function AutoRefresh({ updatedAt, defaultIntervalSecs = 0, onRefresh }: A
           size="sm"
           onClick={() => {
             setRefreshing(true);
-            void Promise.resolve(onRefresh(false))
+            void Promise.resolve()
+              .then(() => onRefresh(false))
               .catch(() => undefined)
               .finally(() => {
                 setLastTick(new Date());
