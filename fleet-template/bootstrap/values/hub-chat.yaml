@@ -56,6 +56,8 @@ openWebui:
   name: Hub Chat
   persistentConfig: false
   offline: true
+  # Must match charts/axle-hub assistantQueue.doors.openwebui.port (default 8080).
+  # port: 8080
 
 # Secrets platform--hub-chat--OPENWEBUI_{DB_PASSWORD,SECRET_KEY} through the platform ClusterSecretStore.
 # No OPENWEBUI_LLM_KEY is needed in the hub profile (LiteLLM and spoke gateway connections are off).

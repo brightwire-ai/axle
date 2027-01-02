@@ -240,6 +240,43 @@ assert eg["spec"]["egress"][0]["ports"] == [{"port": port, "protocol": "TCP"}], 
 print("back-channel URL matches rendered Hub Chat Service ok")
 PY
 
+# 3d. A non-default Open WebUI Service port must be paired with the same Hub door port.
+"${HELM}" template hub-chat "$OW_CHART" -f "$OW_VALUES" \
+  --set module.hostname=chat.hub.example.test \
+  --set hub.pulsePublicUrl=https://pulse.hub.example.test \
+  --set 'hub.frameAncestors[0]=https://pulse.hub.example.test' \
+  --set platform.keycloak.url=https://auth.example.test \
+  --set database.host=10.0.0.5 \
+  --set 'network.database.cidrs[0]=10.0.0.5/32' \
+  --set network.database.egress=true \
+  --set 'network.keycloak.cidrs[0]=198.51.100.7/32' \
+  --set sidecar.backupBucket=example-hub-backups \
+  --set tools.image=registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  --set openWebui.port=18080 \
+  > "$tmp/ow-hub-port.yaml" || fail "hub Chat chart must render a non-default Service port"
+render "${BASE[@]}" --set assistantQueue.enabled=true \
+  --set-json 'assistantQueue.doors={"openwebui":{"enabled":true,"clientId":"hub-chat","audience":"assistant-openwebui","port":18080,"responders":[{"name":"poller","priority":1,"route":"queue","kinds":["turn"]}]}}' \
+  > "$tmp/on-port-pair.yaml" || fail "paired hub chat port must render"
+python3 - "$tmp/ow-hub-port.yaml" "$tmp/on-port-pair.yaml" "$tmp/on.yaml" <<'PY' || fail "non-default Hub Chat port pairing"
+import json, sys, yaml
+ow = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+svc = next(d for d in ow if d["kind"] == "Service" and d["metadata"]["name"] == "open-webui")
+port = next(p["port"] for p in svc["spec"]["ports"] if p["name"] == "http")
+assert port == 18080, port
+want = f"http://{svc['metadata']['name']}.{svc['metadata']['namespace']}.svc.cluster.local:{port}/oauth/backchannel-logout"
+paired = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+cm = next(d for d in paired if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+hc = next(c for c in json.loads(cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert hc["backchannelLogoutUrl"] == want, (hc["backchannelLogoutUrl"], want)
+eg = next(d for d in paired if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat")
+assert eg["spec"]["egress"][0]["ports"] == [{"port": port, "protocol": "TCP"}], eg["spec"]["egress"]
+default_hub = [d for d in yaml.safe_load_all(open(sys.argv[3])) if d]
+default_cm = next(d for d in default_hub if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
+default_hc = next(c for c in json.loads(default_cm["data"]["realms.json"])["hubRealm"]["clients"] if c["clientId"] == "hub-chat")
+assert default_hc["backchannelLogoutUrl"] != want, default_hc["backchannelLogoutUrl"]
+print("non-default Hub Chat port pairing ok")
+PY
+
 # 4. PRD N13 fail-closed guards: control-api as door audience or client audience must fail render.
 if render "${BASE[@]}" --set assistantQueue.enabled=true \
   --set-json 'assistantQueue.doors={"openwebui":{"enabled":true,"clientId":"hub-chat","audience":"control-api","responders":[{"name":"poller","priority":1,"route":"queue","kinds":["turn"]}]}}' \

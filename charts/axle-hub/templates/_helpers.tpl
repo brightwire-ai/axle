@@ -63,8 +63,9 @@ null: cloud.provider azure.
 
 {{/*
 Hub Chat Service port for Keycloak back-channel logout. Defaults to 8080, the
-modules/open-webui openWebui.port default. Override with
-assistantQueue.doors.openwebui.port when the chat Service uses another port.
+modules/open-webui openWebui.port default. When the chat Service uses another
+port, set both openWebui.port and assistantQueue.doors.openwebui.port to that
+same value.
 */}}
 {{- define "axle-hub.hubChatPort" -}}
 {{- $owDoor := (((.Values.assistantQueue).doors) | default dict).openwebui | default dict -}}
