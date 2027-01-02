@@ -95,6 +95,17 @@ def test_like_prefix_is_escaped():
     assert args == ["gs://b/100\\%\\_x%"]
 
 
+def test_unnamed_list_hides_opt_in_collections_unless_indexer_listing():
+    sql, args = search.collection_clause(None, ("conversations",), include_opt_in=False)
+    assert "<> ALL" in sql and args == [["conversations"]]
+    sql, args = search.collection_clause(
+        "conversations", ("conversations",), include_opt_in=False
+    )
+    assert sql == "d.metadata->>'collection' = %s" and args == ["conversations"]
+    sql, args = search.collection_clause(None, ("conversations",), include_opt_in=True)
+    assert sql == "" and args == []
+
+
 def test_opt_in_collections_excluded_unless_named():
     where, args = search._filters(
         search.SearchParams(
@@ -115,9 +126,15 @@ def test_opt_in_collections_excluded_unless_named():
 
 def test_restricted_rows_hidden_without_scope():
     where, args = search._filters(search.SearchParams(query="q"))
-    assert "'restricted'" in where and args == [[], []], (
-        "default scope: no sites, restricted rows hidden"
+    assert "lower(btrim(coalesce(d.acl->>'visibility', 'tenant')))" in where
+    assert "= 'tenant'" in where and args == [[], []], (
+        "default scope: no sites, non-tenant rows hidden"
     )
+    sql, acl_args = search.access_clause(False, ())
+    assert "lower(btrim(coalesce(d.acl->>'visibility', 'tenant')))" in sql
+    # After normalisation, only the canonical tenant label is unrestricted.
+    assert "= 'tenant'" in sql
+    assert acl_args == [[], []]
     where, args = search._filters(
         search.SearchParams(
             query="q", access_sites=("https://X.sharepoint.com/sites/A/", "host,1,2")
@@ -125,7 +142,7 @@ def test_restricted_rows_hidden_without_scope():
     )
     assert args == [["host,1,2", "x.sharepoint.com/sites/a"]] * 2
     where, args = search._filters(search.SearchParams(query="q", access_all=True))
-    assert "'restricted'" not in where and args == []
+    assert "visibility" not in where and args == []
 
 
 def test_lexical_ctes_are_materialized():

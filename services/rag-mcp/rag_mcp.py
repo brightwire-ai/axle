@@ -175,13 +175,17 @@ TOOLS = [
                     "type": "string",
                     "description": "Chunk indexes, 'a-b' or 'n' (default: the first 100).",
                 },
+                "collection": {
+                    "type": "string",
+                    "description": "Required to fetch a document from an opt-in collection such as conversations.",
+                },
             },
             "required": ["document_id"],
         },
     },
     {
         "name": "rag_list_documents",
-        "description": "List the searchable documents in the tenant's RAG store (id, name, title, source, collection, chunk count, last update). Documents without embeddings are hidden.",
+        "description": "List the searchable documents in the tenant's RAG store (id, name, title, source, collection, chunk count, last update). Documents without embeddings are hidden. Opt-in collections such as conversations are listed only when collection is named.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -892,6 +896,8 @@ def tool_rag_fetch_document(args, access=None):
     q = _access_query(access)
     if args.get("chunk_range"):
         q.append(("chunks", _range(args["chunk_range"])))
+    if args.get("collection"):
+        q.append(("collection", str(args["collection"])))
     if q:
         path += "?" + urllib.parse.urlencode(q)
     d = _request("GET", path) or {}

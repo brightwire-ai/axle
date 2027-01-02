@@ -26,6 +26,35 @@ function _isIndexable(name) {
   return INDEXABLE.has(path.extname(name).toLowerCase());
 }
 
+function _resolvedInsideRoot(root, filePath) {
+  try {
+    const resolvedRoot = fs.realpathSync(root);
+    const resolvedFile = fs.realpathSync(filePath);
+    const rel = path.relative(resolvedRoot, resolvedFile);
+    return (
+      Boolean(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function _readRootFile(root, filePath) {
+  const st = fs.lstatSync(filePath);
+  if (st.isSymbolicLink() || !_resolvedInsideRoot(root, filePath)) {
+    const err = new Error('symlink_skipped');
+    err.code = 'symlink_skipped';
+    throw err;
+  }
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function _walk(root) {
   const out = [];
   if (!fs.existsSync(root)) return out;
@@ -36,11 +65,17 @@ function _walk(root) {
     return out;
   }
   for (const e of entries) {
+    const full = path.join(root, e.name);
+    if (e.isSymbolicLink()) {
+      // Keep indexable symlink names so the reader can refuse and log them.
+      if (_isIndexable(e.name)) out.push(full);
+      continue;
+    }
     if (e.isDirectory()) {
       if (SKIP_DIRS.has(e.name)) continue;
-      out.push(..._walk(path.join(root, e.name)));
+      out.push(..._walk(full));
     } else if (_isIndexable(e.name)) {
-      out.push(path.join(root, e.name));
+      out.push(full);
     }
   }
   return out;
@@ -129,9 +164,13 @@ async function _runOneRoot({
     const rel = path.relative(root, f);
     let text;
     try {
-      text = fs.readFileSync(f, 'utf8');
+      text = _readRootFile(root, f);
     } catch (e) {
-      log(`skip ${rel}: read ${e.message}`);
+      const reason =
+        e.code === 'symlink_skipped' || e.code === 'ELOOP'
+          ? 'symlink_skipped'
+          : `read ${e.message}`;
+      log(`skip ${rel}: ${reason}`);
       done++;
       return 'skipped';
     }
@@ -232,4 +271,11 @@ async function run({
   return { source: 'files', indexed, skipped, unchanged, total };
 }
 
-module.exports = { run, _isIndexable, _walk, parseRoots, parseSourceRootMap, sourceUriFor };
+module.exports = {
+  run,
+  _isIndexable,
+  _walk,
+  parseRoots,
+  parseSourceRootMap,
+  sourceUriFor,
+};
